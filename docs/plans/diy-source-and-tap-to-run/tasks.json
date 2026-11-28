@@ -1,7 +1,7 @@
 {
   "$schema": "blitz-tasks/1.0",
   "plan": "diy-source-and-tap-to-run",
-  "updated": "2026-11-28T16:10:47Z",
+  "updated": "2026-11-28T16:50:19Z",
   "tasks": [
     {
       "id": "T-001",
@@ -30,11 +30,46 @@
           "timeout": 300
         }
       ],
-      "passes": false,
-      "status": "open",
+      "passes": true,
+      "status": "done",
       "blocked_reason": null,
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T16:32:58Z",
+        "ok": true,
+        "failed": "",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_one_click_model.py",
+            "exit": 0,
+            "duration_ms": 1230,
+            "tail": "...........                                                              [100%]\n11 passed in 0.14s",
+            "recorded_at": "2026-11-28T16:32:57Z"
+          },
+          {
+            "cmd": "grep -qE '^def parse_one_clicks' custom_components/govee/models/one_click.py",
+            "exit": 0,
+            "duration_ms": 4,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:32:57Z"
+          },
+          {
+            "cmd": "grep -qE '@dataclass\\(frozen=True' custom_components/govee/models/one_click.py",
+            "exit": 0,
+            "duration_ms": 4,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:32:57Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
+            "exit": 0,
+            "duration_ms": 197,
+            "tail": "Success: no issues found in 60 source files",
+            "recorded_at": "2026-11-28T16:32:58Z"
+          }
+        ]
+      },
       "origin": "plan",
       "notes": "docs/research/2026-11-28_diy-source-and-tap-to-run.md Q3: data.components[].oneClicks[] (name, groupName, execRules, iotRules[]); iotRules[].deviceObj.topic and rule[].iotMsg (a JSON string, kept verbatim). Skip oneClicks with no topic-bearing step and count them (BLE-only, execRules-only, malformed). Stable id from groupId/presetId, falling back to groupName+name. Parse with .get, never raise on a missing field. Fixture built from govee2mqtt undoc_api.rs:575-700 structs."
     },
@@ -67,11 +102,46 @@
           "timeout": 300
         }
       ],
-      "passes": false,
-      "status": "open",
+      "passes": true,
+      "status": "done",
       "blocked_reason": null,
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T16:34:17Z",
+        "ok": true,
+        "failed": "",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "grep -q 'GOVEE_BFF_ONE_CLICK_URL = \"https://app2.govee.com/bff-app/v1/exec-plat/home\"' custom_components/govee/api/auth.py",
+            "exit": 0,
+            "duration_ms": 4,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:34:14Z"
+          },
+          {
+            "cmd": "grep -qE 'async def fetch_one_clicks' custom_components/govee/api/auth.py",
+            "exit": 0,
+            "duration_ms": 5,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:34:14Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_auth_one_click.py tests/test_auth.py tests/test_cov_auth.py",
+            "exit": 0,
+            "duration_ms": 2433,
+            "tail": "........................................................................ [ 27%]\n........................................................................ [ 54%]\n........................................................................ [ 81%]\n..................................................                       [100%]\n266 passed in 1.38s",
+            "recorded_at": "2026-11-28T16:34:17Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
+            "exit": 0,
+            "duration_ms": 207,
+            "tail": "Success: no issues found in 60 source files",
+            "recorded_at": "2026-11-28T16:34:17Z"
+          }
+        ]
+      },
       "origin": "plan",
       "notes": "docs/research/2026-11-28_diy-source-and-tap-to-run.md Q4 + Step 1: GET with Bearer token, appVersion, clientId, clientType 1, iotVersion 0, timestamp, User-Agent (the #288 reporter proved the app2 token works). Mirror _fetch_bff_device_topics (auth.py:743): _raise_if_unauthorized, non-200 -> GoveeApiError, _raise_for_bff_status, then parse_one_clicks. Never log the token or iotMsg contents."
     },
@@ -98,11 +168,39 @@
           "timeout": 300
         }
       ],
-      "passes": false,
-      "status": "open",
+      "passes": true,
+      "status": "done",
       "blocked_reason": null,
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T16:35:12Z",
+        "ok": true,
+        "failed": "",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "grep -qE 'async def async_publish_raw' custom_components/govee/api/mqtt.py",
+            "exit": 0,
+            "duration_ms": 5,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:35:11Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_mqtt_publish_raw.py tests/test_cov_mqtt.py tests/test_mqtt_connection.py",
+            "exit": 0,
+            "duration_ms": 1581,
+            "tail": "........................................................................ [ 91%]\n.......                                                                  [100%]\n79 passed in 0.53s",
+            "recorded_at": "2026-11-28T16:35:12Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
+            "exit": 0,
+            "duration_ms": 208,
+            "tail": "Success: no issues found in 60 source files",
+            "recorded_at": "2026-11-28T16:35:12Z"
+          }
+        ]
+      },
       "origin": "plan",
       "notes": "docs/research/2026-11-28_diy-source-and-tap-to-run.md Theme 3 + Step 2: async_publish_command (mqtt.py:1149) wraps its own envelope; add async_publish_raw(topic, payload) that sends the payload unchanged at QoS 1 with ACK_TIMEOUT so a failure is detectable. Raise when disconnected or the topic is empty. Log the topic truncated to [:30], never the payload."
     },
@@ -137,7 +235,7 @@
           "timeout": 30
         },
         {
-          "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= --cov=custom_components.govee.config_flow --cov-report=term-missing --cov-fail-under=100 tests/test_config_flow.py tests/test_config_flow_manager.py tests/test_config_flow_manager_steps.py tests/test_config_flow_bluetooth.py tests/test_config_flow_one_clicks.py",
+          "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -n auto -o addopts= --cov=custom_components.govee.config_flow --cov-report=term-missing --cov-fail-under=100",
           "timeout": 600
         },
         {
@@ -145,11 +243,60 @@
           "timeout": 300
         }
       ],
-      "passes": false,
-      "status": "open",
+      "passes": true,
+      "status": "done",
       "blocked_reason": null,
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T16:37:43Z",
+        "ok": true,
+        "failed": "",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "grep -qE 'CONF_ENABLE_ONE_CLICKS: Final = \"enable_one_clicks\"' custom_components/govee/const.py",
+            "exit": 0,
+            "duration_ms": 4,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:37:29Z"
+          },
+          {
+            "cmd": "grep -q 'CONF_ENABLE_ONE_CLICKS' custom_components/govee/config_flow.py",
+            "exit": 0,
+            "duration_ms": 4,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:37:29Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/python -c \"import json;a=json.load(open('custom_components/govee/strings.json'));b=json.load(open('custom_components/govee/translations/en.json'));assert a==b;assert 'one_click' in a['entity']['scene'];assert 'enable_one_clicks' in json.dumps(a['options'])\"",
+            "exit": 0,
+            "duration_ms": 18,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:37:29Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/python -c \"import json;assert 'one_click' in json.load(open('custom_components/govee/icons.json'))['entity']['scene']\"",
+            "exit": 0,
+            "duration_ms": 19,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:37:29Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -n auto -o addopts= --cov=custom_components.govee.config_flow --cov-report=term-missing --cov-fail-under=100",
+            "exit": 0,
+            "duration_ms": 13867,
+            "tail": "........................... [ 75%]\n........................................................................ [ 77%]\n........................................................................ [ 78%]\n........................................................................ [ 80%]\n........................................................................ [ 81%]\n........................................................................ [ 83%]\n........................................................................ [ 84%]\n........................................................................ [ 86%]\n........................................................................ [ 87%]\n........................................................................ [ 89%]\n........................................................................ [ 90%]\n..................................s..................................... [ 92%]\n........................................................................ [ 93%]\n........................................................................ [ 95%]\n........................................................................ [ 96%]\n........................................................................ [ 98%]\n........................................................................ [ 99%]\n..................                                                       [100%]\n================================ tests coverage ================================\n_______________ coverage: platform linux, python 3.14.8-final-0 ________________\n\nName                                     Stmts   Miss    Cover   Missing\n------------------------------------------------------------------------\ncustom_components/govee/config_flow.py     431      0  100.00%\n------------------------------------------------------------------------\nTOTAL                                      431      0  100.00%\nRequired test coverage of 100% reached. Total coverage: 100.00%\n4841 passed, 1 skipped in 11.73s",
+            "recorded_at": "2026-11-28T16:37:43Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
+            "exit": 0,
+            "duration_ms": 198,
+            "tail": "Success: no issues found in 60 source files",
+            "recorded_at": "2026-11-28T16:37:43Z"
+          }
+        ]
+      },
       "origin": "plan",
       "notes": "docs/research/2026-11-28_diy-source-and-tap-to-run.md Step 3-4: CONF_ENABLE_ONE_CLICKS (default False) in GoveeOptionsFlow.async_step_init with a data_description; scene entity translation key one_click with a name placeholder; exception key for a failed Tap-to-Run; icon mdi:gesture-tap-button under entity.scene.one_click. strings.json and translations/en.json must stay identical. config_flow.py must stay at 100% line coverage. Six files, all small edits: the option and its strings ship as one unit."
     },
@@ -184,11 +331,46 @@
           "timeout": 300
         }
       ],
-      "passes": false,
-      "status": "open",
+      "passes": true,
+      "status": "done",
       "blocked_reason": null,
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T16:42:07Z",
+        "ok": true,
+        "failed": "",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "grep -qE 'async def async_activate_one_click' custom_components/govee/coordinator.py",
+            "exit": 0,
+            "duration_ms": 5,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:42:04Z"
+          },
+          {
+            "cmd": "grep -qE 'fetch_one_clicks' custom_components/govee/coordinator.py && grep -qE 'async_publish_raw' custom_components/govee/coordinator.py",
+            "exit": 0,
+            "duration_ms": 5,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:42:04Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_coordinator_one_click.py tests/test_setup_entry.py tests/test_setup_entry_account.py",
+            "exit": 0,
+            "duration_ms": 2409,
+            "tail": "..............................s..................                        [100%]\n48 passed, 1 skipped in 1.29s",
+            "recorded_at": "2026-11-28T16:42:07Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
+            "exit": 0,
+            "duration_ms": 207,
+            "tail": "Success: no issues found in 60 source files",
+            "recorded_at": "2026-11-28T16:42:07Z"
+          }
+        ]
+      },
       "origin": "plan",
       "notes": "docs/research/2026-11-28_diy-source-and-tap-to-run.md Decision 1 + Step 4: only with IoT credentials and the option on; fetch through _async_bff_call after _fetch_device_topics (startup step), then on a 24 h TTL; any failure keeps the previous list, logs once and never fails setup (govee2mqtt #628 risk). Expose one_clicks and a dispatcher signal on change. async_activate_one_click(id) publishes each step's iotMsg in order through async_publish_raw (govee2mqtt iot.rs:212-227) and returns False on the first failure or when MQTT is down."
     },
@@ -226,11 +408,53 @@
           "timeout": 120
         }
       ],
-      "passes": false,
-      "status": "open",
+      "passes": true,
+      "status": "done",
       "blocked_reason": null,
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T16:44:55Z",
+        "ok": true,
+        "failed": "",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "grep -q 'Platform.SCENE' custom_components/govee/__init__.py",
+            "exit": 0,
+            "duration_ms": 4,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:44:51Z"
+          },
+          {
+            "cmd": "grep -qE 'class GoveeOneClickScene' custom_components/govee/scene.py && grep -q '_attr_translation_key = \"one_click\"' custom_components/govee/scene.py && grep -q 'PARALLEL_UPDATES = 0' custom_components/govee/scene.py",
+            "exit": 0,
+            "duration_ms": 7,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:44:51Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_scene.py tests/test_setup_entry.py tests/test_setup_entry_account.py",
+            "exit": 0,
+            "duration_ms": 3077,
+            "tail": "......................s..................                                [100%]\n40 passed, 1 skipped in 1.90s",
+            "recorded_at": "2026-11-28T16:44:54Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
+            "exit": 0,
+            "duration_ms": 234,
+            "tail": "Success: no issues found in 61 source files",
+            "recorded_at": "2026-11-28T16:44:54Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/flake8 custom_components/govee/scene.py custom_components/govee/__init__.py",
+            "exit": 0,
+            "duration_ms": 229,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:44:55Z"
+          }
+        ]
+      },
       "origin": "plan",
       "notes": "docs/research/2026-11-28_diy-source-and-tap-to-run.md Step 3 + Theme 3: GoveeOneClickScene(CoordinatorEntity, Scene) with _attr_translation_key one_click, unique_id f\"{entry_id}_one_click_{id}\", DeviceInfo on hub_device_identifier (protected from orphan cleanup, __init__.py:470-481). Add on the coordinator signal; remove entities whose Tap-to-Run disappeared through the entity registry. async_activate raises a translated HomeAssistantError when the coordinator returns False. PARALLEL_UPDATES = 0 (quality_scale parallel-updates). Platform.SCENE in PLATFORMS. Test through MockConfigEntry setup."
     },
@@ -266,11 +490,46 @@
           "timeout": 300
         }
       ],
-      "passes": false,
-      "status": "open",
+      "passes": true,
+      "status": "done",
       "blocked_reason": null,
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T16:46:35Z",
+        "ok": true,
+        "failed": "",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "grep -q 'one_click_count' custom_components/govee/diagnostics.py && grep -q 'one_click_skipped' custom_components/govee/diagnostics.py",
+            "exit": 0,
+            "duration_ms": 6,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:46:33Z"
+          },
+          {
+            "cmd": "grep -qi 'Tap-to-Run' README.md && grep -q 'scene.py' CLAUDE.md",
+            "exit": 0,
+            "duration_ms": 5,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:46:33Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_diagnostics_one_click.py tests/test_diagnostics.py",
+            "exit": 0,
+            "duration_ms": 1602,
+            "tail": ".............................................                            [100%]\n45 passed in 0.50s",
+            "recorded_at": "2026-11-28T16:46:35Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
+            "exit": 0,
+            "duration_ms": 205,
+            "tail": "Success: no issues found in 61 source files",
+            "recorded_at": "2026-11-28T16:46:35Z"
+          }
+        ]
+      },
       "origin": "plan",
       "notes": "docs/research/2026-11-28_diy-source-and-tap-to-run.md Decision 1: diagnostics carry one_click_count and one_click_skipped only, never topics, iotMsg or names (the test asserts no topic string appears in the dump). README: what Tap-to-Run does, the option, that it needs the account login, that BLE-only steps are skipped. CLAUDE.md directory structure gains scene.py."
     },
@@ -303,11 +562,46 @@
           "timeout": 300
         }
       ],
-      "passes": false,
-      "status": "open",
+      "passes": true,
+      "status": "done",
       "blocked_reason": null,
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T16:48:07Z",
+        "ok": true,
+        "failed": "",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "grep -q 'GOVEE_DIY_GROUPS_URL = \"https://app2.govee.com/appsku/v1/diys/groups-diys\"' custom_components/govee/api/auth.py",
+            "exit": 0,
+            "duration_ms": 4,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:48:04Z"
+          },
+          {
+            "cmd": "grep -qE 'async def fetch_diy_groups' custom_components/govee/api/auth.py && grep -qE 'def goods_types' custom_components/govee/api/auth.py",
+            "exit": 0,
+            "duration_ms": 5,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:48:04Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_auth_diy_groups.py tests/test_auth.py tests/test_cov_auth.py",
+            "exit": 0,
+            "duration_ms": 2409,
+            "tail": "........................................................................ [ 26%]\n........................................................................ [ 53%]\n........................................................................ [ 79%]\n.......................................................                  [100%]\n271 passed in 1.38s",
+            "recorded_at": "2026-11-28T16:48:07Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
+            "exit": 0,
+            "duration_ms": 195,
+            "tail": "Success: no issues found in 61 source files",
+            "recorded_at": "2026-11-28T16:48:07Z"
+          }
+        ]
+      },
       "origin": "plan",
       "notes": "docs/research/2026-11-28_diy-source-and-tap-to-run.md Q2 + Decision 2: GET https://app2.govee.com/appsku/v1/diys/groups-diys with params sku, goodsType, device and the BFF headers; parse data.diys or data.diys.diyGroups[].diys[] reading code|diyCode (govee-ultimate rest_client.py:114-145, :454-489; field names unconfirmed, so accept both). Return the codes only. goodsType is a top-level field of each BFF device-list entry (docs/_research/2026-06-30_30day-issue-sweep.md:840): record it per device in _fetch_bff_device_topics and expose goods_types() beside gateway_routes(). Depends on T-002 only to serialise edits to auth.py."
     },
@@ -342,11 +636,46 @@
           "timeout": 300
         }
       ],
-      "passes": false,
-      "status": "open",
+      "passes": true,
+      "status": "done",
       "blocked_reason": null,
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T16:50:19Z",
+        "ok": true,
+        "failed": "",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "grep -q 'account_count' custom_components/govee/scene_cache.py && grep -q 'overlap_with_developer' custom_components/govee/scene_cache.py && grep -q 'account_error' custom_components/govee/scene_cache.py",
+            "exit": 0,
+            "duration_ms": 7,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:50:17Z"
+          },
+          {
+            "cmd": "grep -qE 'fetch_diy_groups' custom_components/govee/coordinator.py",
+            "exit": 0,
+            "duration_ms": 5,
+            "tail": "",
+            "recorded_at": "2026-11-28T16:50:17Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_scene_cache_diy_probe.py tests/test_scene_cache.py tests/test_diagnostics.py",
+            "exit": 0,
+            "duration_ms": 2156,
+            "tail": "........................................................................ [ 94%]\n....                                                                     [100%]\n76 passed in 1.09s",
+            "recorded_at": "2026-11-28T16:50:19Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
+            "exit": 0,
+            "duration_ms": 210,
+            "tail": "Success: no issues found in 61 source files",
+            "recorded_at": "2026-11-28T16:50:19Z"
+          }
+        ]
+      },
       "origin": "plan",
       "notes": "docs/research/2026-11-28_diy-source-and-tap-to-run.md Decision 2 + Step 5: diagnostics only, the DIY select options must not change. The coordinator keeps auth_client.goods_types() from the _fetch_device_topics op and passes SceneCacheManager a probe callable wrapping _async_bff_call(fetch_diy_groups). After a successful Developer DIY fetch, add account_count and overlap_with_developer (account codes intersected with Developer option values) to _diy_fetch_results[device_id], or account_error (exception class name). Skip without IoT credentials or goodsType. diagnostics.py already prints diy_fetch_result (diagnostics.py:248). Depends on T-005 to serialise edits to coordinator.py. Frequency cap (side-agent review 2026-11-28): probe each device at most once per integration load (a set of probed device ids on SceneCacheManager, kept across 24 h TTL refetches and the refresh-scenes button), only for devices with the diyScene capability; a failed probe is recorded and not retried until reload. Tests must assert a second Developer fetch for the same device makes no second groups-diys call."
     }
