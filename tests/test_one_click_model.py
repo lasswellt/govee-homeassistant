@@ -84,3 +84,37 @@ def test_frozen() -> None:
         one_click.name = "x"  # type: ignore[misc]
     with pytest.raises(dataclasses.FrozenInstanceError):
         one_click.steps[0].topic = "x"  # type: ignore[misc]
+
+
+def test_malformed_steps_are_dropped() -> None:
+    # Every malformed iotRules / rule shape is skipped without raising; only the
+    # one well-formed step survives, and a oneClick left with none is counted.
+    rules = [
+        "not a dict",
+        {"deviceObj": "not a dict", "rule": [{"iotMsg": MSG_A}]},
+        {"deviceObj": {"topic": True}, "rule": [{"iotMsg": MSG_A}]},
+        {"deviceObj": {"topic": "GD/x"}, "rule": "not a list"},
+        {"deviceObj": {"topic": "GD/x"}, "rule": ["not a dict", {"iotMsg": "   "}, {"iotMsg": {}}, {"iotMsg": 5}]},
+        {"deviceObj": {"topic": 42}, "rule": [{"iotMsg": MSG_B}]},
+    ]
+    body = {
+        "data": {
+            "components": [
+                {
+                    "groupId": 1,
+                    "oneClicks": [
+                        {"presetId": 1, "name": "Mixed", "iotRules": rules},
+                        {"presetId": 2, "name": "Bad rules", "iotRules": "not a list"},
+                        {"presetId": 3, "name": "   ", "iotRules": [_step("GD/a", MSG_A)]},
+                    ],
+                }
+            ]
+        }
+    }
+    result = parse_one_clicks(body)
+    assert [oc.name for oc in result.one_clicks] == ["Mixed"]
+    (step,) = result.one_clicks[0].steps
+    assert step.topic == "42"
+    assert step.payload == MSG_B
+    assert step.sku is None and step.device is None
+    assert result.skipped == 2
