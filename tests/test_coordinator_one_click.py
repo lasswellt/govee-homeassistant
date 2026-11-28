@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -203,6 +204,28 @@ class TestRefresh:
         assert len(tasks.pending) == 1
         await tasks.run()
         assert list(coord.one_clicks) == ["1"]
+
+    @pytest.mark.asyncio
+    async def test_cancelled_fetch_leaves_no_stamp(self, monkeypatch, sent):
+        # The bounded startup step cancels a hanging fetch: no stamp is left, so
+        # the next poll retries instead of waiting out the 24 h interval.
+        _auth(monkeypatch, asyncio.CancelledError())
+        coord = _coordinator()
+        tasks = self._poll_ready(coord)
+        with pytest.raises(asyncio.CancelledError):
+            await coord._fetch_one_clicks()
+        assert coord._one_clicks_fetched_at is None
+        await coord._async_poll_all()
+        assert len(tasks.pending) == 1
+        for coro in tasks.pending:
+            coro.close()
+
+    @pytest.mark.asyncio
+    async def test_failed_fetch_is_stamped(self, monkeypatch, sent):
+        _auth(monkeypatch, GoveeApiError("boom"))
+        coord = _coordinator()
+        await coord._fetch_one_clicks()
+        assert coord._one_clicks_fetched_at is not None
 
     @pytest.mark.asyncio
     async def test_failed_refresh_retries_after_interval_not_each_poll(self, monkeypatch, sent):

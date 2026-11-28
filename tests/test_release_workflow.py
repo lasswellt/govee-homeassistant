@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import importlib.util
 import re
 import subprocess
@@ -49,7 +50,14 @@ def _uses_app_token(step: dict[str, Any]) -> bool:
 
 class TestWorkflow:
     def test_jobs(self, jobs: dict[str, Any]) -> None:
-        assert set(jobs) == {"gate", "draft", "preview", "publish"}
+        assert set(jobs) == {"gate", "draft", "preview", "publish", "alert"}
+
+    def test_alert_only_on_failed_scheduled_runs(self, jobs: dict[str, Any]) -> None:
+        alert = jobs["alert"]
+        assert alert["needs"] == ["gate", "draft", "publish"]
+        assert "failure()" in alert["if"] and "github.event_name == 'schedule'" in alert["if"]
+        assert _claude_steps(alert) == []
+        assert "secrets." not in json.dumps(alert)
 
     def test_claude_runs_only_in_the_draft_job(self, jobs: dict[str, Any]) -> None:
         assert len(_claude_steps(jobs["draft"])) == 2
@@ -154,8 +162,12 @@ class TestWorkflow:
                     assert step["with"]["persist-credentials"] is False
 
     def test_permissions_read_only(self, jobs: dict[str, Any]) -> None:
-        for job in jobs.values():
+        for name, job in jobs.items():
+            if name == "alert":
+                continue
             assert set(job["permissions"].values()) == {"read"}
+        # The one write grant: the failure alert may open or comment on an issue.
+        assert jobs["alert"]["permissions"] == {"issues": "write"}
         assert jobs["draft"]["permissions"] == {"contents": "read"}
         assert jobs["publish"]["permissions"] == {"contents": "read", "checks": "read"}
 

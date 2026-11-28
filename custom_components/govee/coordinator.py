@@ -47,7 +47,7 @@ from .api.openapi_events import GoveeOpenApiEventClient
 from .ble_passthrough import BlePassthroughManager
 from .command_confirm import CommandConfirmer, PendingConfirm
 from .kettle.manager import KettleManager
-from .models.one_click import OneClick
+from .models.one_click import OneClick, OneClickParseResult
 from .status_burst import StatusBurst
 
 from homeassistant.helpers.event import async_call_later
@@ -2579,15 +2579,17 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         async def _op(auth_client: GoveeAuthClient, token: str) -> Any:
             return await auth_client.fetch_one_clicks(token)
 
-        self._one_clicks_fetched_at = time.monotonic()
+        result: OneClickParseResult | None = None
         try:
             result = await self._async_bff_call(_op, "Tap-to-Run list")
         except GoveeApiError as err:
             _LOGGER.debug("Failed to fetch Tap-to-Runs: %s", err)
-            return
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Unexpected error fetching Tap-to-Runs: %s", type(err).__name__)
-            return
+        # Stamped only once the attempt has finished, failed or not, so a failing
+        # endpoint waits for the interval. A cancelled attempt (the bounded
+        # startup step timing out) leaves no stamp and is retried on the next poll.
+        self._one_clicks_fetched_at = time.monotonic()
         if result is None:
             return
         fresh = {one_click.id: one_click for one_click in result.one_clicks}

@@ -865,6 +865,11 @@ class GoveeAuthClient:
             if data is None:
                 raise GoveeApiError("Tap-to-Run list returned invalid JSON", code=response.status)
             _raise_for_bff_status(data, "Tap-to-Run list")
+        # A 200 without the components list is a broken reply, not an account
+        # with no Tap-to-Runs: treating it as empty would delete every scene.
+        body = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(body, dict) or not isinstance(body.get("components"), list):
+            raise GoveeApiError("Tap-to-Run list had no components list", code=response.status)
         result = parse_one_clicks(data)
         _LOGGER.debug("Tap-to-Run list: %d parsed, %d skipped", len(result.one_clicks), result.skipped)
         return result

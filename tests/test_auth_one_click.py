@@ -153,6 +153,31 @@ async def test_malformed_200_body_raises_api_error(failure: Exception) -> None:
         await client.fetch_one_clicks(TOKEN)
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"status": 200, "message": "success"},
+        {"status": 200, "data": None},
+        {"status": 200, "data": {"components": None}},
+    ],
+)
+async def test_200_without_components_raises_api_error(body: dict[str, Any]) -> None:
+    """should treat a 200 reply with no components list as a failure, never as an empty account."""
+    client = _client(_response(200, body))
+
+    with pytest.raises(GoveeApiError, match="no components"):
+        await client.fetch_one_clicks(TOKEN)
+
+
+async def test_200_with_empty_components_is_an_empty_account() -> None:
+    """should return no Tap-to-Runs when Govee sends an empty components list."""
+    client = _client(_response(200, {"status": 200, "data": {"components": []}}))
+
+    result = await client.fetch_one_clicks(TOKEN)
+
+    assert result.one_clicks == () and result.skipped == 0
+
+
 async def test_logs_contain_no_token_or_iot_message(caplog: pytest.LogCaptureFixture) -> None:
     """should log counts only, never the token or iotMsg contents."""
     client = _client(_response(200, _body()))
