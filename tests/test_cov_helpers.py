@@ -398,6 +398,17 @@ class TestPacketHelpers:
         client.async_publish_ptreal.assert_awaited_once_with(DEVICE_ID, SKU, expected, TOPIC)
 
     @pytest.mark.asyncio
+    async def test_dreamview_sends_the_h6099_frame(self):
+        # The H6099 needs its own ON frame, so the SKU reaches the builder (#241).
+        client = _client()
+
+        assert await _manager(client).async_send_dreamview(DEVICE_ID, "H6099") is True
+
+        expected = encode_packet_base64(build_dreamview_packet("H6099"))
+        assert expected != encode_packet_base64(build_dreamview_packet())
+        client.async_publish_ptreal.assert_awaited_once_with(DEVICE_ID, "H6099", expected, TOPIC)
+
+    @pytest.mark.asyncio
     async def test_diy_scene_sends_the_scene_id(self):
         client = _client()
 

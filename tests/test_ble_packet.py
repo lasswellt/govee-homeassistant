@@ -387,6 +387,21 @@ class TestBuildDreamviewPacket:
         assert packet[4] == DREAMVIEW_STYLE_MOVIE  # movie (not game)
         assert packet[5] == DREAMVIEW_SATURATION_MAX  # 100% saturation
 
+    def test_h6099_uses_its_own_frame(self):
+        """The H6099 gets the frame two owners confirmed starts the sync (#241)."""
+        packet = build_dreamview_packet("H6099")
+        assert len(packet) == 20
+        assert packet[:8].hex() == "3305000108640002"
+        assert packet[8:19] == bytes(11)
+        assert build_dreamview_packet("h6099") == packet
+
+    def test_other_models_keep_the_generic_frame(self):
+        """Models without an override get the unchanged generic frame."""
+        generic = build_dreamview_packet()
+        assert generic.hex() == "3305000100640000000000000000000000000053"
+        assert build_dreamview_packet("H66A0") == generic
+        assert build_dreamview_packet(None) == generic
+
     def test_is_not_scene_sunset(self):
         """Regression: the old packet was byte-for-byte Scene(Sunset).
 

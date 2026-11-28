@@ -34,6 +34,12 @@ DREAMVIEW_INDICATOR = 0x00  # Video mode indicator (0x04 is a scene preset!)
 DREAMVIEW_SEGMENTS_ALL = 0x01  # 0x00 = partial, 0x01 = all segments
 DREAMVIEW_STYLE_MOVIE = 0x00  # 0x00 = movie, 0x01 = game
 DREAMVIEW_SATURATION_MAX = 0x64  # Saturation, 0x00-0x64
+# Per-model ON frames that replace the generic one. The H6099 enters video mode
+# on the generic frame but shows nothing (the app lists neither Part nor All);
+# this frame, posted and confirmed on two H6099s, starts the sync (#241).
+DREAMVIEW_FRAME_OVERRIDES: dict[str, tuple[int, ...]] = {
+    "H6099": (0x33, 0x05, 0x00, 0x01, 0x08, 0x64, 0x00, 0x02),
+}
 DIY_MODE_INDICATOR = 0x0A  # DIY mode indicator
 
 # DIY style name to value mapping for select entity
@@ -326,7 +332,7 @@ def build_ripple_flow_ptreal(speed: int) -> list[int]:
     return [MUSIC_PACKET_PREFIX, 0x05, 0x2C, 0x01, 0x03, max(0, min(100, int(speed)))]
 
 
-def build_dreamview_packet() -> bytes:
+def build_dreamview_packet(sku: str | None = None) -> bytes:
     """Build the DreamView (video/camera sync) activation packet.
 
     Byte 2 of a ``0x33 0x05`` frame selects the colour operation mode, and
@@ -342,9 +348,15 @@ def build_dreamview_packet() -> bytes:
     video-off opcode. A device leaves video mode by being given another
     mode, which the integration already does over the REST colour path.
 
+    Args:
+        sku: Device model; a model in ``DREAMVIEW_FRAME_OVERRIDES`` gets its own frame.
+
     Returns:
         20-byte BLE packet that enables video mode.
     """
+    override = DREAMVIEW_FRAME_OVERRIDES.get(sku.upper()) if sku else None
+    if override is not None:
+        return build_packet(list(override))
     # Packet: 33 05 00 [segments] [style] [saturation] 00...00 [XOR]
     data = [
         MUSIC_PACKET_PREFIX,  # 0x33 - Standard command prefix

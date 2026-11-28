@@ -617,7 +617,8 @@ MOVIE_MODE_DREAMVIEW_SKUS: Final = frozenset({"H2A41"})
 # SKUs with no DreamView capability in the Platform API whose video mode is
 # read from the light's own ``aa 05`` status frame (issue #241: the H6099
 # advertises no ``dreamViewToggle``). The switch is created from that alone;
-# ON/OFF go through the ptReal path. The ON frame is unverified on this model.
+# ON/OFF go through the ptReal path; ON uses the H6099 frame in
+# ``DREAMVIEW_FRAME_OVERRIDES`` (api/ble_packet.py).
 FRAME_DREAMVIEW_SKUS: Final = frozenset({"H6099"})
 
 # SKUs that advertise ``dreamViewToggle`` but ignore it: Govee answers HTTP 200

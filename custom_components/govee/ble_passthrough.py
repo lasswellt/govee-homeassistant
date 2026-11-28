@@ -145,7 +145,7 @@ class BlePassthroughManager:
         Returns:
             True if command was sent successfully.
         """
-        packet = build_dreamview_packet()
+        packet = build_dreamview_packet(sku)
         encoded = encode_packet_base64(packet)
         return await self.async_send_ble_packet(device_id, sku, encoded)
 

@@ -2033,7 +2033,7 @@ Camera-based TV backlight. Note: DreamView/video mode uses local camera (BLE), *
 
 Key observations:
 - Has `gradientToggle` but **not** `dreamViewToggle` — camera-based video sync is BLE-only
-- Video mode state (#241): read from the light's own `aa 05` status frame (`aa 05 00 …` = video on), not the API (`FRAME_DREAMVIEW_SKUS`, `DREAMVIEW_STATE_FROM_FRAMES_SKUS`). ON reuses the H66A0's `33 05 00 01 00 64` frame (`PTREAL_DREAMVIEW_SKUS`), unverified on the H6099; OFF restores the last colour
+- Video mode state (#241): read from the light's own `aa 05` status frame (`aa 05 00 …` = video on), not the API (`FRAME_DREAMVIEW_SKUS`, `DREAMVIEW_STATE_FROM_FRAMES_SKUS`). ON sends `33 05 00 01 08 64 00 02` (`DREAMVIEW_FRAME_OVERRIDES`, confirmed by two owners on #241); the generic `33 05 00 01 00 64` entered video mode but left the backlight dark with neither Part nor All selected. OFF restores the last colour
 - RGBIC segments: `elementRange` is 0-14 (15 indices), but submitted diagnostics show `fields[].size.max` = 14, so the integration's `size.max` clamp (`GoveeDevice.segment_count` in `models/device.py`) creates 14 segments (source `size_max`)
 - Music mode has 11 options (Rhythm, Spectrum, Rolling, Separation, Hopping, PianoKeys, Fountain, DayAndNight, Sprouting, Shiny, Energic) with sensitivity (0-100) and optional autoColor/rgb fields
 - 236 scenes available via `/device/scenes` endpoint
