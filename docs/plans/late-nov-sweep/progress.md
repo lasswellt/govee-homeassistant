@@ -32,3 +32,4 @@ Ruling: defer; T-012/T-013 wait for the v2026.11.1 release at 2026-11-25T02:00Z 
 
 ## 2026-11-28T17:52:59Z build T-013 (main thread, inline)
 Added the alert job to daily-release.yml (schedule runs only, if: failure(), GITHUB_TOKEN issues: write on that job only). The dry-run check runs after the push to main.
+## 2026-11-28T18:05:33Z verify T-013 ok=true (dry run 46173531792 success; alert skipped on a dispatch run)

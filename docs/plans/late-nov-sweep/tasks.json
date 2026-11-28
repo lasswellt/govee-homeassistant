@@ -1,7 +1,7 @@
 {
   "$schema": "blitz-tasks/1.0",
   "plan": "late-nov-sweep",
-  "updated": "2026-11-28T17:52:13Z",
+  "updated": "2026-11-28T18:05:33Z",
   "tasks": [
     {
       "id": "T-001",
@@ -886,11 +886,46 @@
           "timeout": 60
         }
       ],
-      "passes": false,
-      "status": "open",
+      "passes": true,
+      "status": "done",
       "blocked_reason": null,
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T18:05:33Z",
+        "ok": true,
+        "failed": "",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "grep -qE 'if: *(\\$\\{\\{ *)?failure\\(\\)' .github/workflows/daily-release.yml",
+            "exit": 0,
+            "duration_ms": 4,
+            "tail": "",
+            "recorded_at": "2026-11-28T18:05:32Z"
+          },
+          {
+            "cmd": "grep -qE 'gh issue (create|comment)' .github/workflows/daily-release.yml",
+            "exit": 0,
+            "duration_ms": 5,
+            "tail": "",
+            "recorded_at": "2026-11-28T18:05:32Z"
+          },
+          {
+            "cmd": "python3 -c \"import yaml,sys; yaml.safe_load(open('.github/workflows/daily-release.yml'))\"",
+            "exit": 0,
+            "duration_ms": 34,
+            "tail": "",
+            "recorded_at": "2026-11-28T18:05:32Z"
+          },
+          {
+            "cmd": "test \"$(gh run list --workflow daily-release.yml --event workflow_dispatch --limit 1 --json conclusion --jq '.[0].conclusion')\" = success",
+            "exit": 0,
+            "duration_ms": 539,
+            "tail": "",
+            "recorded_at": "2026-11-28T18:05:33Z"
+          }
+        ]
+      },
       "origin": "plan",
       "notes": "Research §Release pipeline: six nightly failures (11-19..11-24) went unnoticed. Add a final job (needs: [gate, draft, publish], if: failure(), schedule runs only, not dry runs) that opens an issue titled 'Daily release failed' or comments on the open one, with the run URL and the failing job. Use the default GITHUB_TOKEN with issues: write on that job only; no App token, nothing from the release environment. Keep Claude steps in their own job (they have no write token). Dry-run afterwards. The 'gate says no release' paths exit 0 and must not alert."
     }
