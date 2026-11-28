@@ -225,6 +225,7 @@ GOVEE_LEAK_WARN_URL = "https://app2.govee.com/leak/rest/device/v1/warnMessage"
 # has no unread LeakageAlert left, so the detector polls dry again.
 GOVEE_LEAK_WARN_LIFTED_URL = "https://app2.govee.com/leak/rest/device/v1/warnLifted"
 GOVEE_BFF_ONE_CLICK_URL = "https://app2.govee.com/bff-app/v1/exec-plat/home"
+GOVEE_DIY_GROUPS_URL = "https://app2.govee.com/appsku/v1/diys/groups-diys"
 GOVEE_CLIENT_TYPE = "1"
 GOVEE_APP_VERSION = "7.4.10"
 GOVEE_IOT_VERSION = "0"
@@ -430,6 +431,56 @@ def _bff_devices(data: Any) -> list[dict[str, Any]]:
     return [device for device in devices if isinstance(device, dict)]
 
 
+def _as_code(value: Any) -> int | None:
+    """An int, or a numeric string, as an int; anything else (incl. bool) is None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_diy_group_codes(data: Any) -> list[int]:
+    """DIY codes from a ``groups-diys`` body, de-duplicated, order preserved.
+
+    ``data.diys`` is a list of groups (each with ``diys``), a dict with
+    ``diyGroups``, or a flat list of diys. Each diy carries ``code`` or
+    ``diyCode``. Malformed entries are skipped; this never raises on shape.
+    """
+    inner = data.get("data") if isinstance(data, dict) else None
+    diys = inner.get("diys") if isinstance(inner, dict) else None
+    if isinstance(diys, dict):
+        diys = diys.get("diyGroups")
+    if not isinstance(diys, list):
+        return []
+
+    entries: list[Any] = []
+    for item in diys:
+        if not isinstance(item, dict):
+            continue
+        group = item.get("diys")
+        if isinstance(group, list):
+            entries.extend(group)
+        else:
+            entries.append(item)
+
+    codes: list[int] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        code = _as_code(entry.get("code"))
+        if code is None:
+            code = _as_code(entry.get("diyCode"))
+        if code is not None and code not in codes:
+            codes.append(code)
+    return codes
+
+
 def _derive_client_id(email: str) -> str:
     """Derive a stable client_id from the account email.
 
@@ -580,6 +631,8 @@ class GoveeAuthClient:
         # device-list fetch. Gateway-attached BLE devices can only be commanded
         # through their gateway's topic (issue #135).
         self._gateway_routes: dict[str, dict[str, str]] = {}
+        # device_id -> the device list's top-level goodsType (needed by groups-diys).
+        self._goods_types: dict[str, int] = {}
 
         if session is None and hass is not None:
             self._session = async_get_clientsession(hass)
@@ -742,6 +795,19 @@ class GoveeAuthClient:
             }
         return routes
 
+    @staticmethod
+    def _extract_goods_types(devices: list[Any]) -> dict[str, int]:
+        """Map device_id -> its top-level ``goodsType`` (int or numeric string)."""
+        goods: dict[str, int] = {}
+        for device in devices:
+            if not isinstance(device, dict):
+                continue
+            device_id = device.get("device")
+            goods_type = _as_code(device.get("goodsType"))
+            if device_id and goods_type is not None:
+                goods[device_id] = goods_type
+        return goods
+
     async def _fetch_bff_device_topics(self, token: str) -> dict[str, str]:
         """Fetch device MQTT topics from the BFF device list.
 
@@ -770,6 +836,7 @@ class GoveeAuthClient:
             _raise_for_bff_status(data, "device topics")
             devices = _bff_devices(data)
             self._gateway_routes = self._extract_gateway_routes(devices)
+            self._goods_types.update(self._extract_goods_types(devices))
             return self._extract_topics_from_devices(devices)
 
     async def fetch_one_clicks(self, token: str, client_id: str | None = None) -> OneClickParseResult:
@@ -801,6 +868,46 @@ class GoveeAuthClient:
         result = parse_one_clicks(data)
         _LOGGER.debug("Tap-to-Run list: %d parsed, %d skipped", len(result.one_clicks), result.skipped)
         return result
+
+    async def fetch_diy_groups(
+        self,
+        token: str,
+        sku: str,
+        goods_type: int,
+        device: str,
+        client_id: str | None = None,
+    ) -> list[int]:
+        """Fetch a device's account DIY codes from ``appsku/v1/diys/groups-diys``.
+
+        Args:
+            token: Authentication token from login response.
+            sku: Device SKU.
+            goods_type: The device's BFF ``goodsType``.
+            device: Device ID.
+            client_id: Client ID for the headers. Defaults to the login's.
+
+        Returns:
+            DIY codes, de-duplicated, in response order.
+
+        Raises:
+            GoveeAuthError: HTTP 401 or an in-body 401 envelope.
+            GoveeApiError: Non-200 status, an in-body error, or a non-JSON body.
+        """
+        headers = self._build_govee_headers(client_id or self._client_id)
+        headers["Authorization"] = f"Bearer {token}"
+        params = {"sku": sku, "goodsType": str(goods_type), "device": device}
+        async with self._require_session().get(GOVEE_DIY_GROUPS_URL, headers=headers, params=params) as response:
+            await _raise_if_unauthorized(response, "DIY groups")
+            data = await _read_json_lenient(response)
+            if response.status != 200:
+                message = _error_message(data, response.status)
+                raise GoveeApiError(f"DIY groups failed: {message}", code=response.status)
+            if data is None:
+                raise GoveeApiError("DIY groups returned invalid JSON", code=response.status)
+            _raise_for_bff_status(data, "DIY groups")
+        codes = _parse_diy_group_codes(data)
+        _LOGGER.debug("DIY groups: %d code(s)", len(codes))
+        return codes
 
     async def fetch_device_topics(
         self,
@@ -859,6 +966,7 @@ class GoveeAuthClient:
                 devices = data.get("devices") if isinstance(data, dict) else None
                 device_topics = self._extract_topics_from_devices(devices if isinstance(devices, list) else [])
                 legacy_count = len(device_topics)
+                self._goods_types.update(self._extract_goods_types(devices if isinstance(devices, list) else []))
 
                 added = 0
                 try:
@@ -1424,6 +1532,10 @@ class GoveeAuthClient:
         and ``topic``. Empty until :meth:`fetch_device_topics` has run.
         """
         return dict(self._gateway_routes)
+
+    def goods_types(self) -> dict[str, int]:
+        """Per-device ``goodsType`` seen in the last device-list fetch."""
+        return dict(self._goods_types)
 
     def bff_device_census(self) -> list[dict[str, Any]]:
         """PII-free summary of the last BFF device list, for diagnostics (#87).
