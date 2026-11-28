@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from typing import Any
 
 from .api.client import GoveeApiClient
@@ -33,6 +34,19 @@ def scenes_refreshed_signal(device_id: str) -> str:
     return f"{DOMAIN}_scenes_refreshed_{device_id}"
 
 
+def _coerce_codes(values: Iterable[Any]) -> set[int]:
+    """Return the integer codes in ``values``, coercing numeric strings and skipping the rest."""
+    codes: set[int] = set()
+    for value in values:
+        if isinstance(value, bool):
+            continue
+        try:
+            codes.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    return codes
+
+
 def _forget_when_done(
     inflight: dict[str, asyncio.Task[list[dict[str, Any]]]],
     device_id: str,
@@ -53,6 +67,9 @@ def _forget_when_done(
     task.add_done_callback(_forget)
 
 
+DiyProbe = Callable[[str, GoveeDevice], Awaitable[list[int] | None]]
+
+
 class SceneCacheManager:
     """Manages scene and DIY scene caches with TTL.
 
@@ -62,12 +79,23 @@ class SceneCacheManager:
     for removed devices are cleaned up when requested.
     """
 
-    def __init__(self, api_client: GoveeApiClient, cache_ttl: int = SCENE_CACHE_TTL) -> None:
+    def __init__(
+        self,
+        api_client: GoveeApiClient,
+        cache_ttl: int = SCENE_CACHE_TTL,
+        diy_probe: DiyProbe | None = None,
+        schedule: Callable[[Coroutine[Any, Any, None]], object] | None = None,
+    ) -> None:
         """Initialize the scene cache manager.
 
         Args:
             api_client: Govee REST API client.
             cache_ttl: Cache time-to-live in seconds (default 24 hours).
+            diy_probe: Optional account DIY list lookup ``(device_id, device)``. It
+                returns the account's DIY codes, or None when the probe is not
+                possible right now (no account login, unknown goods type), in
+                which case nothing is recorded and a later fetch may try again.
+            schedule: Runs the probe coroutine as a tracked background task.
         """
         self._api_client = api_client
         self._cache_ttl = cache_ttl
@@ -80,6 +108,14 @@ class SceneCacheManager:
 
         # Last DIY fetch outcome per device: {"count": n} or {"error": "<ExceptionClassName>"}
         self._diy_fetch_results: dict[str, dict[str, Any]] = {}
+
+        # Account (groups-diys) probe outcome per device, kept apart from the
+        # Developer result so a Developer refetch does not erase it.
+        self._diy_probe_results: dict[str, dict[str, Any]] = {}
+        # Devices probed during this integration load (probe at most once each).
+        self._diy_probed: set[str] = set()
+        self._diy_probe = diy_probe
+        self._schedule = schedule
 
         # In-flight request deduplication
         self._scene_inflight: dict[str, asyncio.Task[list[dict[str, Any]]]] = {}
@@ -102,9 +138,14 @@ class SceneCacheManager:
             device_id: Device identifier.
 
         Returns:
-            ``{"count": n}`` after a successful fetch or ``{"error": "<ExceptionClassName>"}``.
+            ``{"count": n}`` after a successful fetch or ``{"error": "<ExceptionClassName>"}``,
+            plus ``account_count`` and ``overlap_with_developer`` (or ``account_error``)
+            once the account probe has run.
         """
-        return self._diy_fetch_results.get(device_id)
+        result = self._diy_fetch_results.get(device_id)
+        if result is None:
+            return None
+        return {**result, **self._diy_probe_results.get(device_id, {})}
 
     def cleanup_stale(self, active_device_ids: set[str]) -> None:
         """Remove cache entries for devices no longer discovered.
@@ -115,10 +156,12 @@ class SceneCacheManager:
         stale_ids = set(self._scene_cache) - active_device_ids
         stale_ids |= set(self._diy_scene_cache) - active_device_ids
         stale_ids |= set(self._diy_fetch_results) - active_device_ids
+        stale_ids |= set(self._diy_probe_results) - active_device_ids
         for stale_id in stale_ids:
             self._scene_cache.pop(stale_id, None)
             self._diy_scene_cache.pop(stale_id, None)
             self._diy_fetch_results.pop(stale_id, None)
+            self._diy_probe_results.pop(stale_id, None)
         if stale_ids:
             _LOGGER.debug("Cleaned scene cache for %d removed devices", len(stale_ids))
 
@@ -293,6 +336,7 @@ class SceneCacheManager:
                 len(scenes),
                 device.name,
             )
+            self._maybe_schedule_diy_probe(device_id, device, scenes)
             return scenes
         except (GoveeApiError, TimeoutError) as err:
             # See _fetch_and_cache_scenes: a raw read TimeoutError here would
@@ -309,3 +353,39 @@ class SceneCacheManager:
             cached = cached_entry[1] if cached_entry else []
             _LOGGER.debug("Returning %d cached DIY scenes after error", len(cached))
             return cached
+
+    def _maybe_schedule_diy_probe(self, device_id: str, device: GoveeDevice, scenes: list[dict[str, Any]]) -> None:
+        """Schedule the account DIY probe once per device per load, never awaiting it."""
+        if (
+            self._diy_probe is None
+            or self._schedule is None
+            or device_id in self._diy_probed
+            or device.is_group
+            or not device.supports_diy_scenes
+        ):
+            return
+        self._diy_probed.add(device_id)
+        developer_codes = _coerce_codes(scene.get("value") for scene in scenes)
+        self._schedule(self._run_diy_probe(device_id, device, developer_codes))
+
+    async def _run_diy_probe(self, device_id: str, device: GoveeDevice, developer_codes: set[int]) -> None:
+        """Record how the account's DIY codes relate to the Developer DIY options; never raises."""
+        probe = self._diy_probe
+        if probe is None:
+            return
+        try:
+            codes = await probe(device_id, device)
+        except Exception as err:  # noqa: BLE001 - diagnostics only, must not escape the task
+            self._diy_probe_results[device_id] = {"account_error": type(err).__name__}
+            _LOGGER.debug("Account DIY probe for %s failed: %s", device.name, type(err).__name__)
+            return
+        if codes is None:
+            # Not possible right now (no login or goods type): allow a later try.
+            self._diy_probed.discard(device_id)
+            return
+        account_codes = _coerce_codes(codes)
+        self._diy_probe_results[device_id] = {
+            "account_count": len(codes),
+            "overlap_with_developer": len(account_codes & developer_codes),
+        }
+        _LOGGER.debug("Account DIY probe for %s: %d codes", device.name, len(codes))

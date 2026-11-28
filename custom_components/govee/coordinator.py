@@ -539,7 +539,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self._segment_locks: dict[str, asyncio.Lock] = {}
 
         # Scene cache manager
-        self._scene_cache = SceneCacheManager(api_client)
+        self._scene_cache = SceneCacheManager(
+            api_client,
+            diy_probe=self._probe_account_diys,
+            schedule=self._schedule_diy_probe,
+        )
 
         # Observers for state changes
 
@@ -563,6 +567,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # their own topic; commands have to be relayed through the gateway
         # (issue #135).
         self._gateway_routes: dict[str, dict[str, str]] = {}
+        # device_id -> Govee goodsType from the account device list (groups-diys probe).
+        self._goods_types: dict[str, int] = {}
 
         # BLE passthrough manager for MQTT-based commands
         self._ble_manager = BlePassthroughManager(
@@ -2534,6 +2540,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             # Gateway-attached BLE devices only act on commands published to
             # their gateway's topic, not their own (#135).
             self._gateway_routes = auth_client.gateway_routes()
+            self._goods_types = auth_client.goods_types()
             _LOGGER.debug(
                 "Fetched MQTT topics for %d devices (%d via a gateway)",
                 len(self._device_topics),
@@ -7393,6 +7400,28 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         scenes = await self.async_get_scenes(device_id, refresh=True) if device.supports_scenes else []
         diy_scenes = await self.async_get_diy_scenes(device_id, refresh=True) if device.supports_diy_scenes else []
         async_dispatcher_send(self.hass, scenes_refreshed_signal(device_id), scenes, diy_scenes)
+
+    def _schedule_diy_probe(self, coro: Coroutine[Any, Any, None]) -> None:
+        """Run the account DIY probe as a tracked background task, dropped after shutdown."""
+        if self._shut_down:
+            coro.close()
+            return
+        self._config_entry.async_create_background_task(self.hass, coro, "govee_diy_probe")
+
+    async def _probe_account_diys(self, device_id: str, device: GoveeDevice) -> list[int] | None:
+        """List the account's DIY codes for a device; None when it cannot be asked.
+
+        Returns None without IoT credentials, without a known goodsType, or when
+        the account login is unavailable after a token refresh.
+        """
+        goods_type = self._goods_types.get(device_id)
+        if not self._iot_credentials or goods_type is None:
+            return None
+        result: list[int] | None = await self._async_bff_call(
+            lambda client, token: client.fetch_diy_groups(token, device.sku, goods_type, device_id),
+            "account DIY list",
+        )
+        return result
 
     async def async_get_diy_scenes(
         self,
