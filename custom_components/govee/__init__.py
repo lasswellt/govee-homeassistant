@@ -93,6 +93,7 @@ PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.EVENT,  # Leak sensor button presses
     Platform.BUTTON,
+    Platform.SCENE,  # Tap-to-Run scenes (#288)
 ]
 
 
