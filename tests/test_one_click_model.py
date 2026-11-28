@@ -1,0 +1,86 @@
+"""Tests for the Tap-to-Run (exec-plat/home) parser."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+
+import pytest
+
+from custom_components.govee.models.one_click import OneClick, parse_one_clicks
+
+MSG_A = '{"msg":{"cmd":"turn","data":{"val":1},"cmdVersion":0,"type":1}}'
+MSG_B = '{"msg":{"cmd":"brightness","data":{"val":50},"cmdVersion":0,"type":1}}'
+MSG_DICT = {"msg": {"cmd": "turn", "data": {"val": 0}}}
+
+
+def _step(topic: str, *msgs: object) -> dict:
+    return {
+        "deviceObj": {"topic": topic, "sku": "H6008", "device": "AA:BB"},
+        "rule": [{"iotMsg": m, "blueMsg": "xx"} for m in msgs],
+    }
+
+
+BODY = {
+    "data": {
+        "components": [
+            {
+                "groupId": 7,
+                "groupName": "Evening",
+                "oneClicks": [
+                    {"presetId": 11, "name": "Movie", "iotRules": [_step("GD/a", MSG_A), _step("GD/b", MSG_B)]},
+                    {"presetId": 12, "name": "Dict", "iotRules": [_step("GD/a", MSG_DICT)]},
+                    {"presetId": 13, "name": "BLE", "iotRules": [{"deviceObj": {}, "rule": [{"blueMsg": "x"}]}]},
+                    {"presetId": 14, "name": "Rules only", "execRules": [{"a": 1}], "iotRules": []},
+                    "garbage",
+                    {"presetId": 11, "name": "Movie again", "iotRules": [_step("GD/a", MSG_A)]},
+                    {"name": "No preset", "iotRules": [_step("GD/c", MSG_A)]},
+                ],
+            },
+            "not a component",
+            {"name": "Other", "oneClicks": "bad"},
+        ]
+    }
+}
+
+
+def test_parse_full_body() -> None:
+    result = parse_one_clicks(BODY)
+    assert [oc.name for oc in result.one_clicks] == ["Movie", "Dict", "No preset"]
+    assert result.skipped == 4
+    movie = result.one_clicks[0]
+    assert movie.id == "7_11"
+    assert movie.group_name == "Evening"
+    assert [s.topic for s in movie.steps] == ["GD/a", "GD/b"]
+    assert [s.payload for s in movie.steps] == [MSG_A, MSG_B]
+    assert movie.steps[0].sku == "H6008"
+    assert movie.steps[0].device == "AA:BB"
+
+
+def test_dict_iotmsg_serialised() -> None:
+    step = parse_one_clicks(BODY).one_clicks[1].steps[0]
+    assert json.loads(step.payload) == MSG_DICT
+
+
+def test_fallback_id_deterministic() -> None:
+    first = parse_one_clicks(BODY).one_clicks[2]
+    second = parse_one_clicks(BODY).one_clicks[2]
+    assert first.id == second.id
+    assert first.id.startswith("oc_")
+    assert first.id != parse_one_clicks(BODY).one_clicks[0].id
+
+
+@pytest.mark.parametrize("body", [None, [], "x", 3, {}, {"data": None}, {"data": {"components": "x"}}])
+def test_non_dict_or_empty_body(body: object) -> None:
+    result = parse_one_clicks(body)
+    assert result.one_clicks == ()
+    assert result.skipped == 0
+
+
+def test_frozen() -> None:
+    one_click = parse_one_clicks(BODY).one_clicks[0]
+    assert isinstance(one_click, OneClick)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        one_click.name = "x"  # type: ignore[misc]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        one_click.steps[0].topic = "x"  # type: ignore[misc]
