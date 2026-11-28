@@ -105,6 +105,7 @@
           "enable_groups": "Enable group devices",
           "enable_scenes": "Enable scene selector",
           "enable_diy_scenes": "Enable DIY scene selector",
+          "enable_one_clicks": "Tap-to-Run scenes",
           "expose_transport_entities": "Expose per-device transport connectivity sensors",
           "enable_mqtt_control": "Send power, brightness, and color over MQTT (faster, experimental)",
           "confirm_commands": "Confirm light commands and resend dropped ones",
@@ -121,6 +122,7 @@
           "enable_groups": "Surfaces the device groups you created in the Govee app as single light entities. A command to a group is sent once and synced to all members by Govee's cloud, so it syncs better than grouping the lights with Home Assistant helpers. State is best-effort (groups cannot be polled), and group lights only support power, brightness, and color.",
           "enable_scenes": "Creates a scene dropdown per device that has scenes, and exposes the scenes as light effects. Turn off to save one API request per device at startup.",
           "enable_diy_scenes": "Creates a DIY scene dropdown per device that has DIY scenes created in the Govee app.",
+          "enable_one_clicks": "Add each Tap-to-Run from the Govee app as a Home Assistant scene. Needs the Govee account sign-in; Tap-to-Runs whose steps only work over Bluetooth are skipped.",
           "expose_transport_entities": "Adds one connectivity binary sensor per transport (cloud API, MQTT, Bluetooth, LAN) for every device. Off by default because it creates four extra diagnostic entities per device.",
           "enable_mqtt_control": "Routes power, brightness, and color commands through Govee's MQTT channel instead of the REST cloud API, reducing latency and bypassing REST rate limits. Requires email and password login (MQTT credentials). Falls back to REST automatically when MQTT is unavailable, and for any device that has not yet answered over MQTT (it answers the periodic status query, so keep that on). Experimental: it uses an undocumented channel, so leave it off if commands behave unexpectedly.",
           "confirm_commands": "After a power-off, brightness, colour or colour-temperature command to a light, waits a few seconds for the light's own real-time (AWS IoT) report and asks for one status if none comes. If the light still shows the old value, the command is sent once more over the cloud API. Lights only: appliances such as kettles, heaters and fans are never resent, and a power-on is never resent. A resend uses one cloud request, only when the daily budget and rate limit allow it. Requires email and password login; lights that have not reported over AWS IoT are left as they are. Off by default.",
@@ -635,6 +637,11 @@
           "manual": "Manual"
         }
       }
+    },
+    "scene": {
+      "one_click": {
+        "name": "Tap-to-Run {name}"
+      }
     }
   },
   "services": {
@@ -702,6 +709,9 @@
   "exceptions": {
     "command_failed": {
       "message": "Govee did not accept the command for {device}. Check the device's connectivity and the API rate limit, then try again."
+    },
+    "one_click_failed": {
+      "message": "Govee did not accept the Tap-to-Run {name}"
     },
     "device_offline": {
       "message": "Govee reports {device} as offline, so it did not receive the command. Check that the device has power and a Wi-Fi connection, then try again."

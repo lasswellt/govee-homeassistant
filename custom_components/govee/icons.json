@@ -274,6 +274,11 @@
       "kettle": {
         "default": "mdi:kettle"
       }
+    },
+    "scene": {
+      "one_click": {
+        "default": "mdi:gesture-tap-button"
+      }
     }
   }
 }

@@ -56,6 +56,7 @@ from .const import (
     CONF_API_TEMPERATURE_UNIT,
     CONF_EMAIL,
     CONF_ENABLE_DIY_SCENES,
+    CONF_ENABLE_ONE_CLICKS,
     CONF_ENABLE_GROUPS,
     CONF_CONFIRM_COMMANDS,
     CONF_ENABLE_MQTT_CONTROL,
@@ -75,6 +76,7 @@ from .const import (
     DEFAULT_API_TEMPERATURE_UNIT,
     DEFAULT_DAILY_REQUEST_BUDGET,
     DEFAULT_ENABLE_DIY_SCENES,
+    DEFAULT_ENABLE_ONE_CLICKS,
     DEFAULT_ENABLE_GROUPS,
     DEFAULT_CONFIRM_COMMANDS,
     DEFAULT_ENABLE_MQTT_CONTROL,
@@ -960,6 +962,10 @@ class GoveeOptionsFlow(OptionsFlow):
                     vol.Optional(
                         CONF_ENABLE_DIY_SCENES,
                         default=source.get(CONF_ENABLE_DIY_SCENES, DEFAULT_ENABLE_DIY_SCENES),
+                    ): bool,
+                    vol.Optional(
+                        CONF_ENABLE_ONE_CLICKS,
+                        default=source.get(CONF_ENABLE_ONE_CLICKS, DEFAULT_ENABLE_ONE_CLICKS),
                     ): bool,
                     vol.Optional(
                         CONF_EXPOSE_TRANSPORT_ENTITIES,
