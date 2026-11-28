@@ -1,7 +1,7 @@
 {
   "$schema": "blitz-tasks/1.0",
   "plan": "late-nov-sweep",
-  "updated": "2026-11-28T00:27:20Z",
+  "updated": "2026-11-28T17:52:13Z",
   "tasks": [
     {
       "id": "T-001",
@@ -833,9 +833,30 @@
       "status": "blocked",
       "blocked_reason": "hard_spec",
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T17:51:16Z",
+        "ok": false,
+        "failed": "for n in 291 292 302; do test \"$(gh pr view $n --json state --jq .state)\" = MERGED || exit 1; done",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "test \"$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')\" != v2026.11.0",
+            "exit": 0,
+            "duration_ms": 413,
+            "tail": "",
+            "recorded_at": "2026-11-28T17:51:15Z"
+          },
+          {
+            "cmd": "for n in 291 292 302; do test \"$(gh pr view $n --json state --jq .state)\" = MERGED || exit 1; done",
+            "exit": 1,
+            "duration_ms": 1215,
+            "tail": "",
+            "recorded_at": "2026-11-28T17:51:16Z"
+          }
+        ]
+      },
       "origin": "plan",
-      "notes": "Superseded by open-issues/T-001 (2026-11-25): Dependabot closed #302 in favour of #313, so verify[1] (#302 MERGED) can never pass. The merges and dry run happen there."
+      "notes": "OBSOLETE (2026-11-28 reconcile): #291/#292 merged 2026-11-27; #302 closed unmerged in favour of a newer claude-code-action bump | Superseded by open-issues/T-001 (2026-11-25): Dependabot closed #302 in favour of #313, so verify[1] (#302 MERGED) can never pass. The merges and dry run happen there."
     },
     {
       "id": "T-013",

@@ -398,3 +398,33 @@ jobs:
           python3 scripts/release_replies.py post \
             --replies "$RUNNER_TEMP/drafts/replies.json" \
             --subjects-file "$RUNNER_TEMP/subjects.txt"
+
+  alert:
+    # A scheduled night where any job failed opens one "Daily release failed"
+    # issue, or comments on the open one, so a broken night is seen the next
+    # morning (six failures in a row went unnoticed, 2026-11-19..24). Nights the
+    # gate turns down exit 0 and never get here; manual runs never alert. Only
+    # GitHub's own context reaches the shell, never text anyone can write.
+    needs: [gate, draft, publish]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULTS: "gate: ${{ needs.gate.result }}, draft: ${{ needs.draft.result }}, publish: ${{ needs.publish.result }}"
+        run: |
+          set -euo pipefail
+          TITLE="Daily release failed"
+          BODY="The scheduled release run on $(date -u +%F) failed ($RESULTS). Run: $RUN_URL"
+          NUMBER=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" \
+            --json number,title --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ -n "$NUMBER" ]; then
+            gh issue comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body "$BODY"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$BODY"
+          fi

@@ -29,3 +29,6 @@ Ruling: scope+select.py,light.py for T-009 to swap T-008 getattr(state, "active_
 ## 2026-11-24T04:24:04Z build T-011 start (attempt 1)
 ## 2026-11-24T04:30:41Z verify T-011 ok=true (4721 tests, 99.73%; brightness.py guard test added; six CI checks green on feb2e31; HA 2026.11.2 hand check recorded under T-004)
 Ruling: defer; T-012/T-013 wait for the v2026.11.1 release at 2026-11-25T02:00Z (T-012 verify[0]); resume with /blitz:build late-nov-sweep after it exists (T-012)
+
+## 2026-11-28T17:52:59Z build T-013 (main thread, inline)
+Added the alert job to daily-release.yml (schedule runs only, if: failure(), GITHUB_TOKEN issues: write on that job only). The dry-run check runs after the push to main.

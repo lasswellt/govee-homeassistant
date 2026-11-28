@@ -1,7 +1,7 @@
 {
   "$schema": "blitz-tasks/1.0",
   "plan": "nov-sweep",
-  "updated": "2026-11-28T00:27:20Z",
+  "updated": "2026-11-28T17:52:13Z",
   "tasks": [
     {
       "id": "T-001",
@@ -108,43 +108,43 @@
       "blocked_reason": "hard_spec",
       "attempts": 0,
       "last_verify": {
-        "ts": "2026-11-15T01:29:53Z",
+        "ts": "2026-11-28T17:50:35Z",
         "ok": false,
-        "failed": ".cc-sessions/venv312/bin/pytest -q -p no:cacheprovider -o addopts= --cov=custom_components.govee.config_flow --cov-fail-under=100 tests/test_config_flow_bluetooth.py tests/test_config_flow.py tests/test_config_flow_manager.py tests/test_config_flow_manager_steps.py",
-        "tail": "-------------------------------------------- TOTAL                                      426     32  92.49%  FAIL Required test coverage of 100% not reached. Total coverage: 92.49% 138 passed in 1.14s ",
+        "failed": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= --cov=custom_components.govee.config_flow --cov-fail-under=100 tests/test_config_flow_bluetooth.py tests/test_config_flow.py tests/test_config_flow_manager.py tests/test_config_flow_manager_steps.py",
+        "tail": "--------------------------------------------- TOTAL                                      431     32  92.58% FAIL Required test coverage of 100% not reached. Total coverage: 92.58% 145 passed in 1.34s ",
         "runs": [
           {
             "cmd": "git log --format=%s v2026.10.2..HEAD | grep -q 'Merge PR #273'",
             "exit": 0,
-            "duration_ms": 6,
+            "duration_ms": 7,
             "tail": "",
-            "recorded_at": "2026-11-15T01:29:51Z"
+            "recorded_at": "2026-11-28T17:50:32Z"
           },
           {
             "cmd": "git merge-base --is-ancestor refs/pr/273 HEAD",
             "exit": 0,
-            "duration_ms": 5,
+            "duration_ms": 6,
             "tail": "",
-            "recorded_at": "2026-11-15T01:29:51Z"
+            "recorded_at": "2026-11-28T17:50:32Z"
           },
           {
             "cmd": "grep -q 'SOURCE_BLUETOOTH' custom_components/govee/config_flow.py",
             "exit": 0,
             "duration_ms": 4,
             "tail": "",
-            "recorded_at": "2026-11-15T01:29:51Z"
+            "recorded_at": "2026-11-28T17:50:32Z"
           },
           {
-            "cmd": ".cc-sessions/venv312/bin/pytest -q -p no:cacheprovider -o addopts= --cov=custom_components.govee.config_flow --cov-fail-under=100 tests/test_config_flow_bluetooth.py tests/test_config_flow.py tests/test_config_flow_manager.py tests/test_config_flow_manager_steps.py",
+            "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= --cov=custom_components.govee.config_flow --cov-fail-under=100 tests/test_config_flow_bluetooth.py tests/test_config_flow.py tests/test_config_flow_manager.py tests/test_config_flow_manager_steps.py",
             "exit": 1,
-            "duration_ms": 2479,
-            "tail": "/home/lasswellt/Projects/govee-homeassistant/.cc-sessions/venv312/lib/python3.12/site-packages/pytest_asyncio/plugin.py:208: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the fixture caching scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to function scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\"\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n........................................................................ [ 52%]\n..............................INFO:homeassistant.loader:Loaded bluetooth_adapters from homeassistant.components.bluetooth_adapters\n...............................INFO:homeassistant.loader:Loaded bluetooth_adapters from homeassistant.components.bluetooth_adapters\n...../home/lasswellt/Projects/govee-homeassistant/.cc-sessions/venv312/lib/python3.12/site-packages/pytest_cov/plugin.py:355: CovFailUnderWarning: Coverage failure: total of 92.49 is less than fail-under=100.00\n  warnings.warn(CovFailUnderWarning(message), stacklevel=1)\n\nERROR: Coverage failure: total of 92.49 is less than fail-under=100.00\n                                                                         [100%]\n\n---------- coverage: platform linux, python 3.12.14-final-0 ----------\nName                                     Stmts   Miss   Cover   Missing\n-----------------------------------------------------------------------\ncustom_components/govee/config_flow.py     426     32  92.49%   640-641, 801, 981-982, 994, 1006-1034\n-----------------------------------------------------------------------\nTOTAL                                      426     32  92.49%\n\nFAIL Required test coverage of 100% not reached. Total coverage: 92.49%\n138 passed in 1.14s",
-            "recorded_at": "2026-11-15T01:29:53Z"
+            "duration_ms": 2533,
+            "tail": "........................................................................ [ 49%]\n...................................INFO:homeassistant.loader:Loaded bluetooth_adapters from homeassistant.components.bluetooth_adapters\n..................................... [ 99%]\n.\nERROR: Coverage failure: total of 92.58 is less than fail-under=100.00\n                                                                         [100%]\n================================ tests coverage ================================\n_______________ coverage: platform linux, python 3.14.8-final-0 ________________\n\nName                                     Stmts   Miss   Cover   Missing\n-----------------------------------------------------------------------\ncustom_components/govee/config_flow.py     431     32  92.58%   677-678, 840, 1028-1029, 1041, 1053-1081\n-----------------------------------------------------------------------\nTOTAL                                      431     32  92.58%\nFAIL Required test coverage of 100% not reached. Total coverage: 92.58%\n145 passed in 1.34s",
+            "recorded_at": "2026-11-28T17:50:35Z"
           }
         ]
       },
       "origin": "issue:273",
-      "notes": "SUPERSEDED by T-023: verify[3] ran a 4-file subset that never reaches config_flow lines covered by other test files (92.49 %); merge d2ab131 itself is correct (full suite: config_flow 100 %)."
+      "notes": "OBSOLETE (2026-11-28 reconcile): PR #273 merged 2026-11-15; check fails only because the config-flow subset reaches 92.58 % (full suite 100 %) | SUPERSEDED by T-023: verify[3] ran a 4-file subset that never reaches config_flow lines covered by other test files (92.49 %); merge d2ab131 itself is correct (full suite: config_flow 100 %)."
     },
     {
       "id": "T-003",
@@ -1501,11 +1501,60 @@
           "timeout": 600
         }
       ],
-      "passes": false,
-      "status": "in_progress",
+      "passes": true,
+      "status": "done",
       "blocked_reason": null,
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T17:51:15Z",
+        "ok": true,
+        "failed": "",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "git fetch -q --tags origin && M=$(git rev-list --merges --ancestry-path refs/pr/254..HEAD | tail -1) && test -n \"$M\" && TAG=$(git describe --tags --abbrev=0 \"$M^1\") && git diff --quiet \"$TAG\" \"$M^1\" -- custom_components/ ':(exclude)custom_components/govee/manifest.json'",
+            "exit": 0,
+            "duration_ms": 613,
+            "tail": "",
+            "recorded_at": "2026-11-28T17:50:36Z"
+          },
+          {
+            "cmd": "grep -q 'PR #254 tried on own lights' docs/plans/nov-sweep/progress.md",
+            "exit": 0,
+            "duration_ms": 5,
+            "tail": "",
+            "recorded_at": "2026-11-28T17:50:36Z"
+          },
+          {
+            "cmd": "git log --format=%s v2026.10.2..HEAD | grep -q 'Merge PR #254'",
+            "exit": 0,
+            "duration_ms": 7,
+            "tail": "",
+            "recorded_at": "2026-11-28T17:50:36Z"
+          },
+          {
+            "cmd": "grep -rq 'def ha_to_device_brightness' custom_components/govee",
+            "exit": 0,
+            "duration_ms": 11,
+            "tail": "",
+            "recorded_at": "2026-11-28T17:50:36Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= --cov=custom_components.govee --cov-fail-under=95 tests",
+            "exit": 0,
+            "duration_ms": 37712,
+            "tail": "m_components/govee/kettle/entities.py               167      0 100.00%\ncustom_components/govee/kettle/frames.py                  94      0 100.00%\ncustom_components/govee/kettle/labels.py                  37      0 100.00%\ncustom_components/govee/kettle/manager.py                240      0 100.00%\ncustom_components/govee/kettle/modes.py                   45      0 100.00%\ncustom_components/govee/light.py                         507      0 100.00%\ncustom_components/govee/models/__init__.py                 5      0 100.00%\ncustom_components/govee/models/commands.py               216      0 100.00%\ncustom_components/govee/models/energy_counter.py          68      0 100.00%\ncustom_components/govee/models/one_click.py              103      0 100.00%\ncustom_components/govee/models/state.py                  552      0 100.00%\ncustom_components/govee/models/transport.py               33      0 100.00%\ncustom_components/govee/number.py                        192      0 100.00%\ncustom_components/govee/platforms/__init__.py              0      0 100.00%\ncustom_components/govee/platforms/grouped_segment.py      81      0 100.00%\ncustom_components/govee/platforms/segment.py              83      0 100.00%\ncustom_components/govee/registry.py                       25      0 100.00%\ncustom_components/govee/repairs.py                        79      0 100.00%\ncustom_components/govee/request_budget.py                 40      0 100.00%\ncustom_components/govee/services.py                      142      0 100.00%\ncustom_components/govee/status_burst.py                   45      0 100.00%\ncustom_components/govee/switch.py                        401      0 100.00%\ncustom_components/govee/transport_health.py               78      0 100.00%\n-------------------------------------------------------------------------------------\nTOTAL                                                  14322     51  99.64%\nRequired test coverage of 95% reached. Total coverage: 99.64%\n4893 passed, 1 skipped in 36.50s",
+            "recorded_at": "2026-11-28T17:51:13Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/flake8 . && .cc-sessions/venv314/bin/mypy custom_components/govee && .cc-sessions/venv314/bin/black --check .",
+            "exit": 0,
+            "duration_ms": 1197,
+            "tail": "Success: no issues found in 61 source files\nAll done! ✨ 🍰 ✨\n222 files would be left unchanged.",
+            "recorded_at": "2026-11-28T17:51:15Z"
+          }
+        ]
+      },
       "origin": "issue:254",
       "notes": "User 2026-11-14: #254 later, own day, gated on hands-on. Preconditions: (1) tonight's release went out so nothing unreleased under custom_components/ precedes the merge (first verify); (2) approve the fork workflow run so CI runs on its head; (3) maintainer tried refs/pr/254 on 2-3 lights (1 %, 50 %, 100 %, segment brightness on a segment SKU, scene refresh, a change from the Govee app) and wrote 'PR #254 tried on own lights: <result>' in progress.md; (4) no other custom_components merge that Eastern day. Re-fetch refs/pr/254; resolve conflicts with tonight's merges (#271 select.py/light.py, #267 coordinator) in the merge commit."
     },

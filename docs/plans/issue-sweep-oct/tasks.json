@@ -1,7 +1,7 @@
 {
   "$schema": "blitz-tasks/1.0",
   "plan": "issue-sweep-oct",
-  "updated": "2026-10-02T01:03:19Z",
+  "updated": "2026-11-28T17:52:13Z",
   "tasks": [
     {
       "id": "T-001",
@@ -212,9 +212,37 @@
       "status": "blocked",
       "blocked_reason": "hard_spec",
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T17:52:02Z",
+        "ok": false,
+        "failed": "/tmp/claude-1000/-home-lasswellt-Projects-govee-homeassistant/b7101f46-014d-44f1-8beb-88aa11ef75c4/scratchpad/venv/bin/pytest -q --no-cov tests/test_connection_mode_sensor.py tests/test_sensor.py",
+        "tail": "bash: line 1: /tmp/claude-1000/-home-lasswellt-Projects-govee-homeassistant/b7101f46-014d-44f1-8beb-88aa11ef75c4/scratchpad/venv/bin/pytest: No such file or directory ",
+        "runs": [
+          {
+            "cmd": "grep -q 'mqtt_connected_since' custom_components/govee/coordinator.py",
+            "exit": 0,
+            "duration_ms": 6,
+            "tail": "",
+            "recorded_at": "2026-11-28T17:52:02Z"
+          },
+          {
+            "cmd": "grep -q 'mqtt_connected_since' custom_components/govee/sensor.py",
+            "exit": 0,
+            "duration_ms": 6,
+            "tail": "",
+            "recorded_at": "2026-11-28T17:52:02Z"
+          },
+          {
+            "cmd": "/tmp/claude-1000/-home-lasswellt-Projects-govee-homeassistant/b7101f46-014d-44f1-8beb-88aa11ef75c4/scratchpad/venv/bin/pytest -q --no-cov tests/test_connection_mode_sensor.py tests/test_sensor.py",
+            "exit": 127,
+            "duration_ms": 5,
+            "tail": "bash: line 1: /tmp/claude-1000/-home-lasswellt-Projects-govee-homeassistant/b7101f46-014d-44f1-8beb-88aa11ef75c4/scratchpad/venv/bin/pytest: No such file or directory",
+            "recorded_at": "2026-11-28T17:52:02Z"
+          }
+        ]
+      },
       "origin": "plan",
-      "notes": "research-misc.md #222: sensor.py _is_delivering/_active_transport (~83-90, ~966-985) trusts last_success_ts from a previous session. Add coordinator.mqtt_connected_since (-> _mqtt_client.connected_since, api/mqtt.py:426) next to mqtt_last_message_ts (coordinator.py:646); require last_success_ts >= it."
+      "notes": "OBSOLETE (2026-11-28 reconcile): #222 connection mode fixed in b64eb31 and follow-ups; verify points at a removed session venv | research-misc.md #222: sensor.py _is_delivering/_active_transport (~83-90, ~966-985) trusts last_success_ts from a previous session. Add coordinator.mqtt_connected_since (-> _mqtt_client.connected_since, api/mqtt.py:426) next to mqtt_last_message_ts (coordinator.py:646); require last_success_ts >= it."
     },
     {
       "id": "T-005",

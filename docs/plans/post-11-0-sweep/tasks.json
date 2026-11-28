@@ -1,7 +1,7 @@
 {
   "$schema": "blitz-tasks/1.0",
   "plan": "post-11-0-sweep",
-  "updated": "2026-11-28T00:27:20Z",
+  "updated": "2026-11-28T17:52:13Z",
   "tasks": [
     {
       "id": "T-001",
@@ -246,9 +246,23 @@
       "status": "blocked",
       "blocked_reason": "hard_spec",
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T17:51:18Z",
+        "ok": false,
+        "failed": "for n in 291 292 294; do test \"$(gh pr view $n --json state --jq .state)\" = MERGED || exit 1; done",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "for n in 291 292 294; do test \"$(gh pr view $n --json state --jq .state)\" = MERGED || exit 1; done",
+            "exit": 1,
+            "duration_ms": 1139,
+            "tail": "",
+            "recorded_at": "2026-11-28T17:51:18Z"
+          }
+        ]
+      },
       "origin": "plan",
-      "notes": "SUPERSEDED by T-013: research said merge the daily-release.yml bumps after tonight's release; dry_run does not exercise the publish job (download-artifact ~:321). Do not build."
+      "notes": "OBSOLETE (2026-11-28 reconcile): #291/#292 merged 2026-11-27; #294 closed unmerged (superseded) | SUPERSEDED by T-013: research said merge the daily-release.yml bumps after tonight's release; dry_run does not exercise the publish job (download-artifact ~:321). Do not build."
     },
     {
       "id": "T-006",
@@ -573,9 +587,37 @@
       "status": "blocked",
       "blocked_reason": "hard_spec",
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T17:52:00Z",
+        "ok": false,
+        "failed": "grep -q '\"version\": \"2026.11.0\"' custom_components/govee/manifest.json",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "set -o pipefail; .cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= --cov=custom_components.govee --cov-report=term --cov-fail-under=95 2>&1 | tail -3",
+            "exit": 0,
+            "duration_ms": 41062,
+            "tail": "TOTAL                                                  14322     51  99.64%\nRequired test coverage of 95% reached. Total coverage: 99.64%\n4893 passed, 1 skipped in 39.91s",
+            "recorded_at": "2026-11-28T17:51:59Z"
+          },
+          {
+            "cmd": ".cc-sessions/venv314/bin/flake8 custom_components tests && .cc-sessions/venv314/bin/black --check -q . && .cc-sessions/venv314/bin/mypy custom_components/govee",
+            "exit": 0,
+            "duration_ms": 1319,
+            "tail": "Success: no issues found in 61 source files",
+            "recorded_at": "2026-11-28T17:52:00Z"
+          },
+          {
+            "cmd": "grep -q '\"version\": \"2026.11.0\"' custom_components/govee/manifest.json",
+            "exit": 1,
+            "duration_ms": 5,
+            "tail": "",
+            "recorded_at": "2026-11-28T17:52:00Z"
+          }
+        ]
+      },
       "origin": "plan",
-      "notes": "SUPERSEDED by T-012: depended on T-005; T-012 is the same gate without it. Do not build."
+      "notes": "OBSOLETE (2026-11-28 reconcile): v2026.11.0 shipped; manifest has moved on to later versions | SUPERSEDED by T-012: depended on T-005; T-012 is the same gate without it. Do not build."
     },
     {
       "id": "T-012",
@@ -698,9 +740,30 @@
       "status": "open",
       "blocked_reason": null,
       "attempts": 0,
-      "last_verify": null,
+      "last_verify": {
+        "ts": "2026-11-28T17:52:02Z",
+        "ok": false,
+        "failed": "for n in 291 292 294; do test \"$(gh pr view $n --json state --jq .state)\" = MERGED || exit 1; done",
+        "tail": "",
+        "runs": [
+          {
+            "cmd": "test \"$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')\" != v2026.11.0",
+            "exit": 0,
+            "duration_ms": 580,
+            "tail": "",
+            "recorded_at": "2026-11-28T17:52:01Z"
+          },
+          {
+            "cmd": "for n in 291 292 294; do test \"$(gh pr view $n --json state --jq .state)\" = MERGED || exit 1; done",
+            "exit": 1,
+            "duration_ms": 1085,
+            "tail": "",
+            "recorded_at": "2026-11-28T17:52:02Z"
+          }
+        ]
+      },
       "origin": "plan",
-      "notes": "Replaces T-005. Research recommendation restored after a side-agent review: merging these before tonight puts untested action pins in the publish job (download-artifact at daily-release.yml ~:321), which dry_run skips. Do NOT start before tonight's release tag exists (verify[0]). Pins verified against tags (download v8.0.2, upload v7.0.2, claude-code-action v1.0.271); workflow uses only name/path (+if-no-files-found/retention-days). After merging, gh workflow run daily-release.yml -f dry_run=true; the next real run (2026-11-19 02:00Z) is the first publish with the new pins, and it skips unless custom_components/ changed."
+      "notes": "OBSOLETE (2026-11-28 reconcile): #291/#292 merged 2026-11-27; #294 closed unmerged (superseded) | Replaces T-005. Research recommendation restored after a side-agent review: merging these before tonight puts untested action pins in the publish job (download-artifact at daily-release.yml ~:321), which dry_run skips. Do NOT start before tonight's release tag exists (verify[0]). Pins verified against tags (download v8.0.2, upload v7.0.2, claude-code-action v1.0.271); workflow uses only name/path (+if-no-files-found/retention-days). After merging, gh workflow run daily-release.yml -f dry_run=true; the next real run (2026-11-19 02:00Z) is the first publish with the new pins, and it skips unless custom_components/ changed."
     }
   ]
 }
