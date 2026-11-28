@@ -62,6 +62,7 @@ custom_components/govee/
 ├── repairs.py           # Repairs framework integration
 ├── registry.py          # Device-registry lookups across HA versions (2026.10 deprecations)
 ├── diagnostics.py       # Diagnostics for troubleshooting
+├── scene.py            # Tap-to-Run scenes (account login, option)
 ├── scene_cache.py       # Scene / DIY scene cache with TTL
 ├── transport_health.py  # Per-device, per-transport health tracker
 ├── ble_advertisement.py # BLE advertisement correlation and enrolment
@@ -77,6 +78,7 @@ custom_components/govee/
 │   ├── device.py        # GoveeDevice, GoveeCapability, leak sensor models
 │   ├── state.py         # GoveeDeviceState, RGBColor
 │   ├── commands.py      # Command pattern implementations
+│   ├── one_click.py     # Tap-to-Run models parsed from the account list
 │   └── transport.py     # TransportHealth
 ├── platforms/           # Segment light entities (individual and grouped)
 └── api/                 # API layer

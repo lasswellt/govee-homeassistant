@@ -580,6 +580,12 @@ async def async_get_config_entry_diagnostics(
         # alone, without hardware and without leaking any address.
         "lan_active_count": coordinator.lan_active_count,
         "lan_unmatched_count": coordinator.lan_unmatched_count,
+        # Tap-to-Run (#288): counts only, never names, topics or iotMsg payloads.
+        "one_clicks": {
+            "enabled": coordinator.one_clicks_enabled,
+            "one_click_count": len(coordinator.one_clicks),
+            "one_click_skipped": coordinator.one_click_skipped,
+        },
         **_runtime_diag(coordinator),
     }
     return _redact(diagnostics_data)

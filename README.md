@@ -157,6 +157,7 @@ After setup, open **Settings** > **Devices & services** > **Govee Cloud Integrat
 | **Temperature unit from Govee API (thermometers)** | `Auto` | Govee returns thermometer values in the device's app unit with **no** unit metadata. **Auto** (default) reads your account's own °C/°F preference where Govee exposes it, falls back to converting the models known to report Fahrenheit, and trusts the rest; pick **Fahrenheit** if a reading still looks ~1.8× too high (e.g. 74 instead of 23), or **Celsius** to never convert. |
 | **Enable group devices** | `off` | Surface the device groups you created in the Govee app as single light entities (on/off only; state is best‑effort). |
 | **Enable scene selector** | `on` | Create a per‑device dropdown to activate Govee scenes. |
+| **Tap-to-Run scenes** | `off` | Create a scene for each Tap-to-Run from the Govee app. Needs the Govee account email/password sign-in. See [Tap-to-Run](#tap-to-run). |
 | **Enable DIY scene selector** | `on` | Create a per‑device dropdown for your DIY scenes. |
 | **Expose per‑device transport connectivity sensors** | `off` | Add diagnostic binary sensors showing each device's MQTT/BLE/LAN reachability. |
 | **Send power, brightness, and color over MQTT (faster, experimental)** | `off` | Routes those commands through Govee's MQTT channel instead of the REST API — lower latency, bypasses REST rate limits. Requires account login; falls back to REST automatically. Uses an undocumented channel, so leave off if commands misbehave. |
@@ -272,6 +273,14 @@ data:
 - **DreamView / video sync** — exposed as a switch on capable backlights. On models whose cloud toggle is rejected (e.g. H605C), the switch engages video mode over the AWS IoT session; turning it off restores your last colour, which is how the device leaves video mode.
 - Use the **`govee.refresh_scenes`** service to re‑pull the scene catalog (optionally for one `device_id`).
 
+### Tap-to-Run
+
+Turn on **Tap-to-Run scenes** in the options (it needs the account login) and each Tap-to-Run from the Govee app becomes a scene on the **Govee Integration** device, named `Tap-to-Run <name>`. Activate it with `scene.turn_on`. It sends the same stored commands the app sends, in order.
+
+- The list refreshes every 24 hours; reload the integration to pick up changes sooner.
+- Tap-to-Runs whose steps only work over Bluetooth, or that only use automations, are skipped.
+- The scenes are unavailable while the MQTT connection is down.
+
 ---
 
 ## Device groups
@@ -327,6 +336,7 @@ The H717A keeps its power switch and temperature sensor; its frames are unknown.
 - Govee does not report the active scene, per-segment colors, or several appliance settings, so those entities keep the last value the integration sent (optimistic state) and restore it across restarts.
 - Thermometer readings refresh on Govee's schedule, typically every 10 minutes for Wi-Fi sensors and up to an hour for Bluetooth sensors behind a gateway; see [Thermometers & sensors](#thermometers--sensors).
 - Account login, real-time MQTT, LAN control, and Bluetooth passthrough use undocumented interfaces that can stop working when Govee changes them. The developer API path is the stable one.
+- Tap-to-Run scenes skip Tap-to-Runs whose steps only work over Bluetooth. They rely on Govee's private app API, which can change without notice.
 - Bluetooth-only devices are not supported here; use Home Assistant's built-in `govee_ble` integration for those.
 - One Govee account carries one real-time session: two Home Assistant installs signed in to the same account evict each other from AWS IoT in turn. Use separate accounts.
 
