@@ -32,3 +32,5 @@ Ruling: defer; rename refresh pops the cached Entity.name (HA keeps translation_
 Ruling: defer; a probe that could not run (no credentials, no goodsType, no login after retry) leaves the device unprobed, so a later Developer DIY fetch (24 h TTL) may try again; no call is made in the first two cases (T-009, round 1)
 ## 2026-11-28T16:51:04Z build complete 9/9 done
 Ruling: defer; full sweep green on feat/tap-to-run-diy-probe (black, flake8, mypy strict, 4893 tests, 99.6% coverage, one_click.py raised from 93.2% to 100%). Merge to main after the 2026-11-29T02:00Z release, then /blitz:check --scope plan (plan, build)
+## 2026-11-28T17:58:08Z check CONDITIONAL check-report.md
+Ruling: spec-defect; critic REJECT (malformed 200 deleted scenes; fetch stamp set before the await) fixed in f6c63d4 with regression tests; critic not re-run (plan, check)

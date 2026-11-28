@@ -1,7 +1,7 @@
 {
   "$schema": "blitz-tasks/1.0",
   "plan": "diy-source-and-tap-to-run",
-  "updated": "2026-11-28T16:50:19Z",
+  "updated": "2026-11-28T17:57:54Z",
   "tasks": [
     {
       "id": "T-001",
@@ -35,7 +35,7 @@
       "blocked_reason": null,
       "attempts": 0,
       "last_verify": {
-        "ts": "2026-11-28T16:32:58Z",
+        "ts": "2026-11-28T17:57:13Z",
         "ok": true,
         "failed": "",
         "tail": "",
@@ -43,30 +43,30 @@
           {
             "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_one_click_model.py",
             "exit": 0,
-            "duration_ms": 1230,
-            "tail": "...........                                                              [100%]\n11 passed in 0.14s",
-            "recorded_at": "2026-11-28T16:32:57Z"
+            "duration_ms": 1317,
+            "tail": "............                                                             [100%]\n12 passed in 0.16s",
+            "recorded_at": "2026-11-28T17:57:13Z"
           },
           {
             "cmd": "grep -qE '^def parse_one_clicks' custom_components/govee/models/one_click.py",
             "exit": 0,
             "duration_ms": 4,
             "tail": "",
-            "recorded_at": "2026-11-28T16:32:57Z"
+            "recorded_at": "2026-11-28T17:57:13Z"
           },
           {
             "cmd": "grep -qE '@dataclass\\(frozen=True' custom_components/govee/models/one_click.py",
             "exit": 0,
             "duration_ms": 4,
             "tail": "",
-            "recorded_at": "2026-11-28T16:32:57Z"
+            "recorded_at": "2026-11-28T17:57:13Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
             "exit": 0,
-            "duration_ms": 197,
-            "tail": "Success: no issues found in 60 source files",
-            "recorded_at": "2026-11-28T16:32:58Z"
+            "duration_ms": 227,
+            "tail": "Success: no issues found in 61 source files",
+            "recorded_at": "2026-11-28T17:57:13Z"
           }
         ]
       },
@@ -107,7 +107,7 @@
       "blocked_reason": null,
       "attempts": 0,
       "last_verify": {
-        "ts": "2026-11-28T16:34:17Z",
+        "ts": "2026-11-28T17:57:16Z",
         "ok": true,
         "failed": "",
         "tail": "",
@@ -115,30 +115,30 @@
           {
             "cmd": "grep -q 'GOVEE_BFF_ONE_CLICK_URL = \"https://app2.govee.com/bff-app/v1/exec-plat/home\"' custom_components/govee/api/auth.py",
             "exit": 0,
-            "duration_ms": 4,
+            "duration_ms": 6,
             "tail": "",
-            "recorded_at": "2026-11-28T16:34:14Z"
+            "recorded_at": "2026-11-28T17:57:13Z"
           },
           {
             "cmd": "grep -qE 'async def fetch_one_clicks' custom_components/govee/api/auth.py",
             "exit": 0,
-            "duration_ms": 5,
+            "duration_ms": 6,
             "tail": "",
-            "recorded_at": "2026-11-28T16:34:14Z"
+            "recorded_at": "2026-11-28T17:57:13Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_auth_one_click.py tests/test_auth.py tests/test_cov_auth.py",
             "exit": 0,
-            "duration_ms": 2433,
-            "tail": "........................................................................ [ 27%]\n........................................................................ [ 54%]\n........................................................................ [ 81%]\n..................................................                       [100%]\n266 passed in 1.38s",
-            "recorded_at": "2026-11-28T16:34:17Z"
+            "duration_ms": 2692,
+            "tail": "........................................................................ [ 26%]\n........................................................................ [ 53%]\n........................................................................ [ 80%]\n......................................................                   [100%]\n270 passed in 1.44s",
+            "recorded_at": "2026-11-28T17:57:16Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
             "exit": 0,
-            "duration_ms": 207,
-            "tail": "Success: no issues found in 60 source files",
-            "recorded_at": "2026-11-28T16:34:17Z"
+            "duration_ms": 224,
+            "tail": "Success: no issues found in 61 source files",
+            "recorded_at": "2026-11-28T17:57:16Z"
           }
         ]
       },
@@ -173,7 +173,7 @@
       "blocked_reason": null,
       "attempts": 0,
       "last_verify": {
-        "ts": "2026-11-28T16:35:12Z",
+        "ts": "2026-11-28T17:57:18Z",
         "ok": true,
         "failed": "",
         "tail": "",
@@ -183,21 +183,21 @@
             "exit": 0,
             "duration_ms": 5,
             "tail": "",
-            "recorded_at": "2026-11-28T16:35:11Z"
+            "recorded_at": "2026-11-28T17:57:16Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_mqtt_publish_raw.py tests/test_cov_mqtt.py tests/test_mqtt_connection.py",
             "exit": 0,
-            "duration_ms": 1581,
-            "tail": "........................................................................ [ 91%]\n.......                                                                  [100%]\n79 passed in 0.53s",
-            "recorded_at": "2026-11-28T16:35:12Z"
+            "duration_ms": 1767,
+            "tail": "........................................................................ [ 91%]\n.......                                                                  [100%]\n79 passed in 0.60s",
+            "recorded_at": "2026-11-28T17:57:18Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
             "exit": 0,
-            "duration_ms": 208,
-            "tail": "Success: no issues found in 60 source files",
-            "recorded_at": "2026-11-28T16:35:12Z"
+            "duration_ms": 225,
+            "tail": "Success: no issues found in 61 source files",
+            "recorded_at": "2026-11-28T17:57:18Z"
           }
         ]
       },
@@ -248,7 +248,7 @@
       "blocked_reason": null,
       "attempts": 0,
       "last_verify": {
-        "ts": "2026-11-28T16:37:43Z",
+        "ts": "2026-11-28T17:57:35Z",
         "ok": true,
         "failed": "",
         "tail": "",
@@ -256,44 +256,44 @@
           {
             "cmd": "grep -qE 'CONF_ENABLE_ONE_CLICKS: Final = \"enable_one_clicks\"' custom_components/govee/const.py",
             "exit": 0,
-            "duration_ms": 4,
+            "duration_ms": 5,
             "tail": "",
-            "recorded_at": "2026-11-28T16:37:29Z"
+            "recorded_at": "2026-11-28T17:57:19Z"
           },
           {
             "cmd": "grep -q 'CONF_ENABLE_ONE_CLICKS' custom_components/govee/config_flow.py",
             "exit": 0,
-            "duration_ms": 4,
+            "duration_ms": 5,
             "tail": "",
-            "recorded_at": "2026-11-28T16:37:29Z"
+            "recorded_at": "2026-11-28T17:57:19Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/python -c \"import json;a=json.load(open('custom_components/govee/strings.json'));b=json.load(open('custom_components/govee/translations/en.json'));assert a==b;assert 'one_click' in a['entity']['scene'];assert 'enable_one_clicks' in json.dumps(a['options'])\"",
             "exit": 0,
-            "duration_ms": 18,
+            "duration_ms": 21,
             "tail": "",
-            "recorded_at": "2026-11-28T16:37:29Z"
+            "recorded_at": "2026-11-28T17:57:19Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/python -c \"import json;assert 'one_click' in json.load(open('custom_components/govee/icons.json'))['entity']['scene']\"",
             "exit": 0,
-            "duration_ms": 19,
+            "duration_ms": 18,
             "tail": "",
-            "recorded_at": "2026-11-28T16:37:29Z"
+            "recorded_at": "2026-11-28T17:57:19Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -n auto -o addopts= --cov=custom_components.govee.config_flow --cov-report=term-missing --cov-fail-under=100",
             "exit": 0,
-            "duration_ms": 13867,
-            "tail": "........................... [ 75%]\n........................................................................ [ 77%]\n........................................................................ [ 78%]\n........................................................................ [ 80%]\n........................................................................ [ 81%]\n........................................................................ [ 83%]\n........................................................................ [ 84%]\n........................................................................ [ 86%]\n........................................................................ [ 87%]\n........................................................................ [ 89%]\n........................................................................ [ 90%]\n..................................s..................................... [ 92%]\n........................................................................ [ 93%]\n........................................................................ [ 95%]\n........................................................................ [ 96%]\n........................................................................ [ 98%]\n........................................................................ [ 99%]\n..................                                                       [100%]\n================================ tests coverage ================================\n_______________ coverage: platform linux, python 3.14.8-final-0 ________________\n\nName                                     Stmts   Miss    Cover   Missing\n------------------------------------------------------------------------\ncustom_components/govee/config_flow.py     431      0  100.00%\n------------------------------------------------------------------------\nTOTAL                                      431      0  100.00%\nRequired test coverage of 100% reached. Total coverage: 100.00%\n4841 passed, 1 skipped in 11.73s",
-            "recorded_at": "2026-11-28T16:37:43Z"
+            "duration_ms": 15706,
+            "tail": "........................... [ 76%]\n........................................................................ [ 77%]\n........................................................................ [ 79%]\n........................................................................ [ 80%]\n........................................................................ [ 82%]\n........................................................................ [ 83%]\n........................................................................ [ 85%]\n........................................................................ [ 86%]\n........................................................................ [ 88%]\n........................................................................ [ 89%]\n........................................................................ [ 91%]\n............................................s........................... [ 92%]\n........................................................................ [ 94%]\n........................................................................ [ 95%]\n........................................................................ [ 96%]\n........................................................................ [ 98%]\n........................................................................ [ 99%]\n.....                                                                    [100%]\n================================ tests coverage ================================\n_______________ coverage: platform linux, python 3.14.8-final-0 ________________\n\nName                                     Stmts   Miss    Cover   Missing\n------------------------------------------------------------------------\ncustom_components/govee/config_flow.py     431      0  100.00%\n------------------------------------------------------------------------\nTOTAL                                      431      0  100.00%\nRequired test coverage of 100% reached. Total coverage: 100.00%\n4900 passed, 1 skipped in 13.07s",
+            "recorded_at": "2026-11-28T17:57:34Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
             "exit": 0,
-            "duration_ms": 198,
-            "tail": "Success: no issues found in 60 source files",
-            "recorded_at": "2026-11-28T16:37:43Z"
+            "duration_ms": 242,
+            "tail": "Success: no issues found in 61 source files",
+            "recorded_at": "2026-11-28T17:57:35Z"
           }
         ]
       },
@@ -336,7 +336,7 @@
       "blocked_reason": null,
       "attempts": 0,
       "last_verify": {
-        "ts": "2026-11-28T16:42:07Z",
+        "ts": "2026-11-28T17:57:38Z",
         "ok": true,
         "failed": "",
         "tail": "",
@@ -344,30 +344,30 @@
           {
             "cmd": "grep -qE 'async def async_activate_one_click' custom_components/govee/coordinator.py",
             "exit": 0,
-            "duration_ms": 5,
+            "duration_ms": 6,
             "tail": "",
-            "recorded_at": "2026-11-28T16:42:04Z"
+            "recorded_at": "2026-11-28T17:57:35Z"
           },
           {
             "cmd": "grep -qE 'fetch_one_clicks' custom_components/govee/coordinator.py && grep -qE 'async_publish_raw' custom_components/govee/coordinator.py",
             "exit": 0,
-            "duration_ms": 5,
+            "duration_ms": 6,
             "tail": "",
-            "recorded_at": "2026-11-28T16:42:04Z"
+            "recorded_at": "2026-11-28T17:57:35Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_coordinator_one_click.py tests/test_setup_entry.py tests/test_setup_entry_account.py",
             "exit": 0,
-            "duration_ms": 2409,
-            "tail": "..............................s..................                        [100%]\n48 passed, 1 skipped in 1.29s",
-            "recorded_at": "2026-11-28T16:42:07Z"
+            "duration_ms": 3307,
+            "tail": "................................s..................                      [100%]\n50 passed, 1 skipped in 1.90s",
+            "recorded_at": "2026-11-28T17:57:38Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
             "exit": 0,
-            "duration_ms": 207,
-            "tail": "Success: no issues found in 60 source files",
-            "recorded_at": "2026-11-28T16:42:07Z"
+            "duration_ms": 236,
+            "tail": "Success: no issues found in 61 source files",
+            "recorded_at": "2026-11-28T17:57:38Z"
           }
         ]
       },
@@ -413,7 +413,7 @@
       "blocked_reason": null,
       "attempts": 0,
       "last_verify": {
-        "ts": "2026-11-28T16:44:55Z",
+        "ts": "2026-11-28T17:57:45Z",
         "ok": true,
         "failed": "",
         "tail": "",
@@ -423,35 +423,35 @@
             "exit": 0,
             "duration_ms": 4,
             "tail": "",
-            "recorded_at": "2026-11-28T16:44:51Z"
+            "recorded_at": "2026-11-28T17:57:38Z"
           },
           {
             "cmd": "grep -qE 'class GoveeOneClickScene' custom_components/govee/scene.py && grep -q '_attr_translation_key = \"one_click\"' custom_components/govee/scene.py && grep -q 'PARALLEL_UPDATES = 0' custom_components/govee/scene.py",
             "exit": 0,
-            "duration_ms": 7,
+            "duration_ms": 9,
             "tail": "",
-            "recorded_at": "2026-11-28T16:44:51Z"
+            "recorded_at": "2026-11-28T17:57:38Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_scene.py tests/test_setup_entry.py tests/test_setup_entry_account.py",
             "exit": 0,
-            "duration_ms": 3077,
-            "tail": "......................s..................                                [100%]\n40 passed, 1 skipped in 1.90s",
-            "recorded_at": "2026-11-28T16:44:54Z"
+            "duration_ms": 5126,
+            "tail": "......................s..................                                [100%]\n40 passed, 1 skipped in 3.69s",
+            "recorded_at": "2026-11-28T17:57:43Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
             "exit": 0,
-            "duration_ms": 234,
+            "duration_ms": 399,
             "tail": "Success: no issues found in 61 source files",
-            "recorded_at": "2026-11-28T16:44:54Z"
+            "recorded_at": "2026-11-28T17:57:44Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/flake8 custom_components/govee/scene.py custom_components/govee/__init__.py",
             "exit": 0,
-            "duration_ms": 229,
+            "duration_ms": 792,
             "tail": "",
-            "recorded_at": "2026-11-28T16:44:55Z"
+            "recorded_at": "2026-11-28T17:57:45Z"
           }
         ]
       },
@@ -495,7 +495,7 @@
       "blocked_reason": null,
       "attempts": 0,
       "last_verify": {
-        "ts": "2026-11-28T16:46:35Z",
+        "ts": "2026-11-28T17:57:47Z",
         "ok": true,
         "failed": "",
         "tail": "",
@@ -503,30 +503,30 @@
           {
             "cmd": "grep -q 'one_click_count' custom_components/govee/diagnostics.py && grep -q 'one_click_skipped' custom_components/govee/diagnostics.py",
             "exit": 0,
-            "duration_ms": 6,
+            "duration_ms": 27,
             "tail": "",
-            "recorded_at": "2026-11-28T16:46:33Z"
+            "recorded_at": "2026-11-28T17:57:45Z"
           },
           {
             "cmd": "grep -qi 'Tap-to-Run' README.md && grep -q 'scene.py' CLAUDE.md",
             "exit": 0,
-            "duration_ms": 5,
+            "duration_ms": 11,
             "tail": "",
-            "recorded_at": "2026-11-28T16:46:33Z"
+            "recorded_at": "2026-11-28T17:57:45Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_diagnostics_one_click.py tests/test_diagnostics.py",
             "exit": 0,
-            "duration_ms": 1602,
-            "tail": ".............................................                            [100%]\n45 passed in 0.50s",
-            "recorded_at": "2026-11-28T16:46:35Z"
+            "duration_ms": 2253,
+            "tail": ".............................................                            [100%]\n45 passed in 0.75s",
+            "recorded_at": "2026-11-28T17:57:47Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
             "exit": 0,
-            "duration_ms": 205,
+            "duration_ms": 247,
             "tail": "Success: no issues found in 61 source files",
-            "recorded_at": "2026-11-28T16:46:35Z"
+            "recorded_at": "2026-11-28T17:57:47Z"
           }
         ]
       },
@@ -567,7 +567,7 @@
       "blocked_reason": null,
       "attempts": 0,
       "last_verify": {
-        "ts": "2026-11-28T16:48:07Z",
+        "ts": "2026-11-28T17:57:51Z",
         "ok": true,
         "failed": "",
         "tail": "",
@@ -577,28 +577,28 @@
             "exit": 0,
             "duration_ms": 4,
             "tail": "",
-            "recorded_at": "2026-11-28T16:48:04Z"
+            "recorded_at": "2026-11-28T17:57:47Z"
           },
           {
             "cmd": "grep -qE 'async def fetch_diy_groups' custom_components/govee/api/auth.py && grep -qE 'def goods_types' custom_components/govee/api/auth.py",
             "exit": 0,
-            "duration_ms": 5,
+            "duration_ms": 7,
             "tail": "",
-            "recorded_at": "2026-11-28T16:48:04Z"
+            "recorded_at": "2026-11-28T17:57:48Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_auth_diy_groups.py tests/test_auth.py tests/test_cov_auth.py",
             "exit": 0,
-            "duration_ms": 2409,
-            "tail": "........................................................................ [ 26%]\n........................................................................ [ 53%]\n........................................................................ [ 79%]\n.......................................................                  [100%]\n271 passed in 1.38s",
-            "recorded_at": "2026-11-28T16:48:07Z"
+            "duration_ms": 3223,
+            "tail": "........................................................................ [ 26%]\n........................................................................ [ 53%]\n........................................................................ [ 79%]\n.......................................................                  [100%]\n271 passed in 1.82s",
+            "recorded_at": "2026-11-28T17:57:51Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
             "exit": 0,
-            "duration_ms": 195,
+            "duration_ms": 250,
             "tail": "Success: no issues found in 61 source files",
-            "recorded_at": "2026-11-28T16:48:07Z"
+            "recorded_at": "2026-11-28T17:57:51Z"
           }
         ]
       },
@@ -641,7 +641,7 @@
       "blocked_reason": null,
       "attempts": 0,
       "last_verify": {
-        "ts": "2026-11-28T16:50:19Z",
+        "ts": "2026-11-28T17:57:54Z",
         "ok": true,
         "failed": "",
         "tail": "",
@@ -649,30 +649,30 @@
           {
             "cmd": "grep -q 'account_count' custom_components/govee/scene_cache.py && grep -q 'overlap_with_developer' custom_components/govee/scene_cache.py && grep -q 'account_error' custom_components/govee/scene_cache.py",
             "exit": 0,
-            "duration_ms": 7,
+            "duration_ms": 6,
             "tail": "",
-            "recorded_at": "2026-11-28T16:50:17Z"
+            "recorded_at": "2026-11-28T17:57:51Z"
           },
           {
             "cmd": "grep -qE 'fetch_diy_groups' custom_components/govee/coordinator.py",
             "exit": 0,
-            "duration_ms": 5,
+            "duration_ms": 4,
             "tail": "",
-            "recorded_at": "2026-11-28T16:50:17Z"
+            "recorded_at": "2026-11-28T17:57:51Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/pytest -q -p no:cacheprovider -o addopts= tests/test_scene_cache_diy_probe.py tests/test_scene_cache.py tests/test_diagnostics.py",
             "exit": 0,
-            "duration_ms": 2156,
-            "tail": "........................................................................ [ 94%]\n....                                                                     [100%]\n76 passed in 1.09s",
-            "recorded_at": "2026-11-28T16:50:19Z"
+            "duration_ms": 2386,
+            "tail": "........................................................................ [ 94%]\n....                                                                     [100%]\n76 passed in 1.16s",
+            "recorded_at": "2026-11-28T17:57:53Z"
           },
           {
             "cmd": ".cc-sessions/venv314/bin/mypy custom_components/govee",
             "exit": 0,
-            "duration_ms": 210,
+            "duration_ms": 220,
             "tail": "Success: no issues found in 61 source files",
-            "recorded_at": "2026-11-28T16:50:19Z"
+            "recorded_at": "2026-11-28T17:57:54Z"
           }
         ]
       },
