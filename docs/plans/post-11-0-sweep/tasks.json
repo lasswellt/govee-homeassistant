@@ -1,7 +1,7 @@
 {
   "$schema": "blitz-tasks/1.0",
   "plan": "post-11-0-sweep",
-  "updated": "2026-11-28T17:52:13Z",
+  "updated": "2026-11-28T18:05:42Z",
   "tasks": [
     {
       "id": "T-001",
@@ -737,8 +737,8 @@
         }
       ],
       "passes": false,
-      "status": "open",
-      "blocked_reason": null,
+      "status": "blocked",
+      "blocked_reason": "hard_spec",
       "attempts": 0,
       "last_verify": {
         "ts": "2026-11-28T17:52:02Z",
