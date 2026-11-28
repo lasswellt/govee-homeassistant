@@ -1208,6 +1208,37 @@ class GoveeAwsIotClient:
             _LOGGER.error("Failed to publish %s: %s", cmd, err)
             return False
 
+    async def async_publish_raw(self, topic: str, payload: str) -> bool:
+        """Publish a pre-built payload to a device topic, unchanged.
+
+        Used for Tap-to-Run steps whose iotMsg Govee stores pre-built (#288);
+        unlike async_publish_command, no envelope is added and the payload is
+        not re-encoded.
+
+        Args:
+            topic: Device-specific MQTT topic.
+            payload: Exact string to publish.
+
+        Returns:
+            True once a QoS 1 publish was acknowledged, False when MQTT is not
+            connected, the topic or payload is empty, or the publish failed.
+        """
+        if not self._connected or self._client is None:
+            _LOGGER.warning("Cannot publish Tap-to-Run step: MQTT not connected")
+            return False
+
+        if not topic or not payload:
+            _LOGGER.warning("Cannot publish Tap-to-Run step: missing topic or payload")
+            return False
+
+        try:
+            await self._client.publish(topic, payload, qos=1, timeout=ACK_TIMEOUT)
+        except Exception as err:
+            _LOGGER.error("Failed to publish Tap-to-Run step: %s", err)
+            return False
+        _LOGGER.debug("Published Tap-to-Run step to %s...", topic[:30])
+        return True
+
     async def async_publish_status_query(
         self,
         device_topic: str | None,
