@@ -2595,8 +2595,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """Start a background Tap-to-Run refresh once the TTL has lapsed."""
         if not self._one_clicks_enabled or not self._iot_credentials or self._shut_down:
             return
+        # None means no fetch has finished yet (the bounded startup step timed
+        # out, or the account login arrived after setup), so one is due now.
         fetched_at = self._one_clicks_fetched_at
-        if fetched_at is None or time.monotonic() - fetched_at < ONE_CLICK_REFRESH_INTERVAL.total_seconds():
+        if fetched_at is not None and time.monotonic() - fetched_at < ONE_CLICK_REFRESH_INTERVAL.total_seconds():
             return
         task = self._one_click_refresh_task
         if task is not None and not task.done():

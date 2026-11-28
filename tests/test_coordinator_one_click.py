@@ -192,6 +192,19 @@ class TestRefresh:
             coro.close()
 
     @pytest.mark.asyncio
+    async def test_never_fetched_is_due(self, monkeypatch, sent):
+        # The bounded startup step timed out (or the login arrived after setup):
+        # the first poll starts the fetch instead of waiting for a reload.
+        _auth(monkeypatch, OneClickParseResult((_oc(),), 0))
+        coord = _coordinator()
+        tasks = self._poll_ready(coord)
+        assert coord._one_clicks_fetched_at is None
+        await coord._async_poll_all()
+        assert len(tasks.pending) == 1
+        await tasks.run()
+        assert list(coord.one_clicks) == ["1"]
+
+    @pytest.mark.asyncio
     async def test_failed_refresh_retries_after_interval_not_each_poll(self, monkeypatch, sent):
         _auth(monkeypatch, GoveeApiError("boom"))
         coord = _coordinator()
