@@ -47,6 +47,7 @@ from .api.openapi_events import GoveeOpenApiEventClient
 from .ble_passthrough import BlePassthroughManager
 from .command_confirm import CommandConfirmer, PendingConfirm
 from .kettle.manager import KettleManager
+from .models.one_click import OneClick
 from .status_burst import StatusBurst
 
 from homeassistant.helpers.event import async_call_later
@@ -80,6 +81,8 @@ from .api.lan_client import (
 from .api.lan_control import command_to_lan, lan_brightness_to_device
 from .brightness import normalize_reported_brightness
 from .const import (
+    CONF_ENABLE_ONE_CLICKS,
+    DEFAULT_ENABLE_ONE_CLICKS,
     ACCOUNT_LOGIN_RETRY_INTERVAL,
     ACCOUNT_LOGIN_RETRY_MAX_INTERVAL,
     CONF_ENABLE_H6104_BLE,
@@ -342,6 +345,14 @@ HUMIDITY_VERIFICATION_DELAY_SECONDS = 8
 TOPIC_REFRESH_MIN_INTERVAL = 600
 
 
+ONE_CLICK_REFRESH_INTERVAL: Final = timedelta(hours=24)
+
+
+def one_clicks_updated_signal(entry_id: str) -> str:
+    """Dispatcher signal sent when the account's Tap-to-Run list changes."""
+    return f"{DOMAIN}_one_clicks_{entry_id}"
+
+
 @dataclasses.dataclass
 class _LanReadOverlay:
     """Device-native LAN ``devStatus`` shaped for ``update_from_lan`` (issue #57).
@@ -406,6 +417,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
     # coordinators that skip __init__ working.
     _budget_pacing_announced = False
     _header_deferred = False
+    # Tap-to-Run option; the class default keeps hand-built coordinators working.
+    _one_clicks_enabled: bool = False
     # Set by async_shutdown. Timer callbacks run as untracked hass tasks, so
     # one that was mid-await when the entry unloaded must not re-arm itself
     # or open a second MQTT session on the dead coordinator.
@@ -494,6 +507,13 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self.options_snapshot: dict[str, Any] = dict(config_entry.options)
         self._api_client = api_client
         self._iot_credentials = iot_credentials
+        self._one_clicks_enabled: bool = bool(
+            config_entry.options.get(CONF_ENABLE_ONE_CLICKS, DEFAULT_ENABLE_ONE_CLICKS)
+        )
+        self._one_clicks: dict[str, OneClick] = {}
+        self._one_click_skipped: int = 0
+        self._one_clicks_fetched_at: float | None = None
+        self._one_click_refresh_task: asyncio.Task[None] | None = None
         self._login_retry_unsub: CALLBACK_TYPE | None = None
         # Delay before the next background login retry; doubles per failure.
         self._login_retry_delay: float = ACCOUNT_LOGIN_RETRY_INTERVAL
@@ -1452,6 +1472,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             # Fetch device-specific MQTT topics for publishing commands. Bounded:
             # it hits the legacy + BFF device lists and must not hang setup (#146).
             await self._run_startup_step(self._fetch_device_topics(), "fetch device topics")
+            await self._run_startup_step(self._fetch_one_clicks(), "fetch Tap-to-Runs")
             # Devices are largely poll-triggered responders on their own MQTT
             # topic, not autonomous pushers (see async_publish_status_query).
             # The initial query itself is fired from _on_mqtt_connected, not
@@ -2527,6 +2548,75 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             # but the integration can still function with polling
         except Exception as err:
             _LOGGER.warning("Unexpected error fetching device topics: %s", err)
+
+    @property
+    def one_clicks(self) -> Mapping[str, OneClick]:
+        """The account's Tap-to-Runs by id (empty when the option is off)."""
+        return self._one_clicks
+
+    @property
+    def one_click_skipped(self) -> int:
+        """Count of Tap-to-Runs the last fetch could not use."""
+        return self._one_click_skipped
+
+    @property
+    def one_clicks_enabled(self) -> bool:
+        """Whether the Tap-to-Run option is on."""
+        return self._one_clicks_enabled
+
+    async def _fetch_one_clicks(self) -> None:
+        """Fetch the Tap-to-Run list; any failure keeps the previous list and never raises."""
+        if not self._one_clicks_enabled or not self._iot_credentials:
+            return
+
+        async def _op(auth_client: GoveeAuthClient, token: str) -> Any:
+            return await auth_client.fetch_one_clicks(token)
+
+        self._one_clicks_fetched_at = time.monotonic()
+        try:
+            result = await self._async_bff_call(_op, "Tap-to-Run list")
+        except GoveeApiError as err:
+            _LOGGER.debug("Failed to fetch Tap-to-Runs: %s", err)
+            return
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Unexpected error fetching Tap-to-Runs: %s", type(err).__name__)
+            return
+        if result is None:
+            return
+        fresh = {one_click.id: one_click for one_click in result.one_clicks}
+        changed = fresh != self._one_clicks or list(fresh) != list(self._one_clicks)
+        self._one_clicks = fresh
+        self._one_click_skipped = result.skipped
+        _LOGGER.debug("Fetched %d Tap-to-Runs (%d skipped)", len(fresh), result.skipped)
+        if changed:
+            async_dispatcher_send(self.hass, one_clicks_updated_signal(self._config_entry.entry_id))
+
+    def _maybe_refresh_one_clicks(self) -> None:
+        """Start a background Tap-to-Run refresh once the TTL has lapsed."""
+        if not self._one_clicks_enabled or not self._iot_credentials or self._shut_down:
+            return
+        fetched_at = self._one_clicks_fetched_at
+        if fetched_at is None or time.monotonic() - fetched_at < ONE_CLICK_REFRESH_INTERVAL.total_seconds():
+            return
+        task = self._one_click_refresh_task
+        if task is not None and not task.done():
+            return
+        self._one_click_refresh_task = self._config_entry.async_create_background_task(
+            self.hass, self._fetch_one_clicks(), "govee_one_click_refresh"
+        )
+
+    async def async_activate_one_click(self, one_click_id: str) -> bool:
+        """Publish a Tap-to-Run's steps in order; False on the first failure or when MQTT is down."""
+        one_click = self._one_clicks.get(one_click_id)
+        client = self._mqtt_client
+        if one_click is None or client is None or not client.connected:
+            return False
+        total = len(one_click.steps)
+        for index, step in enumerate(one_click.steps):
+            if not await client.async_publish_raw(step.topic, step.payload):
+                _LOGGER.debug("Tap-to-Run step %d of %d failed to publish", index + 1, total)
+                return False
+        return True
 
     def _apply_bff_segment_counts(self, counts: dict[str, int]) -> None:
         """Adopt the account's segment count for SKUs in ``BFF_SEGMENT_COUNT_SKUS`` (#301).
@@ -4586,6 +4676,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # Pick up devices added to the account since setup (#101). Throttled and
         # failure-isolated inside the method so it never disrupts the state poll.
         await self._async_maybe_rediscover_devices()
+        self._maybe_refresh_one_clicks()
 
         if not self._devices:
             return self._states
@@ -7436,6 +7527,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             self._mqtt_silence_unsub = None
         if self._command_confirmer is not None:
             self._command_confirmer.cancel_all()
+        if self._one_click_refresh_task is not None and not self._one_click_refresh_task.done():
+            self._one_click_refresh_task.cancel()
+        self._one_click_refresh_task = None
         self.kettles.async_shutdown()
         self.status_burst.async_shutdown()
         # Cancel BFF polling
