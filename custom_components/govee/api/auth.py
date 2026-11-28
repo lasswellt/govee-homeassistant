@@ -33,6 +33,7 @@ from ..models.device import (
     THERMO_HYGRO_BFF_READ_SKUS,
     THERMO_HYGRO_BFF_SKUS,
 )
+from ..models.one_click import OneClickParseResult, parse_one_clicks
 from .exceptions import (
     Govee2FACodeInvalidError,
     Govee2FARequiredError,
@@ -223,6 +224,7 @@ GOVEE_LEAK_WARN_URL = "https://app2.govee.com/leak/rest/device/v1/warnMessage"
 # INet.leakWarnLifted, GateWayLeakWarnLiftedRequest). Once read, warnMessage
 # has no unread LeakageAlert left, so the detector polls dry again.
 GOVEE_LEAK_WARN_LIFTED_URL = "https://app2.govee.com/leak/rest/device/v1/warnLifted"
+GOVEE_BFF_ONE_CLICK_URL = "https://app2.govee.com/bff-app/v1/exec-plat/home"
 GOVEE_CLIENT_TYPE = "1"
 GOVEE_APP_VERSION = "7.4.10"
 GOVEE_IOT_VERSION = "0"
@@ -769,6 +771,36 @@ class GoveeAuthClient:
             devices = _bff_devices(data)
             self._gateway_routes = self._extract_gateway_routes(devices)
             return self._extract_topics_from_devices(devices)
+
+    async def fetch_one_clicks(self, token: str, client_id: str | None = None) -> OneClickParseResult:
+        """Fetch the account's Tap-to-Runs from the BFF ``exec-plat/home`` endpoint.
+
+        Args:
+            token: Authentication token from login response.
+            client_id: Client ID for the headers. Defaults to the one stored
+                during login(); it must match the login's client_id.
+
+        Returns:
+            The usable Tap-to-Runs and the number of entries skipped.
+
+        Raises:
+            GoveeAuthError: HTTP 401 or an in-body 401 envelope.
+            GoveeApiError: Non-200 status, an in-body error, or a non-JSON body.
+        """
+        headers = self._build_govee_headers(client_id or self._client_id)
+        headers["Authorization"] = f"Bearer {token}"
+        async with self._require_session().get(GOVEE_BFF_ONE_CLICK_URL, headers=headers) as response:
+            await _raise_if_unauthorized(response, "Tap-to-Run list")
+            data = await _read_json_lenient(response)
+            if response.status != 200:
+                message = _error_message(data, response.status)
+                raise GoveeApiError(f"Tap-to-Run list failed: {message}", code=response.status)
+            if data is None:
+                raise GoveeApiError("Tap-to-Run list returned invalid JSON", code=response.status)
+            _raise_for_bff_status(data, "Tap-to-Run list")
+        result = parse_one_clicks(data)
+        _LOGGER.debug("Tap-to-Run list: %d parsed, %d skipped", len(result.one_clicks), result.skipped)
+        return result
 
     async def fetch_device_topics(
         self,
