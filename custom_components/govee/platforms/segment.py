@@ -20,8 +20,8 @@ from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from ..brightness import ha_to_device_brightness
-from ..const import SUFFIX_SEGMENT
+from ..brightness import device_to_ha_brightness, ha_to_device_brightness
+from ..const import BUBBLE_LIGHT_SEGMENT_INDEX, SUFFIX_SEGMENT
 from ..coordinator import GoveeCoordinator
 from ..entity import GoveeEntity
 from ..models import GoveeDevice, RGBColor, SegmentBrightnessCommand, SegmentColorCommand
@@ -71,6 +71,9 @@ class GoveeSegmentEntity(GoveeEntity, LightEntity, RestoreEntity):
         self._attr_translation_placeholders = {
             "segment_index": str(segment_index + 1),
         }
+
+        if BUBBLE_LIGHT_SEGMENT_INDEX.get(device.sku.upper()) == segment_index:
+            self._attr_translation_key = "govee_bubble_light"
 
         # Optimistic state (API doesn't return per-segment state)
         self._is_on = True
@@ -228,3 +231,40 @@ class GoveeSegmentEntity(GoveeEntity, LightEntity, RestoreEntity):
         self._brightness = brightness
         self._rgb_color = rgb_color
         self.async_write_ha_state()
+
+
+class GoveeProjectorLightEntity(GoveeSegmentEntity):
+    """One light of a projector that reports its lights back (H1811, #326).
+
+    The base entity's optimistic values are overwritten by what the projector
+    reports. Off is black, so the last real colour is kept for turning on.
+    """
+
+    @callback
+    def _sync_from_device(self) -> None:
+        """Adopt the light's known colour and brightness, if any."""
+        state = self.coordinator.get_state(self._device_id)
+        light = state.projector_lights.get(self._segment_index) if state else None
+        if light is None:
+            return
+        self._is_on = light.color.as_tuple != (0, 0, 0)
+        if self._is_on:
+            self._rgb_color = light.color.as_tuple
+        self._brightness = device_to_ha_brightness(self._brightness_range, light.brightness)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the light on, then show what was actually sent (bubble white)."""
+        await super().async_turn_on(**kwargs)
+        self._sync_from_device()
+        self.async_write_ha_state()
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the previous state, then prefer the projector's own."""
+        await super().async_added_to_hass()
+        self._sync_from_device()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Show changes the projector reports."""
+        self._sync_from_device()
+        super()._handle_coordinator_update()

@@ -44,6 +44,7 @@ from .api import (
 from .api.auth import GoveeAuthClient, _derive_client_id, is_connection_error
 from .api.ble_status import H6104Report
 from .api.openapi_events import GoveeOpenApiEventClient
+from .api.projector import build_projector_frames, parse_projector_status
 from .ble_passthrough import BlePassthroughManager
 from .command_confirm import CommandConfirmer, PendingConfirm
 from .kettle.manager import KettleManager
@@ -104,6 +105,8 @@ from .const import (
     KETTLE_FOLLOWUP_MIN_REMAINING,
     DEFAULT_ENABLE_MQTT_CONTROL,
     BFF_SEGMENT_COUNT_SKUS,
+    BUBBLE_LIGHT_SEGMENT_INDEX,
+    BUBBLE_LIGHT_WHITE_MIN_CHANNEL,
     MQTT_COLOR_SKUS,
     DEFAULT_MQTT_STATUS_INTERVAL,
     DEFAULT_PROBE_POLL_INTERVAL,
@@ -154,6 +157,7 @@ from .const import (
     LIGHT_ZONE_FRAME_SKUS,
     PTREAL_LIGHT_ZONE_SKUS,
     PTREAL_MAIN_PANEL_BIT,
+    PTREAL_ONLY_SEGMENT_SKUS,
     PTREAL_RING_MASK,
     PTREAL_SEGMENT_SKUS,
     PTREAL_ZONE_MAX_KELVIN,
@@ -190,6 +194,7 @@ from .models.commands import (
     OscillationCommand,
     PowerCommand,
     RangeCommand,
+    SnapshotCommand,
     SceneCommand,
     SegmentBrightnessCommand,
     SegmentColorCommand,
@@ -250,6 +255,10 @@ from .repairs import (
 IOT_RELOGIN_MAX_INTERVAL = 21600
 
 _LOGGER = logging.getLogger(__name__)
+
+# How long a per-light projector write waits for the status report it needs (#326).
+PROJECTOR_STATUS_WAIT_STEPS: Final = 20
+PROJECTOR_STATUS_WAIT_STEP_SECONDS: Final = 0.25
 
 # Toggle instance -> ``33 30`` zone byte for PTREAL_LIGHT_ZONE_SKUS (issue #223).
 _PTREAL_LIGHT_ZONES: Final = {
@@ -2036,6 +2045,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 if self._iot_credentials and device.sku.upper() in MQTT_COLOR_SKUS:
                     # #240: the Platform API omits colorRgb for these SKUs; colour is sent over AWS IoT.
                     device = device.with_synthetic_color_rgb()
+
+                light_count = PTREAL_ONLY_SEGMENT_SKUS.get(device.sku.upper())
+                if self._iot_credentials and light_count and not device.is_group:
+                    # #326: no segment capability on the Platform API; the lights are set over AWS IoT.
+                    device = device.with_synthetic_segments(light_count)
 
                 _LOGGER.debug("Adding device to coordinator: %s", device.device_id)
                 self._devices[device.device_id] = device
@@ -4231,6 +4245,13 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             state.brightness = normalize_reported_brightness(device.sku, state.brightness, device.brightness_range)
         if ceiling_fan:
             state.update_ceiling_fan_from_frames(self._op_frames_from(state_data))
+        # The H1811 projector reports each light and the bubble flow rate only
+        # in frames (#326).
+        if device is not None and device.sku.upper() in PTREAL_ONLY_SEGMENT_SKUS:
+            lights, flow = parse_projector_status(self._op_frames_from(state_data))
+            state.projector_lights = {**state.projector_lights, **lights}
+            if flow is not None:
+                state.bubble_flow = flow
         # Ceiling lights (H1252 #223, H60A6) report main panel / ring on-off
         # only in an ``aa 30`` frame.
         if device is not None and device.sku.upper() in LIGHT_ZONE_FRAME_SKUS:
@@ -5356,6 +5377,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 if existing_state.last_scene_param_id is not None:
                     state.last_scene_param_id = existing_state.last_scene_param_id
 
+                # H1811 lights and flow come only from push frames (#326).
+                state.projector_lights = existing_state.projector_lights
+                state.bubble_flow = existing_state.bubble_flow
+
                 # Heater state: keep the last known value only when the poll
                 # omits it (the API doesn't reliably return these); a polled
                 # value wins so changes made in the Govee app show up.
@@ -5915,6 +5940,13 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             ):
                 return await self._control_h8057_segment_color(device_id, device, command)
 
+            # These lights have no REST, LAN or direct-BLE segment path (#326).
+            if (
+                isinstance(command, (SegmentColorCommand, SegmentBrightnessCommand))
+                and device.sku.upper() in PTREAL_ONLY_SEGMENT_SKUS
+            ):
+                return await self._control_ptreal_only_segments(device_id, device, command)
+
             # BLE-first dispatch: if a BLE transport is available for this
             # device, try it before the cloud REST API. BLE is ~10x faster
             # (~50ms local vs ~500ms cloud) and works when internet is down.
@@ -6193,6 +6225,132 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self._apply_optimistic_update(device_id, private_command)
         self.async_set_updated_data(self._states)
         return rest_success
+
+    async def _control_ptreal_only_segments(
+        self, device_id: str, device: GoveeDevice, command: SegmentColorCommand | SegmentBrightnessCommand
+    ) -> bool:
+        """Set the colour or brightness of some lights of a ``PTREAL_ONLY_SEGMENT_SKUS`` device (#326)."""
+        count = PTREAL_ONLY_SEGMENT_SKUS[device.sku.upper()]
+        if not command.segment_indices or any(not 0 <= index < count for index in command.segment_indices):
+            _LOGGER.debug("Segment indices %s out of range for %s", command.segment_indices, device_id)
+            return False
+        if isinstance(command, SegmentColorCommand):
+            changes: dict[str, Any] = {"color": command.color}
+        else:
+            changes = {"brightness": max(0, min(100, command.brightness))}
+        await self._async_upload_projector(device_id, device, command, command.segment_indices, changes)
+        self._apply_optimistic_update(device_id, command)
+        self.async_set_updated_data(self._states)
+        return True
+
+    async def async_set_bubble_flow(self, device_id: str, flow: int) -> bool:
+        """Set the bubble flow rate of an H1811 projector (#326).
+
+        Args:
+            device_id: Device identifier.
+            flow: Flow rate 0-100.
+
+        Returns:
+            False for a device without a bubble flow rate, else True once sent.
+
+        Raises:
+            HomeAssistantError: As for a per-light write.
+        """
+        device = self._devices.get(device_id)
+        if device is None or device.sku.upper() not in PTREAL_ONLY_SEGMENT_SKUS:
+            return False
+        flow = max(0, min(100, flow))
+        # The record is for diagnostics only: this command never goes to REST.
+        record = RangeCommand(range_instance="bubbleFlow", value=flow)
+        await self._async_upload_projector(device_id, device, record, (), {}, flow=flow)
+        self.async_set_updated_data(self._states)
+        return True
+
+    async def _async_upload_projector(
+        self,
+        device_id: str,
+        device: GoveeDevice,
+        command: DeviceCommand,
+        indices: tuple[int, ...],
+        changes: dict[str, Any],
+        *,
+        flow: int | None = None,
+    ) -> None:
+        """Upload every light and the flow rate, with ``changes`` applied to ``indices``.
+
+        The projector has no single-light write, so the lights not being
+        changed are sent as last known. The per-device lock covers reading and
+        updating that cache, so writes to several lights at once add up. The
+        publish is not acknowledged: returning means it was sent.
+
+        Raises:
+            HomeAssistantError: The current lights are unknown, or the AWS IoT
+                passthrough is down or refused the publish. There is no fallback.
+        """
+        count = PTREAL_ONLY_SEGMENT_SKUS[device.sku.upper()]
+        async with self._segment_locks.setdefault(device_id, asyncio.Lock()):
+            sent = False
+            if self._ble_manager.available:
+                if not await self._async_wait_for_projector_lights(device_id, count):
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="projector_state_unknown",
+                        translation_placeholders={"device": device.name},
+                    )
+                state = self._states[device_id]
+                lights = dict(state.projector_lights)
+                bubble = BUBBLE_LIGHT_SEGMENT_INDEX.get(device.sku.upper())
+                for index in indices:
+                    light = dataclasses.replace(lights[index], **changes)
+                    if (
+                        index == bubble
+                        and "color" in changes
+                        and min(light.color.as_tuple) >= BUBBLE_LIGHT_WHITE_MIN_CHANNEL
+                    ):
+                        light = dataclasses.replace(light, color=RGBColor(255, 255, 255))
+                    lights[index] = light
+                if flow is None:
+                    # Unreported while a scene runs; 50 is the app's mid value.
+                    flow_sent = 50 if state.bubble_flow is None else state.bubble_flow
+                else:
+                    flow_sent = flow
+                frames = build_projector_frames(lights, flow_sent)
+                sent = await self._ble_manager.async_send_ble_packet(
+                    device_id, device.sku, [encode_packet_base64(frame) for frame in frames]
+                )
+
+            self._record_local_command(
+                device_id, device.sku, "mqtt", command, delivered=sent, detail="ptReal projector upload"
+            )
+            if not sent:
+                self._record_transport_failure(device_id, "mqtt", "segment_passthrough_failed")
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="segment_passthrough_required",
+                    translation_placeholders={"device": device.name},
+                )
+
+            state = self._states[device_id]
+            state.projector_lights = lights
+            if flow is not None:
+                state.bubble_flow = flow
+            self._record_transport_send(device_id, "mqtt")
+
+    async def _async_wait_for_projector_lights(self, device_id: str, count: int) -> bool:
+        """True once every light is known, asking the projector for its status if not."""
+
+        def known() -> bool:
+            state = self._states.get(device_id)
+            return state is not None and len(state.projector_lights) >= count
+
+        if known():
+            return True
+        await self.async_request_status(device_id, user=True)
+        for _ in range(PROJECTOR_STATUS_WAIT_STEPS):
+            if known():
+                return True
+            await asyncio.sleep(PROJECTOR_STATUS_WAIT_STEP_SECONDS)
+        return known()
 
     async def _dispatch_segment_command(
         self,
@@ -7290,6 +7448,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 self.kettles.apply_command(device_id, state, command)
                 return
 
+        self._track_projector_lights(device_id, state, command)
+
         if isinstance(command, PowerCommand):
             state.apply_optimistic_power(command.power_on)
         elif isinstance(command, BrightnessCommand):
@@ -7372,6 +7532,25 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 if command.enabled and device is not None:
                     for other in device.light_toggles_turned_off_by(command.toggle_instance):
                         state.toggles[other] = False
+
+    def _track_projector_lights(self, device_id: str, state: GoveeDeviceState, command: DeviceCommand) -> None:
+        """Keep the cached H1811 lights true to a whole-device command (#326).
+
+        The next per-light write uploads every light, so a stale cache would
+        undo this command on the others. A colour sets them all and leaves
+        their brightness; a scene or snapshot changes them in ways only the
+        projector's next status report can tell.
+        """
+        device = self._devices.get(device_id)
+        if device is None or device.sku.upper() not in PTREAL_ONLY_SEGMENT_SKUS:
+            return
+        if isinstance(command, ColorCommand):
+            state.projector_lights = {
+                index: dataclasses.replace(light, color=command.color)
+                for index, light in state.projector_lights.items()
+            }
+        elif isinstance(command, (SceneCommand, DIYSceneCommand, SnapshotCommand)):
+            state.projector_lights = {}
 
     async def async_get_scenes(
         self,
