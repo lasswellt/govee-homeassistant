@@ -17,6 +17,7 @@ from custom_components.govee.models import (
     ColorCommand,
     GoveeDevice,
     GoveeDeviceState,
+    PowerCommand,
     RGBColor,
     SegmentBrightnessCommand,
     SegmentColorCommand,
@@ -150,6 +151,7 @@ async def _ready(sent=True, known=True):
     coord._ble_manager = MagicMock(available=True)
     coord._ble_manager.async_send_ble_packet = AsyncMock(return_value=sent)
     coord.async_request_status = AsyncMock(return_value=True)
+    coord._states[DEV].power_state = True
     if known:
         coord._on_mqtt_state_update(DEV, {"_op_frames": [frame.hex() for frame in STATUS]})
     return coord
@@ -473,3 +475,93 @@ async def test_changes_during_an_upload_go_out_together_in_the_next():
     assert coord._ble_manager.async_send_ble_packet.await_count == 2
     lights, flow = _sent(coord)
     assert (lights[0].brightness, flow) == (5, 2)
+
+
+@pytest.mark.asyncio
+async def test_a_powered_off_projector_shows_every_light_off():
+    coord = await _ready()
+    entity = GoveeProjectorLightEntity(coord, coord.devices[DEV], 4)
+    coord._states[DEV].power_state = False
+
+    # The projector goes on reporting its colours while off.
+    coord._on_mqtt_state_update(DEV, {"onOff": 0, "_op_frames": [frame.hex() for frame in STATUS]})
+    entity._sync_from_device()
+
+    assert entity.is_on is False
+    coord._states[DEV].power_state = True
+    assert entity.is_on is True
+
+
+@pytest.mark.asyncio
+async def test_lights_turned_on_while_off_power_the_projector_once_before_uploading():
+    coord = await _ready()
+    coord._states[DEV].power_state = False
+    calls = []
+    control = coord.async_control_device
+
+    async def spy(device_id, command):
+        if isinstance(command, PowerCommand):
+            await asyncio.sleep(0)
+            coord._states[device_id].power_state = True
+            calls.append("power")
+            return True
+        return await control(device_id, command)
+
+    async def send(*_args):
+        calls.append("upload")
+        return True
+
+    coord.async_control_device = spy
+    coord._ble_manager.async_send_ble_packet = AsyncMock(side_effect=send)
+    entities = [GoveeProjectorLightEntity(coord, coord.devices[DEV], index) for index in range(6)]
+    for entity in entities:
+        entity.async_write_ha_state = MagicMock()
+
+    await asyncio.gather(*(entity.async_turn_on(rgb_color=(1, 2, 3)) for entity in entities))
+
+    assert calls == ["power", "upload"]
+    assert all(entity.is_on for entity in entities)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("powered", [True, False])
+async def test_a_plain_turn_on_of_lit_lights_only_powers_the_projector(powered):
+    coord = await _ready()
+    coord._states[DEV].power_state = powered
+    coord.async_power_on_projector = AsyncMock(return_value=True)
+    entities = [GoveeProjectorLightEntity(coord, coord.devices[DEV], index) for index in range(6)]
+    for entity in entities:
+        entity.async_write_ha_state = MagicMock()
+        entity._sync_from_device()
+
+    await asyncio.gather(*(entity.async_turn_on() for entity in entities))
+
+    assert coord.async_power_on_projector.await_count == (0 if powered else 6)
+    coord._ble_manager.async_send_ble_packet.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_plain_turn_on_of_a_black_light_restores_its_colour():
+    coord = await _ready()
+    entity = GoveeProjectorLightEntity(coord, coord.devices[DEV], 4)
+    entity.async_write_ha_state = MagicMock()
+    entity._sync_from_device()
+    await coord.async_control_device(DEV, SegmentColorCommand(segment_indices=(4,), color=RGBColor(0, 0, 0)))
+    entity._sync_from_device()
+
+    await entity.async_turn_on()
+
+    assert _sent(coord)[0][4].color.as_tuple == (0, 0, 255)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_power_on_uploads_nothing():
+    coord = await _ready()
+    coord._states[DEV].power_state = False
+    coord.async_control_device = AsyncMock(return_value=False)
+    entity = GoveeProjectorLightEntity(coord, coord.devices[DEV], 0)
+
+    with pytest.raises(HomeAssistantError):
+        await entity.async_turn_on(rgb_color=(1, 2, 3))
+
+    coord._ble_manager.async_send_ble_packet.assert_not_awaited()

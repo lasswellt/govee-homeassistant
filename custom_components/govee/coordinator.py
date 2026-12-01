@@ -562,6 +562,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # SEGMENT_COMMAND_PACING_SECONDS to stay under the 100/min cap.
         self._segment_locks: dict[str, asyncio.Lock] = {}
         self._projector_batches: dict[str, _ProjectorBatch] = {}
+        self._projector_power_on: dict[str, asyncio.Task[bool]] = {}
 
         # Scene cache manager
         self._scene_cache = SceneCacheManager(
@@ -6258,6 +6259,21 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self._apply_optimistic_update(device_id, command)
         self.async_set_updated_data(self._states)
         return True
+
+    async def async_power_on_projector(self, device_id: str) -> bool:
+        """Power on a projector, sharing one command among concurrent callers (#326).
+
+        Each light entity needs the power on before its change shows, and a
+        scene or room turns them all on at once.
+
+        Returns:
+            True if the power command succeeded.
+        """
+        task = self._projector_power_on.get(device_id)
+        if task is None or task.done():
+            task = asyncio.create_task(self.async_control_device(device_id, PowerCommand(power_on=True)))
+            self._projector_power_on[device_id] = task
+        return await asyncio.shield(task)
 
     async def async_set_bubble_flow(self, device_id: str, flow: int) -> bool:
         """Set the bubble flow rate of an H1811 projector (#326).
