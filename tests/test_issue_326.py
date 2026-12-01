@@ -408,3 +408,68 @@ async def test_light_entity_shows_the_white_that_was_sent():
     await entity.async_turn_on(rgb_color=(255, 254, 250))
 
     assert entity.rgb_color == (255, 255, 255)
+
+
+@pytest.mark.asyncio
+async def test_changes_made_together_share_one_upload():
+    coord = await _ready()
+    entities = [GoveeProjectorLightEntity(coord, coord.devices[DEV], index) for index in range(6)]
+    for entity in entities:
+        entity.async_write_ha_state = MagicMock()
+
+    await asyncio.gather(
+        *(entity.async_turn_on(rgb_color=(10, index, 0), brightness=255) for index, entity in enumerate(entities)),
+        coord.async_set_bubble_flow(DEV, 7),
+    )
+
+    coord._ble_manager.async_send_ble_packet.assert_awaited_once()
+    lights, flow = _sent(coord)
+    assert [(light.color.as_tuple, light.brightness) for light in lights.values()] == [
+        ((10, index, 0), 100) for index in range(6)
+    ]
+    assert flow == 7
+
+
+@pytest.mark.asyncio
+async def test_a_failed_shared_upload_fails_every_caller():
+    coord = await _ready(sent=False)
+
+    results = await asyncio.gather(
+        coord.async_set_bubble_flow(DEV, 7),
+        coord.async_control_device(DEV, SegmentBrightnessCommand(segment_indices=(0,), brightness=5)),
+        return_exceptions=True,
+    )
+
+    assert [error.translation_key for error in results] == ["segment_passthrough_required"] * 2
+    coord._ble_manager.async_send_ble_packet.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_changes_during_an_upload_go_out_together_in_the_next():
+    coord = await _ready()
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def send(*_args):
+        started.set()
+        await release.wait()
+        return True
+
+    coord._ble_manager.async_send_ble_packet = AsyncMock(side_effect=send)
+    first = asyncio.create_task(coord.async_set_bubble_flow(DEV, 1))
+    await started.wait()
+    later = [asyncio.create_task(coord.async_set_bubble_flow(DEV, 2))]
+    # Longer than the batch window: the lock alone keeps the next batch open.
+    await asyncio.sleep(0.15)
+    later.append(
+        asyncio.create_task(
+            coord.async_control_device(DEV, SegmentBrightnessCommand(segment_indices=(0,), brightness=5))
+        )
+    )
+    await asyncio.sleep(0)
+    release.set()
+
+    await asyncio.gather(first, *later)
+
+    assert coord._ble_manager.async_send_ble_packet.await_count == 2
+    lights, flow = _sent(coord)
+    assert (lights[0].brightness, flow) == (5, 2)

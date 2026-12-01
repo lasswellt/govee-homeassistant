@@ -259,6 +259,21 @@ _LOGGER = logging.getLogger(__name__)
 # How long a per-light projector write waits for the status report it needs (#326).
 PROJECTOR_STATUS_WAIT_STEPS: Final = 20
 PROJECTOR_STATUS_WAIT_STEP_SECONDS: Final = 0.25
+# Projector changes arriving this close together share one upload (#326). Each
+# upload carries every light, and the projector works through them one by one,
+# so a scene sent as one per light takes seconds to settle.
+PROJECTOR_BATCH_SECONDS: Final = 0.1
+
+
+@dataclasses.dataclass
+class _ProjectorBatch:
+    """Projector changes waiting to go out in one upload."""
+
+    task: asyncio.Task[None] | None = None
+    changes: dict[int, dict[str, Any]] = dataclasses.field(default_factory=dict)
+    flow: int | None = None
+    commands: list[DeviceCommand] = dataclasses.field(default_factory=list)
+
 
 # Toggle instance -> ``33 30`` zone byte for PTREAL_LIGHT_ZONE_SKUS (issue #223).
 _PTREAL_LIGHT_ZONES: Final = {
@@ -546,6 +561,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # lock keeps one in flight at a time, paced by
         # SEGMENT_COMMAND_PACING_SECONDS to stay under the 100/min cap.
         self._segment_locks: dict[str, asyncio.Lock] = {}
+        self._projector_batches: dict[str, _ProjectorBatch] = {}
 
         # Scene cache manager
         self._scene_cache = SceneCacheManager(
@@ -6276,19 +6292,44 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         *,
         flow: int | None = None,
     ) -> None:
-        """Upload every light and the flow rate, with ``changes`` applied to ``indices``.
+        """Add a change to the device's next upload and wait for it to go out.
+
+        Changes made within ``PROJECTOR_BATCH_SECONDS``, or while an earlier
+        upload is still going out, share one upload and its outcome.
+
+        Raises:
+            HomeAssistantError: As for :meth:`_async_send_projector_batch`.
+        """
+        batch = self._projector_batches.get(device_id)
+        if batch is None:
+            batch = self._projector_batches[device_id] = _ProjectorBatch()
+            batch.task = asyncio.create_task(self._async_send_projector_batch(device_id, device, batch))
+        for index in indices:
+            batch.changes.setdefault(index, {}).update(changes)
+        if flow is not None:
+            batch.flow = flow
+        batch.commands.append(command)
+        assert batch.task is not None
+        # One caller being cancelled must not drop the others' changes.
+        await asyncio.shield(batch.task)
+
+    async def _async_send_projector_batch(self, device_id: str, device: GoveeDevice, batch: _ProjectorBatch) -> None:
+        """Upload every light and the flow rate with the batch's changes applied.
 
         The projector has no single-light write, so the lights not being
         changed are sent as last known. The per-device lock covers reading and
-        updating that cache, so writes to several lights at once add up. The
-        publish is not acknowledged: returning means it was sent.
+        updating that cache, so successive uploads add up. The publish is not
+        acknowledged: returning means it was sent.
 
         Raises:
             HomeAssistantError: The current lights are unknown, or the AWS IoT
                 passthrough is down or refused the publish. There is no fallback.
         """
+        await asyncio.sleep(PROJECTOR_BATCH_SECONDS)
         count = PTREAL_ONLY_SEGMENT_SKUS[device.sku.upper()]
         async with self._segment_locks.setdefault(device_id, asyncio.Lock()):
+            # Closed only now: changes made while waiting for the lock still join.
+            del self._projector_batches[device_id]
             sent = False
             if self._ble_manager.available:
                 if not await self._async_wait_for_projector_lights(device_id, count):
@@ -6300,7 +6341,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 state = self._states[device_id]
                 lights = dict(state.projector_lights)
                 bubble = BUBBLE_LIGHT_SEGMENT_INDEX.get(device.sku.upper())
-                for index in indices:
+                for index, changes in batch.changes.items():
                     light = dataclasses.replace(lights[index], **changes)
                     if (
                         index == bubble
@@ -6309,19 +6350,20 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     ):
                         light = dataclasses.replace(light, color=RGBColor(255, 255, 255))
                     lights[index] = light
-                if flow is None:
+                if batch.flow is not None:
+                    flow_sent = batch.flow
+                else:
                     # Unreported while a scene runs; 50 is the app's mid value.
                     flow_sent = 50 if state.bubble_flow is None else state.bubble_flow
-                else:
-                    flow_sent = flow
                 frames = build_projector_frames(lights, flow_sent)
                 sent = await self._ble_manager.async_send_ble_packet(
                     device_id, device.sku, [encode_packet_base64(frame) for frame in frames]
                 )
 
-            self._record_local_command(
-                device_id, device.sku, "mqtt", command, delivered=sent, detail="ptReal projector upload"
-            )
+            for command in batch.commands:
+                self._record_local_command(
+                    device_id, device.sku, "mqtt", command, delivered=sent, detail="ptReal projector upload"
+                )
             if not sent:
                 self._record_transport_failure(device_id, "mqtt", "segment_passthrough_failed")
                 raise HomeAssistantError(
@@ -6332,8 +6374,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
 
             state = self._states[device_id]
             state.projector_lights = lights
-            if flow is not None:
-                state.bubble_flow = flow
+            if batch.flow is not None:
+                state.bubble_flow = batch.flow
             self._record_transport_send(device_id, "mqtt")
 
     async def _async_wait_for_projector_lights(self, device_id: str, count: int) -> bool:

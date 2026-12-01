@@ -253,8 +253,25 @@ class GoveeProjectorLightEntity(GoveeSegmentEntity):
         self._brightness = device_to_ha_brightness(self._brightness_range, light.brightness)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Turn the light on, then show what was actually sent (bubble white)."""
-        await super().async_turn_on(**kwargs)
+        """Turn the light on, sending colour and brightness together.
+
+        The base entity sends one after the other, which would take two
+        uploads. Afterwards the entity shows what was actually sent (the
+        bubble light's near-white becomes white).
+        """
+        send_brightness = self._brightness_supported and ATTR_BRIGHTNESS in kwargs
+        rgb_color = tuple(kwargs.get(ATTR_RGB_COLOR, self._rgb_color))
+        indices = (self._segment_index,)
+
+        commands: list[SegmentColorCommand | SegmentBrightnessCommand] = []
+        # As in the base entity: an off light is black and needs its colour back.
+        if ATTR_RGB_COLOR in kwargs or not send_brightness or not self._is_on:
+            commands.append(SegmentColorCommand(segment_indices=indices, color=RGBColor(*rgb_color)))
+        if send_brightness:
+            device_brightness = ha_to_device_brightness(self._brightness_range, kwargs[ATTR_BRIGHTNESS])
+            commands.append(SegmentBrightnessCommand(segment_indices=indices, brightness=device_brightness))
+        await asyncio.gather(*(self._async_send_command(command) for command in commands))
+
         self._sync_from_device()
         self.async_write_ha_state()
 
