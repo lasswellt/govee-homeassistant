@@ -190,6 +190,14 @@ class ProbeReading:
     ambient_min: float | None = None
 
 
+@dataclass(frozen=True)
+class ProjectorLight:
+    """One light of a multi-light projector (H1811, #326)."""
+
+    color: RGBColor
+    brightness: int  # 0-100
+
+
 @dataclass
 class GoveeDeviceState:
     """Mutable device state updated from API or MQTT.
@@ -210,6 +218,10 @@ class GoveeDeviceState:
     active_diy_scene: str | None = None  # DIY scene ID (separate from regular scenes)
     active_snapshot: int | None = None  # Active saved snapshot id (issue #114)
     segments: list[SegmentState] = field(default_factory=list)
+    # H1811 projector (#326): lights by index and the bubble flow rate, from its
+    # AWS IoT status frames and accepted writes. Empty/None until known.
+    projector_lights: dict[int, ProjectorLight] = field(default_factory=dict)
+    bubble_flow: int | None = None
     diy_style: str | None = None  # DIY animation style (Fade, Jumping, etc.)
     diy_style_value: int | None = None  # DIY animation style numeric value (0-4)
     music_mode_enabled: bool | None = None  # Music mode on/off state (legacy BLE)

@@ -23,8 +23,10 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .api.probe_thermometer import probes_for_sku
 from .const import (
+    BUBBLE_LIGHT_SEGMENT_INDEX,
     CONF_ENABLE_H6104_BLE,
     DEFAULT_ENABLE_H6104_BLE,
+    SUFFIX_BUBBLE_FLOW,
     SUFFIX_HEATER_TEMPERATURE,
     SUFFIX_MUSIC_SENSITIVITY,
     SUFFIX_RIPPLE_FLOW,
@@ -91,6 +93,11 @@ async def async_setup_entry(
         if device.supports_ripple_flow:
             entities.append(GoveeRippleFlowNumber(coordinator, device))
             _LOGGER.debug("Created ripple flow number entity for %s", device.name)
+
+        # Bubble flow rate (H1811, #326): needs the account's AWS IoT channel,
+        # like the lights, which discovery marks by adding segment support.
+        if device.sku.upper() in BUBBLE_LIGHT_SEGMENT_INDEX and device.supports_segments:
+            entities.append(GoveeBubbleFlowNumber(coordinator, device))
 
         # Heater temperature control
         if device.is_heater:
@@ -443,3 +450,35 @@ class GoveeRippleFlowNumber(GoveeEntity, RestoreNumber):
             raise self._command_failed()
         self._attr_native_value = float(speed)
         self.async_write_ha_state()
+
+
+class GoveeBubbleFlowNumber(GoveeEntity, NumberEntity):
+    """Bubble flow rate of the H1811 projector (#326).
+
+    Shows the rate the projector reports. Setting it uploads the lights too,
+    which also ends a running scene.
+    """
+
+    _attr_translation_key = "govee_bubble_flow"
+    _attr_mode = NumberMode.SLIDER
+    _attr_native_min_value = 0.0
+    _attr_native_max_value = 100.0
+    _attr_native_step = 1.0
+
+    def __init__(self, coordinator: GoveeCoordinator, device: GoveeDevice) -> None:
+        """Initialize the bubble flow number entity."""
+        super().__init__(coordinator, device)
+        self._attr_unique_id = f"{device.device_id}{SUFFIX_BUBBLE_FLOW}"
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the rate last reported or set, or None while unknown."""
+        state = self.device_state
+        if state is None or state.bubble_flow is None:
+            return None
+        return float(state.bubble_flow)
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Send the new flow rate; raise if it could not be sent."""
+        if not await self.coordinator.async_set_bubble_flow(self._device_id, round(value)):
+            raise self._command_failed()

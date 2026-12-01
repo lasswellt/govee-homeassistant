@@ -78,6 +78,7 @@ Govee in Home Assistant has several integrations, and it's easy to pick one that
 |---|---|---|
 | **Lights** (strips, bulbs, bars, TV backlights, sync boxes) | H619x, H61xx, H6058, H6099, H66A0, H6604 | Light (on/off, brightness, RGB, color temp), scene & DIY selectors, music‑mode switch, DreamView switch; sync boxes return to their HDMI/Video source when you clear the scene |
 | **RGBIC lights** | H619C, H6198, H60A6, H1270 | Everything above **plus** per‑segment color control (see [Segments](#rgbic-segment-control)); Ceiling Light Pro (H60A6) adds main‑light and ambient/backlight‑ring switches that show the light's own report with account login (optimistic with an API key only), and the H1270 gets an independently switchable main panel |
+| **Bubble projector** | H1811 | Whole‑projector light, scene selectors and, with account login, five ambient lights and a **Bubble light** (color and brightness each) plus a **Bubble flow** number (see [H1811 projector](#h1811-bubble-projector)) |
 | **Multi‑zone lamps** | H60B0, H60B2, H60B3 | Per‑zone on/off switches (Light Zone 1/2/3); the H60B3 uplighter adds Nebula/Side/Bottom light switches, the H60B0 Ripple/Side/Bottom |
 | **Smart plugs / sockets** | H5080, H5083, H5089, H5160, H5161 | Switch; outlet extenders (H5089) expose each outlet separately **plus** an RGB Night Light; three‑outlet strips (H5160/H5161) get per‑outlet switches with account login that follow the strip’s own outlet reports |
 | **Ceiling fan + light combos** | H1310, H1370 | Separate Main Light & Background Light **and** a Fan entity (on/off, speed, reverse, oscillation). Govee's cloud never reports the fan's state, so with account login the integration reads it from the fan's own push frames — the entity follows the remote and the app; without it, state is what HA last sent |
@@ -239,7 +240,7 @@ For RGBIC strips/bars you can control individual lighting segments. After saving
 - **Both** — the grouped entity alongside the individual ones, so you can paint segments and still switch them together.
 - **Disabled** — no segment entities.
 
-Segment colors aren't reliably returned by the API, so segment entities keep optimistic state and restore it across restarts.
+Segment colors aren't reliably returned by the API, so segment entities keep optimistic state and restore it across restarts. The [H1811 projector](#h1811-bubble-projector) is the exception.
 
 **H8057 fourth segment:** the Platform API advertises brightness indices 0–3 but RGB indices 0–2;
 RGB writes to index 3 are rejected with application-level 400 "Parameter value out of range."
@@ -263,6 +264,18 @@ data:
   segments: [0, 1, 2]
   rgb_color: [255, 0, 0]
 ```
+
+### H1811 bubble projector
+
+With the Govee account login, the H1811 gets Segments 1–5 (the ambient lights, clockwise from 12 o'clock), a **Bubble light** and a **Bubble flow** number (0–100). Each light has its own color and brightness, and the segment modes above and `govee.set_segment_color` apply to them (the bubble light is index 5). These entities are not created with an API key only, because the developer API has no control for them.
+
+- **Reported state.** The individual lights and Bubble flow show what the projector reports. The grouped "Segments" entity shows what Home Assistant last set.
+- **White.** The bubble light has its own white emitter, used only for exact white. Setting it to a color with red, green and blue all at 250 or higher sends `255, 255, 255`. This applies to the Bubble light, the grouped entity and `govee.set_segment_color`, not to the whole‑projector light.
+- **All lights are sent together.** The projector has no single‑light command, so each change sends all six lights and the flow rate. After changing the projector in the Govee app or with a Tap-to-Run, wait for its next status report, or run `govee.request_status`, before changing a light or the flow in Home Assistant; otherwise the older values can come back.
+- **Changing several lights.** Changes that arrive within 0.1 seconds of each other, such as those from a Home Assistant scene or a light group, are sent together. Actions run one after another in a script each send their own update, which is slower; use one `govee.set_segment_color` action, a scene or parallel actions.
+- **Power.** All six lights show as off while the projector is off. Turning one on powers the projector, which also lights the others that still have a color.
+- **Scenes.** Changing a light or the flow rate is expected to end a running scene. If no flow rate has been reported since startup, a light change sends 50.
+- **Connection.** These controls use AWS IoT only, with no LAN or cloud API fallback. If the projector's current values are unknown, they are requested first; if none arrive, the action fails and can be retried.
 
 ---
 
@@ -333,7 +346,7 @@ The H717A keeps its power switch and temperature sensor; its frames are unknown.
 
 - Everything runs through Govee's cloud unless a device supports the LAN API or is within Bluetooth range; there is no fully local mode.
 - The developer API allows 100 requests per minute and 10,000 per day per key. Every state poll costs one request per device, so large installs should raise the polling interval and let MQTT push carry the updates.
-- Govee does not report the active scene, per-segment colors, or several appliance settings, so those entities keep the last value the integration sent (optimistic state) and restore it across restarts.
+- Govee does not report the active scene, per-segment colors (except on the H1811), or several appliance settings, so those entities keep the last value the integration sent (optimistic state) and restore it across restarts.
 - Thermometer readings refresh on Govee's schedule, typically every 10 minutes for Wi-Fi sensors and up to an hour for Bluetooth sensors behind a gateway; see [Thermometers & sensors](#thermometers--sensors).
 - Account login, real-time MQTT, LAN control, and Bluetooth passthrough use undocumented interfaces that can stop working when Govee changes them. The developer API path is the stable one.
 - Tap-to-Run scenes skip Tap-to-Runs whose steps only work over Bluetooth. They rely on Govee's private app API, which can change without notice.

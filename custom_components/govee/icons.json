@@ -99,6 +99,9 @@
       }
     },
     "number": {
+      "govee_bubble_flow": {
+        "default": "mdi:chart-bubble"
+      },
       "govee_ripple_flow": {
         "default": "mdi:waves-arrow-right"
       },
