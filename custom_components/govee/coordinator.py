@@ -141,6 +141,7 @@ from .const import (
     MQTT_STATUS_QUERY_QUARANTINE_STRIKES,
     MQTT_STATUS_QUERY_SPACING,
     OPTIMISTIC_GRACE_CAP_SECONDS,
+    SCENE_LIBRARY_RETRY_SECONDS,
     POWER_MONITORING_STATUS_INTERVAL,
     PROBE_LIMITS_READ_EVERY,
     PROBE_PACKET_SPACING,
@@ -572,8 +573,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # SKU -> {sceneCode: (sceneId, paramId)} from the SKU's scene library,
         # used to name the scene a light reports in its ``aa 05 04`` frame.
         self._scene_codes: dict[str, dict[int, tuple[int, int | None]]] = {}
-        # SKUs whose scene library was asked for during this load (once each).
+        # SKUs whose scene library is in flight or loaded (asked for once each).
         self._scene_code_fetches: set[str] = set()
+        # SKU -> monotonic time before which a failed library fetch is not retried.
+        self._scene_code_retry_at: dict[str, float] = {}
         # device_id -> the last scene code it reported before its SKU's library arrived.
         self._pending_scene_codes: dict[str, int] = {}
 
@@ -5825,6 +5828,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             and getattr(device, "music_mode_requires_rgb", False) is True
         ):
             command = dataclasses.replace(command, rgb_required=True)
+        # A scene report still waiting for its SKU's library predates this
+        # command, so applying it once the library arrives would undo it.
+        self._pending_scene_codes.pop(device_id, None)
         confirmer = self._command_confirmer
         # Before dispatch: a newer command makes a pending confirm stale, and
         # the confirm compares against the value from before this one (#245).
@@ -7485,6 +7491,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """Fetch a SKU's scene library once per load, as a tracked background task."""
         if sku in self._scene_code_fetches or not self._iot_credentials or self._shut_down:
             return
+        if time.monotonic() < self._scene_code_retry_at.get(sku, 0.0):
+            return
         self._scene_code_fetches.add(sku)
         self._config_entry.async_create_background_task(
             self.hass, self._async_fetch_scene_codes(sku), f"govee_scene_codes_{sku}"
@@ -7499,6 +7507,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             )
         except Exception as err:  # noqa: BLE001 - background task, scene names are best effort
             _LOGGER.debug("Scene library for %s failed: %s", sku, type(err).__name__)
+            # Let a later report try again, but not before the retry delay.
+            self._scene_code_fetches.discard(sku)
+            self._scene_code_retry_at[sku] = time.monotonic() + SCENE_LIBRARY_RETRY_SECONDS
             return
         if codes is None:
             # No account login right now: allow a later frame to try again.

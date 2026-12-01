@@ -787,8 +787,9 @@ class GoveeDeviceState:
 
         Unlike :meth:`apply_optimistic_scene` this is a confirmed value, so it
         stamps no optimistic window and keeps colour untouched. Scenes, DIY
-        scenes and Music Mode are mutually exclusive, so a reported scene
-        ends the other two.
+        scenes, Music Mode and DreamView are mutually exclusive, so a reported
+        scene ends the other three. A name the scene catalog learned since an
+        earlier report of the same scene is picked up.
 
         Args:
             scene_id: Developer API scene id, as a string like ``active_scene``.
@@ -798,23 +799,27 @@ class GoveeDeviceState:
         Returns:
             True if any scene or mode field changed.
         """
+        name = scene_name or (self.active_scene_name if self.active_scene == scene_id else None)
         if (
             self.active_scene == scene_id
             and self.active_scene_param_id == param_id
+            and self.active_scene_name == name
             and not self.active_diy_scene
             and not self.music_mode_enabled
+            and not self.dreamview_enabled
         ):
             return False
         self.active_scene = scene_id
-        self.active_scene_name = scene_name
+        self.active_scene_name = name
         self.active_scene_param_id = param_id
         self.last_scene_id = scene_id
-        self.last_scene_name = scene_name
+        self.last_scene_name = name
         self.last_scene_param_id = param_id
         self.active_diy_scene = None
         self.music_mode_enabled = False
         self.music_mode_value = None
         self.music_mode_name = None
+        self.dreamview_enabled = False
         return True
 
     def update_ceiling_fan_from_frames(self, frames: Iterable[bytes]) -> bool:

@@ -492,9 +492,12 @@ def _parse_light_effect_codes(data: Any) -> dict[int, tuple[int, int | None]]:
     ``data.categories[].scenes[]`` each carry a ``sceneId`` and a list of
     ``lightEffects``, one per variant, with the ``sceneCode`` the light
     reports and the ``scenceParamId`` (Govee's spelling) that pairs with the
-    ``sceneId`` in the Developer API's scene option value. A code 0 or a
-    missing id means no usable link and is skipped, as is any malformed
-    entry; the first scene to claim a code keeps it. Never raises on shape.
+    ``sceneId`` in the Developer API's scene option value. A scene also has
+    its own ``sceneCode``; in the libraries seen so far it is 0 or repeats a
+    variant's code, so it only counts when no variant claimed it, paired with
+    the first variant's paramId. A code 0 or a missing id means no usable
+    link and is skipped, as is any malformed entry; the first scene to claim
+    a code keeps it. Never raises on shape.
     """
     inner = data.get("data") if isinstance(data, dict) else None
     categories = inner.get("categories") if isinstance(inner, dict) else None
@@ -510,16 +513,18 @@ def _parse_light_effect_codes(data: Any) -> dict[int, tuple[int, int | None]]:
             if not isinstance(scene, dict):
                 continue
             scene_id = _as_code(scene.get("sceneId"))
-            effects = scene.get("lightEffects")
-            if scene_id is None or not isinstance(effects, list):
+            if scene_id is None:
                 continue
-            for effect in effects:
-                if not isinstance(effect, dict):
-                    continue
+            effects = scene.get("lightEffects")
+            variants = [effect for effect in effects if isinstance(effect, dict)] if isinstance(effects, list) else []
+            for effect in variants:
                 code = _as_code(effect.get("sceneCode"))
-                if not code or code in codes:
-                    continue
-                codes[code] = (scene_id, _as_code(effect.get("scenceParamId")))
+                if code and code not in codes:
+                    codes[code] = (scene_id, _as_code(effect.get("scenceParamId")))
+            scene_code = _as_code(scene.get("sceneCode"))
+            if scene_code and scene_code not in codes:
+                first_param = _as_code(variants[0].get("scenceParamId")) if variants else None
+                codes[scene_code] = (scene_id, first_param)
     return codes
 
 
