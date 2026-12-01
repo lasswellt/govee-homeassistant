@@ -733,6 +733,69 @@ class GoveeDeviceState:
             return changed
         return False
 
+    @staticmethod
+    def scene_code_from_frames(frames: Iterable[bytes]) -> int | None:
+        """The scene code in a light's ``aa 05 04 <lo> <hi>`` mode report, or None.
+
+        Mode ``04`` is a scene; bytes 3-4 carry its ``sceneCode`` little-endian,
+        the code the SKU's scene library lists for that scene. The light
+        reports it for a scene started anywhere, including the Govee app,
+        which the Developer API never shows. Only a full 20-byte frame with
+        a valid XOR checksum counts, and a zero code is no scene.
+
+        Args:
+            frames: Decoded (not base64) frames from ``op.command``.
+
+        Returns:
+            The scene code, or None when no frame reports a scene.
+        """
+        for raw in frames:
+            if len(raw) != 20 or raw[0] != 0xAA or raw[1] != 0x05 or raw[2] != 0x04:
+                continue
+            checksum = 0
+            for byte in raw[:19]:
+                checksum ^= byte
+            if checksum != raw[19]:
+                continue
+            code = raw[3] | (raw[4] << 8)
+            return code or None
+        return None
+
+    def apply_reported_scene(self, scene_id: str, scene_name: str | None, param_id: int | None) -> bool:
+        """Adopt the scene the light itself reports as running.
+
+        Unlike :meth:`apply_optimistic_scene` this is a confirmed value, so it
+        stamps no optimistic window and keeps colour untouched. Scenes, DIY
+        scenes and Music Mode are mutually exclusive, so a reported scene
+        ends the other two.
+
+        Args:
+            scene_id: Developer API scene id, as a string like ``active_scene``.
+            scene_name: Display name, when the scene catalog knows it.
+            param_id: Developer API ``paramId`` of the reported variant.
+
+        Returns:
+            True if any scene or mode field changed.
+        """
+        if (
+            self.active_scene == scene_id
+            and self.active_scene_param_id == param_id
+            and not self.active_diy_scene
+            and not self.music_mode_enabled
+        ):
+            return False
+        self.active_scene = scene_id
+        self.active_scene_name = scene_name
+        self.active_scene_param_id = param_id
+        self.last_scene_id = scene_id
+        self.last_scene_name = scene_name
+        self.last_scene_param_id = param_id
+        self.active_diy_scene = None
+        self.music_mode_enabled = False
+        self.music_mode_value = None
+        self.music_mode_name = None
+        return True
+
     def update_ceiling_fan_from_frames(self, frames: Iterable[bytes]) -> bool:
         """Apply the status frames a ceiling-fan combo carries in its AWS push.
 

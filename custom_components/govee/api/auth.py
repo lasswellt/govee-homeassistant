@@ -226,6 +226,11 @@ GOVEE_LEAK_WARN_URL = "https://app2.govee.com/leak/rest/device/v1/warnMessage"
 GOVEE_LEAK_WARN_LIFTED_URL = "https://app2.govee.com/leak/rest/device/v1/warnLifted"
 GOVEE_BFF_ONE_CLICK_URL = "https://app2.govee.com/bff-app/v1/exec-plat/home"
 GOVEE_DIY_GROUPS_URL = "https://app2.govee.com/appsku/v1/diys/groups-diys"
+# The per-SKU scene library the Govee app draws its scene tab from. Each light
+# effect carries the ``sceneCode`` the light reports in its ``aa 05 04`` mode
+# frame, next to the ``sceneId``/``scenceParamId`` pair the Developer API uses
+# as a scene option's value, so it links a reported code back to a scene.
+GOVEE_LIGHT_EFFECT_LIBRARY_URL = "https://app2.govee.com/appsku/v1/light-effect-libraries"
 GOVEE_CLIENT_TYPE = "1"
 GOVEE_APP_VERSION = "7.4.10"
 GOVEE_IOT_VERSION = "0"
@@ -478,6 +483,43 @@ def _parse_diy_group_codes(data: Any) -> list[int]:
             code = _as_code(entry.get("diyCode"))
         if code is not None and code not in codes:
             codes.append(code)
+    return codes
+
+
+def _parse_light_effect_codes(data: Any) -> dict[int, tuple[int, int | None]]:
+    """Scene codes from a ``light-effect-libraries`` body: ``{sceneCode: (sceneId, scenceParamId)}``.
+
+    ``data.categories[].scenes[]`` each carry a ``sceneId`` and a list of
+    ``lightEffects``, one per variant, with the ``sceneCode`` the light
+    reports and the ``scenceParamId`` (Govee's spelling) that pairs with the
+    ``sceneId`` in the Developer API's scene option value. A code 0 or a
+    missing id means no usable link and is skipped, as is any malformed
+    entry; the first scene to claim a code keeps it. Never raises on shape.
+    """
+    inner = data.get("data") if isinstance(data, dict) else None
+    categories = inner.get("categories") if isinstance(inner, dict) else None
+    if not isinstance(categories, list):
+        return {}
+
+    codes: dict[int, tuple[int, int | None]] = {}
+    for category in categories:
+        scenes = category.get("scenes") if isinstance(category, dict) else None
+        if not isinstance(scenes, list):
+            continue
+        for scene in scenes:
+            if not isinstance(scene, dict):
+                continue
+            scene_id = _as_code(scene.get("sceneId"))
+            effects = scene.get("lightEffects")
+            if scene_id is None or not isinstance(effects, list):
+                continue
+            for effect in effects:
+                if not isinstance(effect, dict):
+                    continue
+                code = _as_code(effect.get("sceneCode"))
+                if not code or code in codes:
+                    continue
+                codes[code] = (scene_id, _as_code(effect.get("scenceParamId")))
     return codes
 
 
@@ -912,6 +954,44 @@ class GoveeAuthClient:
             _raise_for_bff_status(data, "DIY groups")
         codes = _parse_diy_group_codes(data)
         _LOGGER.debug("DIY groups: %d code(s)", len(codes))
+        return codes
+
+    async def fetch_light_effect_library(
+        self,
+        token: str,
+        sku: str,
+        client_id: str | None = None,
+    ) -> dict[int, tuple[int, int | None]]:
+        """Fetch a SKU's scene codes from ``appsku/v1/light-effect-libraries``.
+
+        Args:
+            token: Authentication token from login response.
+            sku: Device SKU.
+            client_id: Client ID for the headers. Defaults to the login's.
+
+        Returns:
+            ``{sceneCode: (sceneId, scenceParamId)}`` for every scene variant.
+
+        Raises:
+            GoveeAuthError: HTTP 401 or an in-body 401 envelope.
+            GoveeApiError: Non-200 status, an in-body error, or a non-JSON body.
+        """
+        headers = self._build_govee_headers(client_id or self._client_id)
+        headers["Authorization"] = f"Bearer {token}"
+        params = {"sku": sku}
+        async with self._require_session().get(
+            GOVEE_LIGHT_EFFECT_LIBRARY_URL, headers=headers, params=params
+        ) as response:
+            await _raise_if_unauthorized(response, "Scene library")
+            data = await _read_json_lenient(response)
+            if response.status != 200:
+                message = _error_message(data, response.status)
+                raise GoveeApiError(f"Scene library failed: {message}", code=response.status)
+            if data is None:
+                raise GoveeApiError("Scene library returned invalid JSON", code=response.status)
+            _raise_for_bff_status(data, "Scene library")
+        codes = _parse_light_effect_codes(data)
+        _LOGGER.debug("Scene library for %s: %d code(s)", sku, len(codes))
         return codes
 
     async def fetch_device_topics(
