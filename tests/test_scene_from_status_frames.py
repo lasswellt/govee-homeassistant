@@ -38,6 +38,10 @@ AURORA_FRAME = "aa05044c400000000000000000000000000000a7"  # sceneCode 16460
 # H1AB1 report while Forest runs after a Developer API scene command: code 100,
 # not Forest's library code 16461, so it must leave the state alone.
 API_STARTED_FRAME = "aa050464000000000000000000000000000000cf"
+# H1AB1 after a solid colour (red) in the app, and after music mode on the
+# light's own microphone.
+COLOR_FRAME = "aa051500000000000000000000000000000000ba"
+MUSIC_FRAME = "aa051305630500ff000000000000000000000020"
 
 LIBRARY = {
     16460: (30493, 42613),  # Aurora
@@ -190,22 +194,42 @@ async def test_in_body_error_raises_api_error() -> None:
 
 class TestDecoder:
     def test_golden_frames(self) -> None:
-        assert GoveeDeviceState.scene_code_from_frames([bytes.fromhex(AURORA_FRAME)]) == 16460
-        assert GoveeDeviceState.scene_code_from_frames([bytes.fromhex(API_STARTED_FRAME)]) == 100
+        decode = GoveeDeviceState.mode_report_from_frames
+        assert decode([bytes.fromhex(AURORA_FRAME)]) == (0x04, 16460)
+        assert decode([bytes.fromhex(API_STARTED_FRAME)]) == (0x04, 100)
+        assert decode([bytes.fromhex(COLOR_FRAME)]) == (0x15, 0)
+        assert decode([bytes.fromhex(MUSIC_FRAME)]) == (0x13, 0x6305)
 
-    def test_first_scene_frame_wins_after_other_frames(self) -> None:
+    def test_first_mode_frame_wins_after_other_frames(self) -> None:
         other = bytes.fromhex("aa11001e0f0f00ff320000000000000000000068")
-        assert GoveeDeviceState.scene_code_from_frames([other, _frame(1), _frame(2)]) == 1
-
-    def test_non_scene_mode_and_zero_code_are_none(self) -> None:
-        assert GoveeDeviceState.scene_code_from_frames([_frame(16460, mode=0x02)]) is None
-        assert GoveeDeviceState.scene_code_from_frames([_frame(0)]) is None
+        assert GoveeDeviceState.mode_report_from_frames([other, _frame(1), _frame(2)]) == (0x04, 1)
 
     def test_invalid_frames_ignored(self) -> None:
         bad_sum = bytearray(_frame(5))
         bad_sum[19] ^= 0xFF
         frames = [bytes(bad_sum), _frame(5)[:19], _frame(5) + b"\x00", b"\xab" + _frame(5)[1:], b""]
-        assert GoveeDeviceState.scene_code_from_frames(frames) is None
+        assert GoveeDeviceState.mode_report_from_frames(frames) is None
+
+
+class TestClearReportedScene:
+    def test_clears_active_and_keeps_last(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        state.apply_reported_scene("30493", "Aurora", 42613)
+        assert state.clear_reported_scene() is True
+        assert (state.active_scene, state.active_scene_name, state.active_scene_param_id) == (None, None, None)
+        assert (state.last_scene_id, state.last_scene_name) == ("30493", "Aurora")
+
+    def test_nothing_to_clear(self) -> None:
+        assert GoveeDeviceState.create_empty(DEV).clear_reported_scene() is False
+
+    @pytest.mark.parametrize(
+        "field, value", [("active_scene", "1"), ("active_scene_name", "x"), ("active_scene_param_id", 2)]
+    )
+    def test_any_leftover_field_is_cleared(self, field: str, value: Any) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        setattr(state, field, value)
+        assert state.clear_reported_scene() is True
+        assert getattr(state, field) is None
 
 
 class TestApplyReportedScene:
@@ -319,11 +343,44 @@ class TestCoordinatorWithLibrary:
         _push(coord, API_STARTED_FRAME)
         assert (state.active_scene, state.active_scene_name) == ("30494", "Forest")
 
-    def test_report_inside_optimistic_grace_is_ignored(self) -> None:
+    @pytest.mark.parametrize("frame", [AURORA_FRAME, COLOR_FRAME])
+    def test_report_inside_optimistic_grace_is_ignored(self, frame: str) -> None:
         coord, state = self._ready()
         state.apply_optimistic_scene("30494", "Forest", 42614)
-        _push(coord, AURORA_FRAME)
+        _push(coord, frame)
         assert state.active_scene == "30494"
+
+    @pytest.mark.parametrize("frame", [COLOR_FRAME, MUSIC_FRAME])
+    def test_colour_or_music_report_clears_scene(self, frame: str) -> None:
+        coord, state = self._ready()
+        _push(coord, AURORA_FRAME)
+        coord.async_set_updated_data.reset_mock()
+        _push(coord, frame)
+        assert state.active_scene is None
+        assert state.last_scene_name == "Aurora"
+        coord.async_set_updated_data.assert_called()
+
+    def test_push_without_mode_report_changes_nothing(self) -> None:
+        coord, state = self._ready()
+        _push(coord, AURORA_FRAME)
+        coord._on_mqtt_state_update(DEV, {"onOff": 1})
+        _push(coord, "aa11001e0f0f00ff320000000000000000000068")
+        assert state.active_scene == "30493"
+
+    def test_unseen_mode_and_zero_scene_code_change_nothing(self) -> None:
+        coord, state = self._ready()
+        _push(coord, AURORA_FRAME)
+        _push(coord, _frame(0, mode=0x02))
+        _push(coord, _frame(0))
+        assert state.active_scene == "30493"
+
+    def test_colour_report_without_scene_is_quiet(self) -> None:
+        coord, state = self._ready()
+        state.power_state = True
+        _push(coord, COLOR_FRAME)
+        coord.async_set_updated_data.reset_mock()
+        _push(coord, COLOR_FRAME)
+        coord.async_set_updated_data.assert_not_called()
 
     def test_lowercase_sku_uses_same_library(self) -> None:
         coord, _ = _coordinator()
@@ -393,6 +450,16 @@ class TestLibraryFetch:
         _push(coord, AURORA_FRAME)
         assert pending == []
         assert state.active_scene_name == "Aurora"
+
+    async def test_later_colour_report_drops_waiting_code(self) -> None:
+        coord, pending = _coordinator()
+        state = _add(coord)
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+        _push(coord, AURORA_FRAME)
+        _push(coord, COLOR_FRAME)
+        assert coord._pending_scene_codes == {}
+        await _drain(pending)
+        assert state.active_scene is None
 
     async def test_fetch_operation_calls_library_endpoint(self) -> None:
         coord, pending = _coordinator()

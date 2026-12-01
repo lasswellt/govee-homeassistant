@@ -190,6 +190,14 @@ class ProbeReading:
     ambient_min: float | None = None
 
 
+# Modes in a light's ``aa 05 <mode>`` report (BLE mode frame, pushed over AWS IoT).
+MODE_REPORT_SCENE = 0x04
+# Modes seen on an H1AB1 that mean no scene runs: 0x13 music (the light's own
+# microphone) and 0x15 colour (also what phone-microphone music reports, as the
+# app streams colours). Other modes are left alone until seen on real devices.
+MODE_REPORTS_WITHOUT_SCENE = frozenset({0x13, 0x15})
+
+
 @dataclass
 class GoveeDeviceState:
     """Mutable device state updated from API or MQTT.
@@ -734,32 +742,45 @@ class GoveeDeviceState:
         return False
 
     @staticmethod
-    def scene_code_from_frames(frames: Iterable[bytes]) -> int | None:
-        """The scene code in a light's ``aa 05 04 <lo> <hi>`` mode report, or None.
+    def mode_report_from_frames(frames: Iterable[bytes]) -> tuple[int, int] | None:
+        """The ``(mode, scene_code)`` of a light's ``aa 05 <mode>`` mode report, or None.
 
-        Mode ``04`` is a scene; bytes 3-4 carry its ``sceneCode`` little-endian,
-        the code the SKU's scene library lists for that scene. The light
-        reports it for a scene started anywhere, including the Govee app,
-        which the Developer API never shows. Only a full 20-byte frame with
-        a valid XOR checksum counts, and a zero code is no scene.
+        For mode ``04`` (:data:`MODE_REPORT_SCENE`) bytes 3-4 carry the running
+        scene's ``sceneCode`` little-endian, the code the SKU's scene library
+        lists for it. The light reports it for a scene started anywhere,
+        including the Govee app, which the Developer API never shows. For other
+        modes the second value is meaningless. Only a full 20-byte frame with a
+        valid XOR checksum counts.
 
         Args:
             frames: Decoded (not base64) frames from ``op.command``.
 
         Returns:
-            The scene code, or None when no frame reports a scene.
+            The first valid report's mode and scene code, or None.
         """
         for raw in frames:
-            if len(raw) != 20 or raw[0] != 0xAA or raw[1] != 0x05 or raw[2] != 0x04:
+            if len(raw) != 20 or raw[0] != 0xAA or raw[1] != 0x05:
                 continue
             checksum = 0
             for byte in raw[:19]:
                 checksum ^= byte
             if checksum != raw[19]:
                 continue
-            code = raw[3] | (raw[4] << 8)
-            return code or None
+            return raw[2], raw[3] | (raw[4] << 8)
         return None
+
+    def clear_reported_scene(self) -> bool:
+        """Drop the active scene because the light reports another mode; True if it changed.
+
+        ``last_scene_*`` stays so the scene can still be restored later, and
+        colour is untouched (the light's own colour report follows).
+        """
+        if self.active_scene is None and self.active_scene_name is None and self.active_scene_param_id is None:
+            return False
+        self.active_scene = None
+        self.active_scene_name = None
+        self.active_scene_param_id = None
+        return True
 
     def apply_reported_scene(self, scene_id: str, scene_name: str | None, param_id: int | None) -> bool:
         """Adopt the scene the light itself reports as running.

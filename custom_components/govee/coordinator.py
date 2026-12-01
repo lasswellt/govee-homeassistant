@@ -176,7 +176,7 @@ from .models import (
     TransportHealth,
     TransportKind,
 )
-from .models.state import _coerce_int
+from .models.state import MODE_REPORT_SCENE, MODE_REPORTS_WITHOUT_SCENE, _coerce_int
 from .models.transport import TRANSPORT_KINDS
 from .transport_health import TransportHealthTracker
 from .models.commands import (
@@ -4275,12 +4275,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # heating status and keep warm in frames.
         if device is not None and device.decodes_kettle_frames:
             self.kettles.on_push(device_id, state, state_data, self._op_frames_from(state_data))
-        # Lights report the running scene's library code in an ``aa 05 04``
-        # frame, also for a scene started in the Govee app.
+        # Lights report their mode in an ``aa 05`` frame: a scene with its
+        # library code (also one started in the Govee app), or a mode that
+        # ends the scene.
         if device is not None and device.supports_scenes and not device.is_group and not in_grace:
-            scene_code = GoveeDeviceState.scene_code_from_frames(self._op_frames_from(state_data))
-            if scene_code is not None:
-                self._apply_scene_code(device, state, scene_code)
+            self._apply_mode_report(device, state, self._op_frames_from(state_data))
 
         if was_offline:
             device = self._devices.get(device_id)
@@ -7425,6 +7424,22 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             coro.close()
             return
         self._config_entry.async_create_background_task(self.hass, coro, "govee_diy_probe")
+
+    def _apply_mode_report(self, device: GoveeDevice, state: GoveeDeviceState, frames: list[bytes]) -> None:
+        """Follow a light's ``aa 05`` mode report: adopt a reported scene, or drop one a known mode ended."""
+        report = GoveeDeviceState.mode_report_from_frames(frames)
+        if report is None:
+            return
+        mode, code = report
+        if mode == MODE_REPORT_SCENE:
+            if code:
+                self._apply_scene_code(device, state, code)
+            return
+        if mode in MODE_REPORTS_WITHOUT_SCENE:
+            # A code still waiting for its library is stale now.
+            self._pending_scene_codes.pop(device.device_id, None)
+            if state.clear_reported_scene():
+                _LOGGER.debug("Light %s reports mode 0x%02x, scene cleared", device.name, mode)
 
     def _apply_scene_code(self, device: GoveeDevice, state: GoveeDeviceState, code: int) -> bool:
         """Adopt the scene a light reports by its library code; True if the state changed.
