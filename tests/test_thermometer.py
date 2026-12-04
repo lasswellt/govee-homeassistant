@@ -933,6 +933,7 @@ class TestBffThermoHandover:
         coordinator._devices = {d: MagicMock() for d in devices}
         coordinator._states = dict(states or {})
         coordinator._bff_thermometer_ids = set()
+        coordinator._ble_only_ids = set()
         coordinator._bff_thermo_pending = set()
         coordinator._thermo_frame_ts = {}
         coordinator._display_fahrenheit = {}
@@ -1143,6 +1144,7 @@ class TestGatewayThermoFrameRouting:
         coordinator._sensor_reading_changed_at = {}
         coordinator._display_fahrenheit = {}
         coordinator._bff_thermometer_ids = set()
+        coordinator._ble_only_ids = set()
         coordinator._transport = TransportHealthTracker()
         coordinator.async_set_updated_data = lambda _data: None
         return coordinator

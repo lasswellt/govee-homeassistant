@@ -1650,8 +1650,8 @@ class TestClearSceneOnHdmiSyncBox:
     """Issue #48 — clearing a scene on H6604/H6605/etc must NOT lock the
     device into manual color (the historical bug was sending ColorCommand
     white, which produced 'a flat white image' instead of resuming Video
-    Sync). The integration must instead re-select the HDMI source so the
-    Sync Box returns to its native video sync mode."""
+    Sync). These tests retain the no-direct-BLE HDMI selection fallback;
+    H6604 with direct BLE uses its video opcode (test_h6604_ble.py)."""
 
     def _make_sync_box(self, hdmi_options=None):
         """Build an H6604-style device with hdmiSource and dynamic_scene."""
@@ -1711,6 +1711,7 @@ class TestClearSceneOnHdmiSyncBox:
         coord = object.__new__(GoveeCoordinator)
         coord._devices = {device.device_id: device}
         coord._states = {}
+        coord._ble_devices = {}  # Exercise the legacy fallback when direct BLE is absent.
         coord.async_control_device = AsyncMock(return_value=True)
         return coord
 

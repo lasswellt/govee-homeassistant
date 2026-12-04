@@ -51,7 +51,10 @@ from .api.client import validate_api_key
 from .kettle.labels import slot_keys, validate_slot_labels
 from .models import GoveeDevice
 from .registry import get_registry_device
+from .ble_advertisement import parse_ble_only_devices
 from .const import (
+    CONF_BLE_ONLY_DEVICES,
+    DEFAULT_BLE_ONLY_DEVICES,
     CONF_API_KEY,
     CONF_API_TEMPERATURE_UNIT,
     CONF_EMAIL,
@@ -870,6 +873,11 @@ class GoveeOptionsFlow(OptionsFlow):
                         ", ".join(sorted(unknown)),
                     )
                     errors[CONF_LAN_TARGETS] = "unknown_lan_device"
+            try:
+                parse_ble_only_devices(user_input.get(CONF_BLE_ONLY_DEVICES, ""))
+            except ValueError as err:
+                _LOGGER.debug("Invalid Bluetooth-only devices entered: %s", err)
+                errors[CONF_BLE_ONLY_DEVICES] = "invalid_ble_only_devices"
 
             if not errors:
                 # Save global options and proceed to device selection if needed.
@@ -1002,6 +1010,10 @@ class GoveeOptionsFlow(OptionsFlow):
                     vol.Optional(
                         CONF_LAN_TARGETS,
                         default=source.get(CONF_LAN_TARGETS, DEFAULT_LAN_TARGETS),
+                    ): str,
+                    vol.Optional(
+                        CONF_BLE_ONLY_DEVICES,
+                        default=source.get(CONF_BLE_ONLY_DEVICES, DEFAULT_BLE_ONLY_DEVICES),
                     ): str,
                 }
             ),

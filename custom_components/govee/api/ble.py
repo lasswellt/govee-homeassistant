@@ -65,7 +65,8 @@ from .ble_crypto import (
     async_establish_session,
     async_supports_encryption,
 )
-from .ble_packet import build_packet
+from .ble_crypto_v1 import GoveeBLEV1Session, async_establish_v1_session
+from .ble_packet import build_dreamview_packet, build_packet
 from .ble_status import H6104Report, decode_h6104_status
 
 if TYPE_CHECKING:
@@ -111,6 +112,7 @@ BLE_COMMAND_SUPPORTED_MODELS: frozenset[str] = frozenset(
         # "advertises BLE but ignores writes" before ble_crypto existed.
         # Field-tested on hardware: power, brightness and colour all confirmed.
         "H1270",
+        "H6604",  # AI Sync Box 2: v1 encrypted RGB and video mode field-tested.
     }
 )
 
@@ -205,11 +207,12 @@ def _build_rgb_single_frame(r: int, g: int, b: int) -> bytes:
     return _build_frame(LedPacketCmd.COLOR, [LedColorMode.SINGLE, r, g, b])
 
 
-def _build_rgb_segmented_frame(r: int, g: int, b: int) -> bytes:
+def _build_rgb_segmented_frame(r: int, g: int, b: int, *, mask: tuple[int, int] = (0xFF, 0x7F)) -> bytes:
     """Build an RGB color command frame for segmented RGBIC devices.
 
     Payload format matches Beshelmek exactly (light.py:271-273) including the
-    ``0xFF 0x7F`` tail — NOT PR #52's ``0xFF 0xFF`` which had no primary source.
+    ``0xFF 0x7F`` default tail — NOT PR #52's speculative ``0xFF 0xFF``.
+    The H6604 uses its reference-derived 14-piece ``0xFF 0x3F`` mask.
     """
     return _build_frame(
         LedPacketCmd.COLOR,
@@ -224,8 +227,7 @@ def _build_rgb_segmented_frame(r: int, g: int, b: int) -> bytes:
             0x00,
             0x00,
             0x00,
-            0xFF,
-            0x7F,
+            *mask,
         ],
     )
 
@@ -259,6 +261,7 @@ class GoveeBLEDevice:
         refresh_ble_device: Callable[[], BLEDevice | None] | None = None,
         segmented: bool = False,
         legacy_uart: bool = False,
+        sku: str = "",
     ) -> None:
         """Initialize the device wrapper.
 
@@ -272,16 +275,18 @@ class GoveeBLEDevice:
             segmented: True if the device uses the segmented color encoding
                 (H6053, H6072, H6102, H6199-class RGBIC strips).
             legacy_uart: Use H6104's plaintext FFE1 write/notify endpoint.
+            sku: Verified model used to select H6604's v1 encrypted transport.
         """
         self._ble_device = ble_device
         self._refresh_ble_device = refresh_ble_device
         self._segmented = segmented
         self._legacy_uart = legacy_uart
+        self._sku = sku.upper()
         self._write_uuid = LEGACY_UART_CHARACTERISTIC_UUID if legacy_uart else WRITE_CHARACTERISTIC_UUID
         self._client: BleakClient | None = None
         # Set only for devices speaking the encrypted protocol, and only for
         # as long as the connection that negotiated it lives.
-        self._session: GoveeBLESession | None = None
+        self._session: GoveeBLESession | GoveeBLEV1Session | None = None
         self._state = GoveeBLEState()
         self._lock = asyncio.Lock()
         self._idle_disconnect_task: asyncio.Task[None] | None = None
@@ -545,12 +550,18 @@ class GoveeBLEDevice:
                     await client.start_notify(
                         self._write_uuid, lambda _sender, data: self._on_uart_notification(client, data)
                     )
+            elif self._sku == "H6604":
+                # This verified v1 SKU has no 2b12 version characteristic. An
+                # encrypted advertisement alone cannot distinguish v1 from v2.
+                self._session = await async_establish_v1_session(
+                    self._client, WRITE_CHARACTERISTIC_UUID, READ_CHARACTERISTIC_UUID
+                )
             elif await async_supports_encryption(self._client):
                 self._session = await async_establish_session(
                     self._client, WRITE_CHARACTERISTIC_UUID, READ_CHARACTERISTIC_UUID
                 )
                 _LOGGER.debug("Negotiated encrypted BLE session with %s", self.address)
-        except Exception:
+        except BaseException:
             # Drop the link rather than caching a connected-but-unnegotiated
             # client. Keeping it would send the next command as plaintext,
             # which an encrypted device discards without raising — so the
@@ -586,9 +597,18 @@ class GoveeBLEDevice:
                     ]
                     _LOGGER.debug("Discovered GATT services for %s: %s", self.address, services)
                     raise BleakError(f"Control characteristic {self._write_uuid} was not found")
-                if self._session is not None:
-                    frame = self._session.wrap(frame)
-                await client.write_gatt_char(self._write_uuid, frame, response=False)
+                if isinstance(self._session, GoveeBLEV1Session):
+                    try:
+                        await self._session.async_write(client, self._write_uuid, frame)
+                    except BaseException:
+                        # No retry: after a timeout/cancel a late ack could
+                        # settle the next command with the same opcode.
+                        await self._disconnect_client()
+                        raise
+                else:
+                    if self._session is not None:
+                        frame = self._session.wrap(frame)
+                    await client.write_gatt_char(self._write_uuid, frame, response=False)
             finally:
                 self._reset_disconnect_timer()
 
@@ -652,6 +672,12 @@ class GoveeBLEDevice:
         self._state.brightness = value
         self._emit()
 
+    async def set_video_mode(self) -> None:
+        """Return the verified H6604 to HDMI video sync, without changing input."""
+        if self._sku != "H6604":
+            raise BleakError("Direct video mode is only verified for H6604")
+        await self._write(build_dreamview_packet(self._sku))
+
     async def set_tv_mode(self, area: int = 1, sensitivity: int = 50) -> None:
         """Select H6104 video mode with screen area and sensitivity.
 
@@ -692,7 +718,10 @@ class GoveeBLEDevice:
         Beshelmek whitelist).
         """
         r, g, b = (max(0, min(255, int(v))) for v in (red, green, blue))
-        if self._segmented:
+        if self._sku == "H6604":
+            # Reference h60a6 whole-device RGB: 14 pieces, mask ff 3f.
+            frame = _build_rgb_segmented_frame(r, g, b, mask=(0xFF, 0x3F))
+        elif self._segmented:
             frame = _build_rgb_segmented_frame(r, g, b)
         else:
             frame = _build_rgb_single_frame(r, g, b)

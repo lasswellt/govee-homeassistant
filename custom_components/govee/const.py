@@ -57,6 +57,9 @@ CONF_MQTT_STATUS_INTERVAL: Final = "mqtt_status_interval"
 # writes but never answers a scan or devStatus read — issue #164). See
 # ``api.lan.parse_lan_device_overrides``.
 CONF_LAN_TARGETS: Final = "lan_targets"
+# Comma-separated device IDs / BLE MACs of devices to control over Bluetooth only,
+# for devices the Govee Developer API does not list (e.g. an H6604 paired to Matter).
+CONF_BLE_ONLY_DEVICES: Final = "ble_only_devices"
 
 # Some Govee thermometer/hygrometer SKUs report temperatures in Fahrenheit via
 # the Cloud API without unit metadata, while the native sensor unit is tagged
@@ -350,6 +353,13 @@ DEFAULT_ENABLE_H6104_BLE: Final = False
 DEFAULT_CONFIRM_COMMANDS: Final = False
 DEFAULT_API_TEMPERATURE_UNIT: Final = "auto"
 DEFAULT_LAN_TARGETS: Final = ""
+DEFAULT_BLE_ONLY_DEVICES: Final = ""
+# The SKU a Bluetooth-only device is added as: its BLE control needs nothing from the cloud.
+BLE_ONLY_SKU: Final = "H6604"
+# SKUs whose BLE advertisement never changes. Home Assistant only calls back when
+# advertisement data changes, so for these, scanner presence (not callback age)
+# decides whether BLE is still reachable.
+BLE_STATIC_ADVERT_SKUS: Final = frozenset({"H6604"})
 DEFAULT_WATER_DETECTOR_POLL_INTERVAL: Final = 120  # seconds (2 minutes)
 # Probe thermometers are pull devices, so this interval is the entire
 # update rate while cooking. 30 s keeps a roast legible without hammering
