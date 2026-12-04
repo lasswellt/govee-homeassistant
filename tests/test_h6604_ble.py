@@ -6,11 +6,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from bleak.backends.device import BLEDevice
+from bleak.exc import BleakError
 
 from custom_components.govee.api.ble import BLE_COMMAND_SUPPORTED_MODELS, GoveeBLEDevice
 from custom_components.govee.api.ble_crypto_v1 import GoveeBLEV1Session
 from custom_components.govee.api.ble_packet import build_dreamview_packet
 from custom_components.govee.const import CONF_BLE_ONLY_DEVICES
+from custom_components.govee.models.commands import create_dreamview_command
 
 
 async def test_h6604_routes_v1_and_reuses_link() -> None:
@@ -200,6 +202,36 @@ async def test_video_uses_ble_when_unchanged_adverts_aged_out_but_address_presen
         present.assert_called_with(coord.hass, "A4:C1:38:5D:1A:2B")
     ble.set_video_mode.assert_awaited_once()
     cast(AsyncMock, coord._api_client.control_device).assert_not_awaited()
+
+
+async def test_video_retries_after_write_failure_once_backoff_expires() -> None:
+    """A failed write (phone app held the link) must not disable an H6604's BLE until reload."""
+    import time
+
+    from tests.test_cov_coordinator_control import DEV, _add, _coordinator, _device
+
+    coord = _coordinator()
+    _add(coord, _device(sku="H6604"))
+    ble = MagicMock(spec=GoveeBLEDevice)
+    ble.address = "A4:C1:38:5D:1A:2B"
+    ble.supports_readback = False
+    ble.is_connected = False
+    ble.set_video_mode = AsyncMock(side_effect=[BleakError("connect timeout"), None])
+    coord._ble_devices[DEV] = ble
+    coord._record_transport_success(DEV, "ble")
+
+    with patch("custom_components.govee.coordinator._ble_address_present", return_value=True):
+        assert await coord._try_ble_command(DEV, create_dreamview_command(True)) is False
+        assert coord._transport._health[DEV]["ble"].last_failure_reason == "connect timeout"
+        assert coord._ble_write_eligible(DEV) is False  # still backing off
+        coord._ble_connect_backoff_until[DEV] = time.monotonic() - 1
+        assert coord._ble_write_eligible(DEV) is True
+        assert await coord._try_ble_command(DEV, create_dreamview_command(True)) is True
+    assert ble.set_video_mode.await_count == 2
+
+    with patch("custom_components.govee.coordinator._ble_address_present", return_value=False):
+        coord._record_transport_failure(DEV, "ble", "connect timeout")
+        assert coord._ble_write_eligible(DEV) is False  # not heard: no blind write
 
 
 def test_ble_address_present_asks_ha_bluetooth_manager() -> None:
