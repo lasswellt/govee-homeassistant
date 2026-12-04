@@ -13,7 +13,7 @@ import time
 import zlib
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from datetime import datetime, timedelta, timezone
-from typing import Any, Final
+from typing import Any, Final, Literal, NamedTuple
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -155,6 +155,9 @@ from .const import (
     PTREAL_LIGHT_ZONE_SKUS,
     PTREAL_MAIN_PANEL_BIT,
     PTREAL_RING_MASK,
+    PTREAL_BATCH_SEGMENT_SKUS,
+    SEGMENT_FRAMES_MASKED,
+    SEGMENT_FRAMES_SIDE_LIGHT,
     PTREAL_SEGMENT_SKUS,
     PTREAL_ZONE_MAX_KELVIN,
     PTREAL_ZONE_MIN_KELVIN,
@@ -202,8 +205,14 @@ from .api.ble_packet import (
     LIGHT_ZONE_MAIN,
     LIGHT_ZONE_RING,
     build_light_zone_ptreal,
+    build_bottom_brightness_ptreal,
+    build_bottom_color_temp_ptreal,
     build_packet,
+    build_ripple_brightness_ptreal,
+    build_ripple_color_ptreal,
     build_ripple_flow_ptreal,
+    build_side_light_brightness_ptreal,
+    build_side_light_color_ptreal,
     build_segment_brightness_ptreal,
     build_segment_color_ptreal,
     build_segment_color_temp_ptreal,
@@ -276,6 +285,10 @@ STARTUP_STEP_TIMEOUT = 30
 # with a small gap so a "scene" that hits every segment doesn't drop
 # commands with empty JSON responses (issue #53).
 SEGMENT_COMMAND_PACING_SECONDS = 0.12
+
+# Segment changes to a PTREAL_BATCH_SEGMENT_SKUS device this close together
+# share one ptReal message, which the device applies in one step.
+SEGMENT_BATCH_SECONDS = 0.1
 
 # Tolerance (device-native brightness units) for confirming a LAN brightness
 # write by reading the device back. A LAN devStatus reports brightness on the
@@ -351,6 +364,32 @@ ONE_CLICK_REFRESH_INTERVAL: Final = timedelta(hours=24)
 def one_clicks_updated_signal(entry_id: str) -> str:
     """Dispatcher signal sent when the account's Tap-to-Run list changes."""
     return f"{DOMAIN}_one_clicks_{entry_id}"
+
+
+class _SegmentFrames(NamedTuple):
+    """How one PTREAL_BATCH_SEGMENT_SKUS frame format writes segments."""
+
+    color: Callable[[RGBColor, int], list[int]]
+    brightness: Callable[[int, int], list[int]]
+    # Indices from here on do not fit the format's masks.
+    max_index: int
+
+
+_SEGMENT_FRAMES: dict[str, _SegmentFrames] = {
+    # The brightness frame's mask is three bytes.
+    SEGMENT_FRAMES_MASKED: _SegmentFrames(build_segment_color_ptreal, build_segment_brightness_ptreal, 24),
+    SEGMENT_FRAMES_SIDE_LIGHT: _SegmentFrames(build_side_light_color_ptreal, build_side_light_brightness_ptreal, 16),
+}
+
+
+@dataclasses.dataclass
+class _SegmentBatch:
+    """Segment changes waiting to go out in one ptReal message."""
+
+    task: asyncio.Task[bool] | None = None
+    colors: dict[int, RGBColor] = dataclasses.field(default_factory=dict)
+    levels: dict[int, int] = dataclasses.field(default_factory=dict)
+    commands: list[DeviceCommand] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass
@@ -537,6 +576,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # lock keeps one in flight at a time, paced by
         # SEGMENT_COMMAND_PACING_SECONDS to stay under the 100/min cap.
         self._segment_locks: dict[str, asyncio.Lock] = {}
+        self._segment_batches: dict[str, _SegmentBatch] = {}
 
         # Scene cache manager
         self._scene_cache = SceneCacheManager(
@@ -5915,6 +5955,15 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             ):
                 return await self._control_h8057_segment_color(device_id, device, command)
 
+            # Masked ptReal frames, batched; on any failure the command goes
+            # on through the tiers below, ending at REST.
+            if (
+                isinstance(command, (SegmentColorCommand, SegmentBrightnessCommand))
+                and device.sku.upper() in PTREAL_BATCH_SEGMENT_SKUS
+                and await self._async_send_masked_segments(device_id, device, command)
+            ):
+                return True
+
             # BLE-first dispatch: if a BLE transport is available for this
             # device, try it before the cloud REST API. BLE is ~10x faster
             # (~50ms local vs ~500ms cloud) and works when internet is down.
@@ -6193,6 +6242,83 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self._apply_optimistic_update(device_id, private_command)
         self.async_set_updated_data(self._states)
         return rest_success
+
+    async def _async_send_masked_segments(
+        self, device_id: str, device: GoveeDevice, command: SegmentColorCommand | SegmentBrightnessCommand
+    ) -> bool:
+        """Add a segment change to the device's next ptReal message and wait for it to go out.
+
+        Returns:
+            True once sent. False when neither LAN nor the AWS IoT passthrough
+            can carry it, the device is a group, an index does not fit the mask
+            or the send failed, so the caller can use REST instead.
+        """
+        indices = command.segment_indices
+        formats = _SEGMENT_FRAMES[PTREAL_BATCH_SEGMENT_SKUS[device.sku.upper()]]
+        if (
+            device.is_group
+            or not indices
+            or any(not 0 <= index < formats.max_index for index in indices)
+            or not (self._ble_manager.available or self._lan_ptreal_ip(device_id, device) is not None)
+        ):
+            return False
+        batch = self._segment_batches.get(device_id)
+        if batch is None:
+            batch = self._segment_batches[device_id] = _SegmentBatch()
+            batch.task = asyncio.create_task(self._async_publish_segment_batch(device_id, device, batch))
+        for index in indices:
+            if isinstance(command, SegmentColorCommand):
+                batch.colors[index] = command.color
+            else:
+                batch.levels[index] = max(0, min(100, command.brightness))
+        batch.commands.append(command)
+        assert batch.task is not None
+        # One caller being cancelled must not drop the others' changes.
+        return await asyncio.shield(batch.task)
+
+    async def _async_publish_segment_batch(self, device_id: str, device: GoveeDevice, batch: _SegmentBatch) -> bool:
+        """Send a batch as one frame per distinct colour, then one per distinct brightness.
+
+        Over LAN when healthy (unacknowledged, like ``async_send_raw_ptreal``),
+        else the AWS IoT passthrough.
+        """
+        await asyncio.sleep(SEGMENT_BATCH_SECONDS)
+        # Closed before the lock: changes made while an earlier message goes out start the next batch.
+        del self._segment_batches[device_id]
+        colors: dict[tuple[int, int, int], int] = {}
+        for index, color in batch.colors.items():
+            colors[color.as_tuple] = colors.get(color.as_tuple, 0) | 1 << index
+        levels: dict[int, int] = {}
+        for index, level in batch.levels.items():
+            levels[level] = levels.get(level, 0) | 1 << index
+        formats = _SEGMENT_FRAMES[PTREAL_BATCH_SEGMENT_SKUS[device.sku.upper()]]
+        frames = [build_packet(formats.color(RGBColor(*rgb), mask)) for rgb, mask in colors.items()] + [
+            build_packet(formats.brightness(level, mask)) for level, mask in levels.items()
+        ]
+        encoded = [encode_packet_base64(frame) for frame in frames]
+
+        transport: Literal["lan", "mqtt"] = "lan"
+        sent = False
+        async with self._segment_locks.setdefault(device_id, asyncio.Lock()):
+            lan_ip = self._lan_ptreal_ip(device_id, device)
+            if lan_ip is not None and self._lan_client is not None:
+                sent = await self._lan_client.async_send_command(lan_ip, "ptReal", {"command": encoded})
+                if not sent:
+                    self._record_transport_failure(device_id, "lan", "send_failed")
+            if not sent and self._ble_manager.available:
+                transport = "mqtt"
+                sent = await self._ble_manager.async_send_ble_packet(device_id, device.sku, encoded)
+        for command in batch.commands:
+            self._record_local_command(
+                device_id, device.sku, transport, command, delivered=sent, detail="ptReal segment batch"
+            )
+        if not sent:
+            return False
+        self._record_transport_send(device_id, transport)
+        for command in batch.commands:
+            self._apply_optimistic_update(device_id, command)
+        self.async_set_updated_data(self._states)
+        return True
 
     async def _dispatch_segment_command(
         self,
@@ -7121,6 +7247,104 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
 
         return success
 
+    async def async_set_ripple_light(
+        self,
+        device_id: str,
+        *,
+        rgb: RGBColor | None = None,
+        brightness: int | None = None,
+        kelvin: int | None = None,
+    ) -> bool:
+        """Set the ripple light's colour or colour temperature and/or brightness (``RIPPLE_LIGHT_SKUS``).
+
+        The frames go together in one ptReal message, over LAN when healthy,
+        else the AWS IoT passthrough. Nothing reads them back.
+
+        Returns:
+            True if the frames were sent (or there was nothing to send).
+        """
+        device = self._devices.get(device_id)
+        if device is None or not device.supports_ripple_light:
+            _LOGGER.debug("Ripple light colour is not supported on %s", device_id)
+            return False
+        frames: list[bytes] = []
+        if rgb is not None:
+            frames.append(bytes(build_ripple_color_ptreal(rgb)))
+        elif kelvin is not None:
+            kelvin = max(PTREAL_ZONE_MIN_KELVIN, min(PTREAL_ZONE_MAX_KELVIN, int(kelvin)))
+            r, g, b = color_util.color_temperature_to_rgb(kelvin)
+            white = RGBColor(r=round(r), g=round(g), b=round(b))
+            frames.append(bytes(build_ripple_color_ptreal(white, kelvin)))
+        if brightness is not None:
+            frames.append(bytes(build_ripple_brightness_ptreal(brightness)))
+        if not frames:
+            return True
+        return await self.async_send_raw_ptreal(device_id, frames)
+
+    async def async_set_side_light(
+        self,
+        device_id: str,
+        *,
+        rgb: RGBColor | None = None,
+        brightness: int | None = None,
+        kelvin: int | None = None,
+    ) -> bool:
+        """Set every side-light segment's colour or colour temperature and/or brightness (``SIDE_LIGHT_SKUS``).
+
+        The segment frames with all segments in the mask, sent together in one
+        ptReal message, over LAN when healthy, else the AWS IoT passthrough.
+
+        Returns:
+            True if the frames were sent (or there was nothing to send).
+        """
+        device = self._devices.get(device_id)
+        if device is None or not device.supports_side_light:
+            _LOGGER.debug("Side light is not supported on %s", device_id)
+            return False
+        mask = (1 << max(1, min(16, device.segment_count or 8))) - 1
+        frames: list[bytes] = []
+        if rgb is not None:
+            frames.append(bytes(build_side_light_color_ptreal(rgb, mask)))
+        elif kelvin is not None:
+            kelvin = max(PTREAL_ZONE_MIN_KELVIN, min(PTREAL_ZONE_MAX_KELVIN, int(kelvin)))
+            r, g, b = color_util.color_temperature_to_rgb(kelvin)
+            white = RGBColor(r=round(r), g=round(g), b=round(b))
+            frames.append(bytes(build_side_light_color_ptreal(white, mask, kelvin)))
+        if brightness is not None:
+            frames.append(bytes(build_side_light_brightness_ptreal(brightness, mask)))
+        if not frames:
+            return True
+        return await self.async_send_raw_ptreal(device_id, frames)
+
+    async def async_set_bottom_light(
+        self,
+        device_id: str,
+        *,
+        brightness: int | None = None,
+        kelvin: int | None = None,
+    ) -> bool:
+        """Set the bottom light's colour temperature and/or brightness (``BOTTOM_LIGHT_SKUS``).
+
+        White only: no colour frame exists, and the temperature is clamped to
+        2700-6500 K. The frames go together in one ptReal message, over LAN
+        when healthy, else the AWS IoT passthrough. Nothing reads them back.
+
+        Returns:
+            True if the frames were sent (or there was nothing to send).
+        """
+        device = self._devices.get(device_id)
+        if device is None or not device.supports_bottom_light:
+            _LOGGER.debug("Bottom light is not supported on %s", device_id)
+            return False
+        frames: list[bytes] = []
+        if kelvin is not None:
+            frames.append(bytes(build_bottom_color_temp_ptreal(kelvin)))
+        if brightness is not None:
+            frames.append(bytes(build_bottom_brightness_ptreal(brightness)))
+        if not frames:
+            return True
+        return await self.async_send_raw_ptreal(device_id, frames)
+
     async def async_set_ripple_flow(self, device_id: str, speed: int) -> bool:
         """Set the ripple light's flow speed (0-100) on a ``RIPPLE_FLOW_SKUS`` lamp.
 
@@ -7366,11 +7590,13 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 # entity reading state.toggles agrees with the one that wrote
                 # it, and a later push or poll can still overwrite it.
                 state.toggles[command.toggle_instance] = command.enabled
-                # Lamps that never light some parts together (H60B0: bottom
-                # vs ripple) switch the other group off themselves;
-                # mirror that so those switches do not stay "on".
+                # Lamps that light only so many parts at once (H60B0: any two
+                # of three) switch one off themselves when another comes on;
+                # mirror that so its entity does not stay "on".
                 if command.enabled and device is not None:
-                    for other in device.light_toggles_turned_off_by(command.toggle_instance):
+                    lit = [toggle for toggle, on in state.toggles.items() if on]
+                    other = device.light_toggle_turned_off_by(command.toggle_instance, lit)
+                    if other is not None:
                         state.toggles[other] = False
 
     async def async_get_scenes(

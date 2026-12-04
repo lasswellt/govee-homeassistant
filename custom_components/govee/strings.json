@@ -205,6 +205,15 @@
       },
       "govee_ring_light": {
         "name": "Ring light"
+      },
+      "govee_ripple": {
+        "name": "Ripple light"
+      },
+      "govee_bottom": {
+        "name": "Bottom light"
+      },
+      "govee_side": {
+        "name": "Side light"
       }
     },
     "number": {
@@ -260,13 +269,6 @@
       },
       "govee_nightlight_scene_select": {
         "name": "Night light scene"
-      },
-      "govee_light_mode": {
-        "name": "Light mode",
-        "state": {
-          "bottom": "Bottom light",
-          "ripple": "Ripple light"
-        }
       },
       "kettle_brew_mode": {
         "name": "Brew mode",

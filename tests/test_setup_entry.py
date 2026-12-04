@@ -33,7 +33,14 @@ from custom_components.govee.const import (
     SEGMENT_MODE_BOTH,
     SEGMENT_MODE_GROUPED,
     SUFFIX_DIY_STYLE_SELECT,
+    SUFFIX_BOTTOM,
+    SUFFIX_BOTTOM_LIGHT,
     SUFFIX_GROUPED_SEGMENT,
+    SUFFIX_LIGHT_MODE_SELECT,
+    SUFFIX_RIPPLE,
+    SUFFIX_RIPPLE_LIGHT,
+    SUFFIX_SIDE,
+    SUFFIX_SIDE_LIGHT,
     SUFFIX_SEGMENT,
     hub_device_identifier,
 )
@@ -525,3 +532,38 @@ async def test_setup_attaches_hub_sensors_to_a_per_entry_device(
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("has_lights", [True, False])
+async def test_cleanup_removes_the_switches_the_ripple_and_bottom_lights_replace(
+    hass: HomeAssistant, mock_light_device, has_lights
+) -> None:
+    """The H60B0's ripple and bottom switches go once its lights replace them; other lamps keep theirs."""
+    device_id = mock_light_device.device_id
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_API_KEY: API_KEY}, options={})
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    ids = _seed(
+        registry,
+        entry,
+        ("switch", f"{device_id}{SUFFIX_RIPPLE_LIGHT}"),
+        ("switch", f"{device_id}{SUFFIX_BOTTOM_LIGHT}"),
+        ("switch", f"{device_id}{SUFFIX_SIDE_LIGHT}"),
+        ("select", f"{device_id}{SUFFIX_LIGHT_MODE_SELECT}"),
+        ("light", f"{device_id}{SUFFIX_RIPPLE}"),
+        ("light", f"{device_id}{SUFFIX_BOTTOM}"),
+        ("light", f"{device_id}{SUFFIX_SIDE}"),
+    )
+    coordinator = _coordinator([device_id])
+    coordinator.devices[device_id].supports_ripple_light = has_lights
+    coordinator.devices[device_id].supports_bottom_light = has_lights
+    coordinator.devices[device_id].supports_side_light = has_lights
+
+    await _async_cleanup_orphaned_entities(hass, entry, coordinator)
+
+    for suffix in (SUFFIX_RIPPLE_LIGHT, SUFFIX_BOTTOM_LIGHT, SUFFIX_SIDE_LIGHT):
+        assert (registry.async_get(ids[f"{device_id}{suffix}"]) is None) is has_lights
+    # The select was only ever created for the H60B0.
+    assert registry.async_get(ids[f"{device_id}{SUFFIX_LIGHT_MODE_SELECT}"]) is None
+    for suffix in (SUFFIX_RIPPLE, SUFFIX_BOTTOM, SUFFIX_SIDE):
+        assert registry.async_get(ids[f"{device_id}{suffix}"]) is not None

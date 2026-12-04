@@ -7,6 +7,8 @@ design, like ``GoveeDeviceState`` in ``state.py``.
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Final, cast
@@ -15,12 +17,15 @@ from homeassistant.helpers.device_registry import DeviceInfo
 
 from ..const import (
     BFF_SEGMENT_COUNT_SKUS,
-    EXCLUSIVE_LIGHT_TOGGLE_MODES,
+    BOTTOM_LIGHT_SKUS,
+    LIGHT_TOGGLE_LIMITS,
     MAIN_LIGHT_TOGGLE_SKUS,
     FRAME_DREAMVIEW_SKUS,
     MOVIE_MODE_DREAMVIEW_SKUS,
     MULTI_OUTLET_MQTT_SKUS,
     RIPPLE_FLOW_SKUS,
+    RIPPLE_LIGHT_SKUS,
+    SIDE_LIGHT_SKUS,
     SKU_SEGMENT_OVERRIDES,
 )
 from .state import _coerce_int
@@ -576,30 +581,64 @@ class GoveeDevice:
         )
 
     @property
-    def light_toggle_modes(self) -> dict[str, tuple[str, ...]]:
-        """Mutually exclusive groups of named light toggles, by mode key.
+    def supports_ripple_light(self) -> bool:
+        """Whether the ripple light's colour and brightness can be set (``RIPPLE_LIGHT_SKUS``).
 
-        From ``EXCLUSIVE_LIGHT_TOGGLE_MODES`` (H60B0: bottom or ripple, never
-        both; side runs with either), keeping only the toggles this device
-        advertises. Empty unless at least two modes are left, since one group
-        alone has nothing to be exclusive with. Groups never have light modes.
+        Needs the ``rippleLightToggle`` that switches it; groups have no
+        ptReal channel.
+        """
+        return (
+            not self.is_group
+            and self.sku.upper() in RIPPLE_LIGHT_SKUS
+            and "rippleLightToggle" in self.named_light_toggle_instances
+        )
+
+    @property
+    def supports_bottom_light(self) -> bool:
+        """Whether the bottom light's colour temperature and brightness can be set (``BOTTOM_LIGHT_SKUS``).
+
+        Needs the ``bottomLightToggle`` that switches it; groups have no
+        ptReal channel.
+        """
+        return (
+            not self.is_group
+            and self.sku.upper() in BOTTOM_LIGHT_SKUS
+            and "bottomLightToggle" in self.named_light_toggle_instances
+        )
+
+    @property
+    def supports_side_light(self) -> bool:
+        """Whether the side light's segments can be set together (``SIDE_LIGHT_SKUS``).
+
+        Needs the ``sideLightToggle`` that switches it; groups have no ptReal
+        channel.
+        """
+        return (
+            not self.is_group
+            and self.sku.upper() in SIDE_LIGHT_SKUS
+            and "sideLightToggle" in self.named_light_toggle_instances
+        )
+
+    def light_toggle_turned_off_by(self, instance: str, lit: Collection[str]) -> str | None:
+        """The named light the fixture switches off when ``instance`` comes on (``LIGHT_TOGGLE_LIMITS``).
+
+        Args:
+            instance: The toggle being switched on.
+            lit: Toggles known to be on, ``instance`` included.
+
+        Returns:
+            The toggle that goes off, or None when the limit is not exceeded or
+            the fixture has none.
         """
         if self.is_group:
-            return {}
+            return None
+        limit, turned_off = LIGHT_TOGGLE_LIMITS.get(self.sku.upper(), (0, {}))
+        other = turned_off.get(instance)
+        if other is None:
+            return None
         advertised = set(self.named_light_toggle_instances)
-        modes = {
-            mode: tuple(t for t in toggles if t in advertised)
-            for mode, toggles in EXCLUSIVE_LIGHT_TOGGLE_MODES.get(self.sku.upper(), {}).items()
-        }
-        modes = {mode: toggles for mode, toggles in modes.items() if toggles}
-        return modes if len(modes) >= 2 else {}
-
-    def light_toggles_turned_off_by(self, instance: str) -> tuple[str, ...]:
-        """Toggles the device switches off itself when ``instance`` is switched on."""
-        modes = self.light_toggle_modes
-        if not any(instance in toggles for toggles in modes.values()):
-            return ()
-        return tuple(t for toggles in modes.values() if instance not in toggles for t in toggles)
+        on = {toggle for toggle in lit if toggle in turned_off and toggle in advertised} | {instance}
+        return other if len(on) > limit and other in on else None
 
     @property
     def supports_main_light_toggle(self) -> bool:
