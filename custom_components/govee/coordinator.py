@@ -6709,6 +6709,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         health = self._transport.get(device_id, "ble")
         if self._h6104_idle_reconnect_eligible(device_id):
             return True
+        # A static-advert device (H6604) never sends a changed advert to clear a write
+        # failure, so once its backoff has expired, presence alone allows a retry. A
+        # phone app holding the box's only BLE link must not disable BLE until reload.
+        if health is not None and health.last_failure_reason is not None and self._ble_address_present(device_id):
+            return True
         if health is not None and health.last_failure_reason == "stale_advertisement":
             client = self._ble_devices.get(device_id)
             if client is not None and client.supports_readback is True and client.is_connected is True:
