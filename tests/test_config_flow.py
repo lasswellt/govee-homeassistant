@@ -20,6 +20,7 @@ from custom_components.govee.const import (
     CONF_ENABLE_H6104_BLE,
     CONF_ENABLE_GROUPS,
     CONF_ENABLE_SCENES,
+    CONF_BLE_ONLY_DEVICES,
     CONF_LAN_TARGETS,
     CONF_MQTT_STATUS_INTERVAL,
     CONF_PASSWORD,
@@ -1125,3 +1126,22 @@ class TestVerificationCodeFlow:
         # Missing field raises error
         with pytest.raises(vol.MultipleInvalid):
             schema({})
+
+
+class TestBleOnlyDevicesOption:
+    """The Bluetooth-only devices field is validated at the form."""
+
+    @pytest.mark.asyncio
+    async def test_valid_ids_saved(self):
+        flow, entry = _options_flow(devices={})
+        raw = "11:22:A4:C1:38:5D:1A:2B, A4:C1:38:5D:1A:2B"
+        result = await _run_init(flow, entry, {CONF_POLL_INTERVAL: 60, CONF_BLE_ONLY_DEVICES: raw})
+        assert result["type"] == "create_entry"
+        assert result["data"][CONF_BLE_ONLY_DEVICES] == raw
+
+    @pytest.mark.asyncio
+    async def test_malformed_id_rejected(self):
+        flow, entry = _options_flow(devices={})
+        result = await _run_init(flow, entry, {CONF_POLL_INTERVAL: 60, CONF_BLE_ONLY_DEVICES: "A4:C1:38"})
+        assert result["type"] == "form"
+        assert result["errors"] == {CONF_BLE_ONLY_DEVICES: "invalid_ble_only_devices"}

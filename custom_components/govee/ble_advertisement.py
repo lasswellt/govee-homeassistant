@@ -32,7 +32,7 @@ try:
 except ImportError:  # pragma: no cover — HA installs without Bluetooth
     HAS_BLUETOOTH = False
 
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 
 from .const import GOVEE_BLE_MANUFACTURER_IDS
 
@@ -43,6 +43,55 @@ _LOGGER = logging.getLogger(__name__)
 
 # BLE advertising name prefixes used by Govee devices.
 _BLE_NAME_PREFIXES = ("Govee_*", "ihoment_*", "GBK_*")
+
+
+def parse_ble_only_devices(raw: str) -> list[str]:
+    """Parse the Bluetooth-only devices option into normalised device IDs.
+
+    The options form rejects a malformed entry instead of silently ignoring it.
+
+    Args:
+        raw: Comma-separated Govee device IDs (8 octets) or BLE MACs (6 octets).
+
+    Returns:
+        Upper-case IDs in entry order, without blanks or duplicates.
+
+    Raises:
+        ValueError: If an entry is not a 6- or 8-octet colon-separated hex ID.
+    """
+    ids: list[str] = []
+    for entry in raw.split(","):
+        value = entry.strip().upper()
+        if not value:
+            continue
+        parts = value.split(":")
+        if len(parts) not in (6, 8) or any(len(p) != 2 or any(c not in "0123456789ABCDEF" for c in p) for p in parts):
+            raise ValueError(f"Not a BLE MAC or Govee device ID: {entry.strip()}")
+        if value not in ids:
+            ids.append(value)
+    return ids
+
+
+def ble_address_present(hass: HomeAssistant, address: str) -> bool:
+    """Return True if Home Assistant's Bluetooth manager still hears an address.
+
+    Home Assistant only dispatches advertisement callbacks when the data
+    changes, so a device with a constant advertisement (H6604) stops producing
+    callbacks while it is still in range.
+
+    Args:
+        hass: Home Assistant instance.
+        address: BLE MAC address.
+
+    Returns:
+        True if a connectable scanner currently sees the address.
+    """
+    if not HAS_BLUETOOTH:
+        return False
+    try:
+        return bool(bt_component.async_address_present(hass, address, connectable=True))
+    except Exception:  # pragma: no cover - defensive: Bluetooth not set up
+        return False
 
 
 def sku_from_ble_name(name: str | None) -> str | None:
@@ -274,6 +323,7 @@ class BleAdvertisementHandler:
                 service_info.device,
                 segmented=ble_sku in SEGMENTED_MODELS,
                 legacy_uart=ble_sku == "H6104",
+                sku=ble_sku,
             )
             changed = True
             if ble_sku == "H6104":
