@@ -3305,7 +3305,7 @@ Eight-colour palette: 24 bytes of RGB split over two frames, `A3 00 01 02 51 08 
 ```
 
 - Readback: real values for `brightness`, `colorRgb`, `colorTemperatureK`, `online`, `powerSwitch`; `""` for `diyScene`, `gradientToggle`, `lightScene`, `musicMode`, `segmentedBrightness`, `segmentedColorRgb`.
-- Segments: `elementRange` 0–14 but `size.max` 6; the integration clamps to 6. Masked ptReal frames (color `33 05 15 01 …`, brightness `33 05 15 02 …`, bit i = segment i) work on hardware, several per message (`PTREAL_BATCH_SEGMENT_SKUS`).
+- Segments: `elementRange` 0–14 but `size.max` 6; the integration clamps to 6. Masked ptReal frames (color `33 05 15 01 …`, brightness `33 05 15 02 …`, bit i = segment i) work on hardware, several per message, over LAN and AWS IoT (`PTREAL_BATCH_SEGMENT_SKUS`).
 - Account (BFF) list: present — model-specific `deviceSettings` keys `spec`; `lastDeviceData` keys `online`.
 - Seen in #203.
 
@@ -3420,7 +3420,7 @@ Eight-colour palette: 24 bytes of RGB split over two frames, `A3 00 01 02 51 08 
 ```
 
 - Readback: real values for `online`; `""` for `bottomLightToggle`, `brightness`, `colorRgb`, `colorTemperatureK`, `diyScene`, `dreamViewToggle`, `lightScene`, `musicMode`, `powerSwitch`, `rippleLightToggle`, `segmentedBrightness`, `segmentedColorRgb`, `sideLightToggle`, `snapshot`.
-- Segments: 15 (`size.max` and `elementRange` agree).
+- Segments: 15 (`size.max` and `elementRange` agree); other units report 8. The segments are the side light: color `33 05 2c 02 01 R G B 00 00 <mask>` and brightness `33 05 2c 02 02 <1-100> <mask>` (2-byte mask, bit i = segment i) work on hardware, several per message (`PTREAL_BATCH_SEGMENT_SKUS`); the `33 05 15` frames do nothing.
 - Seen in #83.
 
 
@@ -4780,7 +4780,7 @@ Model-specific behaviour is kept in named allow-lists, all in `custom_components
 
 **Ripple flow speed (H60B0).** The app sets the ripple lens speed with the ptReal frame `33 05 2c 01 03 <0-100>` (0 stops it). The Platform API has no capability for it and nothing reports it back. `RIPPLE_FLOW_SKUS` gates a "Ripple flow" number (`GoveeRippleFlowNumber`) that sends it through `async_set_ripple_flow`, over LAN when healthy, else the AWS IoT passthrough, and restores the last value set. The frame is from the H60B0 table posted on #211; verified on an H60B0 over LAN (2026-11): 10 slowed the ripple and 0 stopped it.
 
-**Exclusive light groups.** Some lamps never light certain parts together and switch the other parts off themselves. `EXCLUSIVE_LIGHT_TOGGLE_MODES` in `const.py` lists them by SKU: the H60B0 lights its bottom light or its ripple light, never both, and its side light with either. Because the toggles read back as `""`, the coordinator marks the other group off in `state.toggles` whenever a toggle is switched on, and a "Light mode" select (`GoveeLightModeSelectEntity`) switches on every toggle of the chosen group. Toggles in no group (the H60B0 side light) are never touched. Other SKUs, the H60B3 included, keep independent switches.
+**Light limits.** Some lamps light only so many parts at once and switch one off themselves when another comes on. `LIGHT_TOGGLE_LIMITS` in `const.py` lists them by SKU with the part each switch-on turns off: the H60B0 lights any two of ripple, side and bottom (checked on the lamp, 2026-12); over the limit, ripple on turns bottom off, bottom on turns ripple off, and side on turns bottom off. The coordinator mirrors that in `state.toggles` whenever a toggle is switched on. The earlier "Light mode" select (bottom or ripple) assumed the two could never be on together and was removed; setup deletes it. Other SKUs, the H60B3 included, keep independent switches.
 
 
 ## 10. Scene & DIY Modes

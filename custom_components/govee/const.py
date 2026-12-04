@@ -272,13 +272,22 @@ PTREAL_SEGMENT_SKUS: Final = frozenset({"H1232", "H1252", "H1A42", "H7038"})
 
 # SKUs whose segment colour AND brightness go as masked ptReal frames, with
 # every change made within SEGMENT_BATCH_SECONDS of each other sent in one
-# AWS IoT message (one frame per distinct value). The cloud API takes one call
-# per command, so a scene across all bulbs took seconds. Falls back to REST
-# when the passthrough is down or the publish fails.
-# H6088 wall sconces: the owner verified on hardware that masked colour frames
-# (single and two in one message) and the brightness frame reach the bulbs,
-# with bit i = segment index i.
-PTREAL_BATCH_SEGMENT_SKUS: Final = frozenset({"H6088"})
+# message (one frame per distinct value), over LAN when healthy, else AWS IoT.
+# The cloud API takes one call per command, so a scene across all segments took
+# seconds and could hit the rate limit. Falls back to REST when neither can
+# carry it. SKU -> frame format (SEGMENT_FRAMES_*); bit i = segment index i.
+SEGMENT_FRAMES_MASKED: Final = "masked"  # 33 05 15 01|02 ... <mask>
+SEGMENT_FRAMES_SIDE_LIGHT: Final = "side_light"  # 33 05 2c 02 01|02 ... <mask>
+PTREAL_BATCH_SEGMENT_SKUS: Final = {
+    # H6088 wall sconces: masked colour frames (single and two in one message)
+    # and the brightness frame verified on hardware; batches confirmed over AWS IoT.
+    "H6088": SEGMENT_FRAMES_MASKED,
+    # H60B0 floor lamp: its 8 segments are the side light. The #211 frame table's
+    # side-light frames verified on hardware (single, two in one message,
+    # brightness, segment 8 by bit 7), sent while its LAN was healthy; the
+    # 33 05 15 frames do nothing on it.
+    "H60B0": SEGMENT_FRAMES_SIDE_LIGHT,
+}
 
 # SKUs whose 17th internal segment is a separate main panel, not a ring
 # segment, addressed by this bit in the same little-endian ptReal
@@ -309,6 +318,22 @@ LIGHT_ZONE_FRAME_SKUS: Final = PTREAL_LIGHT_ZONE_SKUS | frozenset({"H60A6"})
 # nothing back. The frame is from the table posted on #211; verified on an
 # H60B0 over LAN (2026-11: 10 slowed the ripple, 0 stopped it).
 RIPPLE_FLOW_SKUS: Final = frozenset({"H60B0"})
+# SKUs whose ripple light (the main bulb projecting the ripple) takes its own
+# colour, colour temperature and brightness over ptReal: ``33 05 2c 01 01 R G B
+# <Kelvin, 00 00 for a colour>`` and ``33 05 2c 01 02 <1-100>``. The Platform
+# API's colorRgb changes the whole lamp. Frames from the #211 table (verified
+# over LAN by their author); the side-light frames of the same table were
+# confirmed on another H60B0 (2026-12).
+RIPPLE_LIGHT_SKUS: Final = frozenset({"H60B0"})
+# SKUs whose bottom (down) light takes its own colour temperature and
+# brightness over ptReal: ``33 05 2c 03 01 <Kelvin>`` and ``33 05 2c 03 02
+# <1-100>``. It is white only: per the #211 table's author, RGB bytes or a
+# temperature outside 2700-6500 K black the lamp out until a valid one is sent.
+BOTTOM_LIGHT_SKUS: Final = frozenset({"H60B0"})
+# SKUs whose side light (the segmented ring) takes colour, colour temperature
+# and brightness for all its segments at once over ptReal, with the segment
+# frames of PTREAL_BATCH_SEGMENT_SKUS and every segment in the mask.
+SIDE_LIGHT_SKUS: Final = frozenset({"H60B0"})
 # SKUs whose DreamView switch follows the light's own ``aa 05 <mode>`` report
 # (issue #213: the H66A0 kept HA's optimistic ON while the app ran another
 # mode). Add a model only once a capture confirms its report.
@@ -645,21 +670,23 @@ PTREAL_DREAMVIEW_SKUS: Final = frozenset({"H66A0", "H6099"})
 # hardware beyond the reporter's diagnostics.
 DREAMVIEW_OFF_VIA_COLOUR_SKUS: Final = frozenset({"H605B"})
 
-# Fixtures whose named light toggles fall into groups the lamp never lights
-# together: switching on a part in one group turns every part of the other
-# groups off on the device itself. Govee returns "" for these toggles on poll,
-# so without this table the other switches would stay "on" in Home Assistant.
-# Each SKU maps a mode key (the "Light mode" select option, translated under
-# ``entity.select.govee_light_mode.state``) to the toggles that mode lights.
-# A toggle in no group (the H60B0's side light) is left alone either way.
-# The H60B0 floor lamp lights its bottom light or its ripple light, never both,
-# and the side light alongside either one (an owner's report, checked on the
-# lamp, 2026-11).
-EXCLUSIVE_LIGHT_TOGGLE_MODES: Final[dict[str, dict[str, tuple[str, ...]]]] = {
-    "H60B0": {
-        "bottom": ("bottomLightToggle",),
-        "ripple": ("rippleLightToggle",),
-    },
+# Fixtures that light at most a few of their named parts at once and switch one
+# off themselves when another comes on over that limit. The integration mirrors
+# that in the shared toggle state, so the other part's entity does not stay on.
+# SKU -> (limit, {toggle switched on: toggle the fixture switches off}).
+# H60B0 floor lamp (checked on the lamp, 2026-12): any two of ripple, side and
+# bottom. Over the limit, ripple on turns bottom off, bottom on turns ripple
+# off, and side on turns bottom off; the side light is never the one switched
+# off. With side off, ripple and bottom stay on together.
+LIGHT_TOGGLE_LIMITS: Final[dict[str, tuple[int, dict[str, str]]]] = {
+    "H60B0": (
+        2,
+        {
+            "rippleLightToggle": "bottomLightToggle",
+            "bottomLightToggle": "rippleLightToggle",
+            "sideLightToggle": "bottomLightToggle",
+        },
+    ),
 }
 
 # BLE constants
@@ -742,6 +769,13 @@ SUFFIX_MAIN_LIGHT_TOGGLE: Final = "_main_light_toggle"
 SUFFIX_MAIN_PANEL: Final = "_main_panel"
 # H1252 ptReal ring light (#223), the counterpart of SUFFIX_MAIN_PANEL.
 SUFFIX_RING: Final = "_ring"
+# H60B0 ripple light with colour and brightness; replaces the on/off switch (SUFFIX_RIPPLE_LIGHT),
+# which setup removes from the registry.
+SUFFIX_RIPPLE: Final = "_ripple"
+# H60B0 bottom light with colour temperature and brightness; replaces SUFFIX_BOTTOM_LIGHT the same way.
+SUFFIX_BOTTOM: Final = "_bottom"
+# H60B0 side light over all its segments; replaces SUFFIX_SIDE_LIGHT the same way.
+SUFFIX_SIDE: Final = "_side"
 SUFFIX_BACKGROUND_LIGHT: Final = "_background_light"
 SUFFIX_NEBULA_LIGHT: Final = "_nebula_light"
 SUFFIX_RIPPLE_LIGHT: Final = "_ripple_light"
@@ -769,6 +803,7 @@ SUFFIX_HEATER_THERMOSTAT: Final = "_heater_thermostat"
 SUFFIX_PURIFIER_MODE_SELECT: Final = "_purifier_mode_select"
 SUFFIX_PRESET_SCENE_SELECT: Final = "_preset_scene_select"
 SUFFIX_NIGHTLIGHT_SCENE_SELECT: Final = "_nightlight_scene_select"
+# The H60B0 Light mode select, replaced by its section lights; setup removes it.
 SUFFIX_LIGHT_MODE_SELECT: Final = "_light_mode_select"
 # H7175 kettle. The water heater is suffixed so the kettle's existing power
 # switch keeps its bare-device-id unique_id.

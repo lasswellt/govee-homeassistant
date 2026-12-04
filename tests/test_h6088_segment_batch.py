@@ -1,4 +1,4 @@
-"""H6088 wall sconces: segment changes made together go out as one ptReal message."""
+"""H6088 sconces and H60B0 lamp: segment changes made together go out as one ptReal message."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from custom_components.govee.models import GoveeDevice, RGBColor, SegmentBrightnessCommand, SegmentColorCommand
+from custom_components.govee.platforms.segment import GoveeSegmentEntity
 from tests.test_cov_coordinator_control import CREDS, DEV, _coordinator
 
 H6088_API = {
@@ -209,3 +210,110 @@ async def test_a_failed_message_does_not_stop_a_later_one():
 
     assert coord._ble_manager.async_send_ble_packet.await_count == 2
     assert coord._api_client.control_device.await_count == 1
+
+
+def _side_light(frames):
+    """H60B0 frames as [(kind, value, segments)], checking the side-light layout."""
+    decoded = []
+    for frame in frames:
+        assert len(frame) == 20
+        assert frame[:4] == bytes([0x33, 0x05, 0x2C, 0x02])
+        if frame[4] == 0x01:
+            assert frame[8:10] == b"\x00\x00"
+            mask = int.from_bytes(frame[10:12], "little")
+            decoded.append(("color", tuple(frame[5:8]), [i for i in range(16) if mask >> i & 1]))
+        else:
+            mask = int.from_bytes(frame[6:8], "little")
+            decoded.append(("brightness", frame[5], [i for i in range(16) if mask >> i & 1]))
+    return decoded
+
+
+@pytest.mark.asyncio
+async def test_the_h60b0_side_light_gets_its_own_frames():
+    coord = await _ready(sku="H60B0")
+
+    await asyncio.gather(
+        coord.async_control_device(DEV, _color(0, (255, 0, 0))),
+        coord.async_control_device(DEV, _color(7, (0, 255, 0))),
+        coord.async_control_device(DEV, SegmentBrightnessCommand(segment_indices=(0, 7), brightness=0)),
+    )
+
+    frames = [base64.b64decode(value) for value in coord._ble_manager.async_send_ble_packet.await_args.args[2]]
+    # 0 is outside the side light's 1-100.
+    assert _side_light(frames) == [
+        ("color", (255, 0, 0), [0]),
+        ("color", (0, 255, 0), [7]),
+        ("brightness", 1, [0, 7]),
+    ]
+    coord._api_client.control_device.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_h60b0_index_past_the_mask_uses_the_cloud_api():
+    coord = await _ready(sku="H60B0")
+
+    assert await coord.async_control_device(DEV, _color(16, (1, 2, 3)))
+
+    coord._ble_manager.async_send_ble_packet.assert_not_awaited()
+
+
+def _with_lan(coord, *, sent=True):
+    coord._lan_client = MagicMock()
+    coord._lan_client.async_send_command = AsyncMock(return_value=sent)
+    coord._lan_ptreal_ip = MagicMock(return_value="10.0.0.5")
+    coord._record_local_command = MagicMock()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("iot", [True, False])
+async def test_a_healthy_lan_carries_the_message(iot):
+    coord = await _ready(available=iot)
+    _with_lan(coord)
+
+    assert await coord.async_control_device(DEV, _color(0, (1, 2, 3))) is True
+
+    ip, verb, data = coord._lan_client.async_send_command.await_args.args
+    assert (ip, verb, len(data["command"])) == ("10.0.0.5", "ptReal", 1)
+    coord._ble_manager.async_send_ble_packet.assert_not_awaited()
+    coord._api_client.control_device.assert_not_awaited()
+    assert coord._record_local_command.call_args.args[2] == "lan"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_lan_send_goes_over_aws_iot():
+    coord = await _ready()
+    _with_lan(coord, sent=False)
+
+    assert await coord.async_control_device(DEV, _color(0, (1, 2, 3))) is True
+
+    coord._ble_manager.async_send_ble_packet.assert_awaited_once()
+    coord._api_client.control_device.assert_not_awaited()
+    assert coord._record_local_command.call_args.args[2] == "mqtt"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_lan_send_without_aws_iot_uses_the_cloud_api():
+    coord = await _ready(available=False)
+    _with_lan(coord, sent=False)
+
+    assert await coord.async_control_device(DEV, _color(0, (1, 2, 3))) is True
+
+    coord._api_client.control_device.assert_awaited_once()
+    assert coord._record_local_command.call_args.kwargs["delivered"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("sku", "messages"), [("H6088", 1), ("H6072", 0)])
+async def test_a_segment_light_sends_colour_and_brightness_in_one_message(sku, messages):
+    coord = await _ready(sku=sku)
+    entity = GoveeSegmentEntity(coord, coord.devices[DEV], 0)
+    entity.async_write_ha_state = MagicMock()
+
+    await entity.async_turn_on(rgb_color=(1, 2, 3), brightness=128)
+
+    assert coord._ble_manager.async_send_ble_packet.await_count == messages
+    assert coord._api_client.control_device.await_count == (0 if messages else 2)
+    assert (entity.is_on, entity.rgb_color, entity.brightness) == (True, (1, 2, 3), 128)
+    if messages:
+        (message,) = _messages(coord)
+        assert [kind for kind, _, _ in message] == ["color", "brightness"]

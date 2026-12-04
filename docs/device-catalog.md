@@ -906,7 +906,7 @@ State readback: `brightness`=30, `colorRgb`=16777215, `colorTemperatureK`=0, `on
 
 Account (BFF) list: yes — `deviceSettings` carries the common Wi-Fi key set (see the note at the top) plus `spec`; `lastDeviceData` keys: `online`.
 
-Segments: the integration clamps the API's 15 to 6. Segment color and brightness go as masked ptReal frames over AWS IoT (`PTREAL_BATCH_SEGMENT_SKUS`), hardware-verified: `33 05 15 01 <R> <G> <B> 00 00 00 00 00 <mask>` and `33 05 15 02 <0-100> <mask>`, mask bit i = segment i, several frames per message. Changes made within 0.1 s share one message; without account login, or if the publish fails, the cloud API is used.
+Segments: the integration clamps the API's 15 to 6. Segment color and brightness go as masked ptReal frames (`PTREAL_BATCH_SEGMENT_SKUS`), hardware-verified: `33 05 15 01 <R> <G> <B> 00 00 00 00 00 <mask>` and `33 05 15 02 <0-100> <mask>`, mask bit i = segment i, several frames per message. Changes made within 0.1 s share one message, over LAN when healthy, else AWS IoT; if neither can carry it, the cloud API is used.
 
 ## H6095
 
@@ -1046,6 +1046,14 @@ State readback: `online`=false; returns `""` for `bottomLightToggle`, `brightnes
 Account (BFF) list: yes — `deviceSettings` carries the common Wi-Fi key set (see the note at the top); `lastDeviceData` keys: `online`.
 
 AWS IoT push `state` keys: `brightness`, `color`, `colorTemInKelvin`, `mode`, `onOff`, `result`, `sta`; `op.command` frame headers: `aa05`, `aa11`, `aa12`, `aa23`, `aa41`, `aa42`, `aaa5`.
+
+Ripple light: a separate **Ripple** light sets the main bulb's color, color temperature (2700–6500 K) and brightness with `33 05 2c 01 01 <R> <G> <B> <Kelvin, 00 00 for a color>` and `33 05 2c 01 02 <1-100>` (`RIPPLE_LIGHT_SKUS`, frames from the #211 table), in one message over LAN when healthy, else AWS IoT; on/off is `rippleLightToggle`, and the light replaces the earlier Ripple light switch (setup removes it). The whole-lamp color also recolors the side light.
+
+Side light: a separate **Side** light sets all side segments at once with the side-light frames below and every segment in the mask, and updates the segment lights to match; on/off is `sideLightToggle`, and it replaces the Side light switch. Any two of the ripple, side and bottom lights can be on (`LIGHT_TOGGLE_LIMITS`): over the limit, ripple on turns bottom off, bottom on turns ripple off, side on turns bottom off. The former Light mode select is removed.
+
+Bottom light: a separate **Bottom** light sets the down light's color temperature (2700–6500 K) and brightness with `33 05 2c 03 01 <Kelvin>` (no RGB bytes) and `33 05 2c 03 02 <1-100>` (`BOTTOM_LIGHT_SKUS`, frames from the #211 table, whose author found RGB bytes or an out-of-range temperature black the lamp out); on/off is `bottomLightToggle`, and it replaces the Bottom light switch.
+
+Segments: the 8 segments are the side light. Its color and brightness go as ptReal frames from the #211 table (`PTREAL_BATCH_SEGMENT_SKUS`), hardware-verified: `33 05 2c 02 01 <R> <G> <B> 00 00 <mask>` and `33 05 2c 02 02 <1-100> <mask>`, 2-byte mask, bit i = segment i, several frames per message. The `33 05 15` frames do nothing on it. Changes made within 0.1 s share one message, over LAN when healthy, else AWS IoT; if neither can carry it, the cloud API is used.
 
 Rejected or unconfirmed commands (2026-05 → 2026-11, `recent_commands`):
 

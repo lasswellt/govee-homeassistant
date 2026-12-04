@@ -220,6 +220,13 @@ async def async_setup_entry(
             # H60B0 (issue #196). Govee returns "" for these on poll, so
             # they are optimistic + RestoreEntity like the zones.
             for instance in device.named_light_toggle_instances:
+                if (
+                    (instance == "rippleLightToggle" and device.supports_ripple_light)
+                    or (instance == "sideLightToggle" and device.supports_side_light)
+                    or (instance == "bottomLightToggle" and device.supports_bottom_light)
+                ):
+                    # The H60B0's section lights (light platform) switch these.
+                    continue
                 spec = NAMED_LIGHT_TOGGLE_SPECS.get(instance)
                 if spec is None:
                     _LOGGER.debug(
