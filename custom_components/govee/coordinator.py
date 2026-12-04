@@ -155,6 +155,7 @@ from .const import (
     PTREAL_LIGHT_ZONE_SKUS,
     PTREAL_MAIN_PANEL_BIT,
     PTREAL_RING_MASK,
+    PTREAL_BATCH_SEGMENT_SKUS,
     PTREAL_SEGMENT_SKUS,
     PTREAL_ZONE_MAX_KELVIN,
     PTREAL_ZONE_MIN_KELVIN,
@@ -277,6 +278,12 @@ STARTUP_STEP_TIMEOUT = 30
 # commands with empty JSON responses (issue #53).
 SEGMENT_COMMAND_PACING_SECONDS = 0.12
 
+# Segment changes to a PTREAL_BATCH_SEGMENT_SKUS device this close together
+# share one ptReal message, which the device applies in one step.
+SEGMENT_BATCH_SECONDS = 0.1
+# The brightness frame's mask is three bytes.
+SEGMENT_BATCH_MAX_INDEX = 24
+
 # Tolerance (device-native brightness units) for confirming a LAN brightness
 # write by reading the device back. A LAN devStatus reports brightness on the
 # coarse 0-100 scale, so rescaling it into a wider device range (and the
@@ -351,6 +358,16 @@ ONE_CLICK_REFRESH_INTERVAL: Final = timedelta(hours=24)
 def one_clicks_updated_signal(entry_id: str) -> str:
     """Dispatcher signal sent when the account's Tap-to-Run list changes."""
     return f"{DOMAIN}_one_clicks_{entry_id}"
+
+
+@dataclasses.dataclass
+class _SegmentBatch:
+    """Segment changes waiting to go out in one ptReal message."""
+
+    task: asyncio.Task[bool] | None = None
+    colors: dict[int, RGBColor] = dataclasses.field(default_factory=dict)
+    levels: dict[int, int] = dataclasses.field(default_factory=dict)
+    commands: list[DeviceCommand] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass
@@ -537,6 +554,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # lock keeps one in flight at a time, paced by
         # SEGMENT_COMMAND_PACING_SECONDS to stay under the 100/min cap.
         self._segment_locks: dict[str, asyncio.Lock] = {}
+        self._segment_batches: dict[str, _SegmentBatch] = {}
 
         # Scene cache manager
         self._scene_cache = SceneCacheManager(
@@ -5915,6 +5933,15 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             ):
                 return await self._control_h8057_segment_color(device_id, device, command)
 
+            # Masked ptReal frames, batched; on any failure the command goes
+            # on through the tiers below, ending at REST.
+            if (
+                isinstance(command, (SegmentColorCommand, SegmentBrightnessCommand))
+                and device.sku.upper() in PTREAL_BATCH_SEGMENT_SKUS
+                and await self._async_send_masked_segments(device_id, device, command)
+            ):
+                return True
+
             # BLE-first dispatch: if a BLE transport is available for this
             # device, try it before the cloud REST API. BLE is ~10x faster
             # (~50ms local vs ~500ms cloud) and works when internet is down.
@@ -6193,6 +6220,69 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self._apply_optimistic_update(device_id, private_command)
         self.async_set_updated_data(self._states)
         return rest_success
+
+    async def _async_send_masked_segments(
+        self, device_id: str, device: GoveeDevice, command: SegmentColorCommand | SegmentBrightnessCommand
+    ) -> bool:
+        """Add a segment change to the device's next ptReal message and wait for it to go out.
+
+        Returns:
+            True once published. False when the passthrough is down, the device
+            is a group, an index does not fit the mask or the publish failed, so
+            the caller can use REST instead.
+        """
+        indices = command.segment_indices
+        if (
+            device.is_group
+            or not self._ble_manager.available
+            or not indices
+            or any(not 0 <= index < SEGMENT_BATCH_MAX_INDEX for index in indices)
+        ):
+            return False
+        batch = self._segment_batches.get(device_id)
+        if batch is None:
+            batch = self._segment_batches[device_id] = _SegmentBatch()
+            batch.task = asyncio.create_task(self._async_publish_segment_batch(device_id, device, batch))
+        for index in indices:
+            if isinstance(command, SegmentColorCommand):
+                batch.colors[index] = command.color
+            else:
+                batch.levels[index] = max(0, min(100, command.brightness))
+        batch.commands.append(command)
+        assert batch.task is not None
+        # One caller being cancelled must not drop the others' changes.
+        return await asyncio.shield(batch.task)
+
+    async def _async_publish_segment_batch(self, device_id: str, device: GoveeDevice, batch: _SegmentBatch) -> bool:
+        """Publish a batch as one frame per distinct colour, then one per distinct brightness."""
+        await asyncio.sleep(SEGMENT_BATCH_SECONDS)
+        # Closed before the lock: changes made while an earlier message goes out start the next batch.
+        del self._segment_batches[device_id]
+        colors: dict[tuple[int, int, int], int] = {}
+        for index, color in batch.colors.items():
+            colors[color.as_tuple] = colors.get(color.as_tuple, 0) | 1 << index
+        levels: dict[int, int] = {}
+        for index, level in batch.levels.items():
+            levels[level] = levels.get(level, 0) | 1 << index
+        frames = [build_packet(build_segment_color_ptreal(RGBColor(*rgb), mask)) for rgb, mask in colors.items()] + [
+            build_packet(build_segment_brightness_ptreal(level, mask)) for level, mask in levels.items()
+        ]
+
+        async with self._segment_locks.setdefault(device_id, asyncio.Lock()):
+            sent: bool = await self._ble_manager.async_send_ble_packet(
+                device_id, device.sku, [encode_packet_base64(frame) for frame in frames]
+            )
+        for command in batch.commands:
+            self._record_local_command(
+                device_id, device.sku, "mqtt", command, delivered=sent, detail="ptReal segment batch"
+            )
+        if not sent:
+            return False
+        self._record_transport_send(device_id, "mqtt")
+        for command in batch.commands:
+            self._apply_optimistic_update(device_id, command)
+        self.async_set_updated_data(self._states)
+        return True
 
     async def _dispatch_segment_command(
         self,

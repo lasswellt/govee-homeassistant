@@ -906,6 +906,8 @@ State readback: `brightness`=30, `colorRgb`=16777215, `colorTemperatureK`=0, `on
 
 Account (BFF) list: yes — `deviceSettings` carries the common Wi-Fi key set (see the note at the top) plus `spec`; `lastDeviceData` keys: `online`.
 
+Segments: the integration clamps the API's 15 to 6. Segment color and brightness go as masked ptReal frames over AWS IoT (`PTREAL_BATCH_SEGMENT_SKUS`), hardware-verified: `33 05 15 01 <R> <G> <B> 00 00 00 00 00 <mask>` and `33 05 15 02 <0-100> <mask>`, mask bit i = segment i, several frames per message. Changes made within 0.1 s share one message; without account login, or if the publish fails, the cloud API is used.
+
 ## H6095
 
 Developer API type `devices.types.light`; LAN API reachable in at least one capture; seen in #175, #241.

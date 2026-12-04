@@ -3305,7 +3305,7 @@ Eight-colour palette: 24 bytes of RGB split over two frames, `A3 00 01 02 51 08 
 ```
 
 - Readback: real values for `brightness`, `colorRgb`, `colorTemperatureK`, `online`, `powerSwitch`; `""` for `diyScene`, `gradientToggle`, `lightScene`, `musicMode`, `segmentedBrightness`, `segmentedColorRgb`.
-- Segments: `elementRange` 0–14 but `size.max` 6; the integration clamps to 6.
+- Segments: `elementRange` 0–14 but `size.max` 6; the integration clamps to 6. Masked ptReal frames (color `33 05 15 01 …`, brightness `33 05 15 02 …`, bit i = segment i) work on hardware, several per message (`PTREAL_BATCH_SEGMENT_SKUS`).
 - Account (BFF) list: present — model-specific `deviceSettings` keys `spec`; `lastDeviceData` keys `online`.
 - Seen in #203.
 

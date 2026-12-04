@@ -270,6 +270,16 @@ BFF_SEGMENT_COUNT_SKUS: Final = frozenset({"H3A53"})
 # (``FF 7F 00 00`` / ``00 80 FF 00`` / ``00 00 00 3F``) reaches bulbs 1-30.
 PTREAL_SEGMENT_SKUS: Final = frozenset({"H1232", "H1252", "H1A42", "H7038"})
 
+# SKUs whose segment colour AND brightness go as masked ptReal frames, with
+# every change made within SEGMENT_BATCH_SECONDS of each other sent in one
+# AWS IoT message (one frame per distinct value). The cloud API takes one call
+# per command, so a scene across all bulbs took seconds. Falls back to REST
+# when the passthrough is down or the publish fails.
+# H6088 wall sconces: the owner verified on hardware that masked colour frames
+# (single and two in one message) and the brightness frame reach the bulbs,
+# with bit i = segment index i.
+PTREAL_BATCH_SEGMENT_SKUS: Final = frozenset({"H6088"})
+
 # SKUs whose 17th internal segment is a separate main panel, not a ring
 # segment, addressed by this bit in the same little-endian ptReal
 # segment mask (bit i = internal segment i+1). Reporter-verified on the
