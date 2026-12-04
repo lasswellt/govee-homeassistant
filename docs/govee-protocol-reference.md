@@ -2170,6 +2170,16 @@ Key observations:
 - Has `devices.capabilities.mode` / `hdmiSource` — a unique capability for HDMI input selection
 - Exposed as `select` entity in HA (implemented in v2026.1.52)
 - 4 HDMI inputs
+- Neither a cloud `dreamViewToggle` write nor re-selecting `hdmiSource` returns the box to video sync after a scene or colour (#48). The BLE video frame does.
+
+Direct BLE (`api/ble_crypto_v1.py`, ported from the MIT-licensed govee-ble-local 1.10.0):
+- No `2b12` version characteristic, and an encrypted advertisement does not tell v1 from v2, so the v1 transport is selected by SKU.
+- Each 20-byte frame: AES-ECB on bytes 0–15, RC4 on bytes 16–19 restarted per frame.
+- Session setup: `e7 01` encrypted with the fixed PSK returns the device-chosen key in reply bytes 2–17; `e7 02` (also PSK) confirms it. Later frames and notifications use that key. Nothing comes from the cloud.
+- Every command waits up to 6 s for a matching, checksum-valid `33 <cmd> 00` ack; a refusal, timeout or cancellation drops the link rather than resending.
+- Video mode: `33 05 00 01 64` (`3305000164000000000000000000000000000053`), without the generic DreamView frame's style byte.
+- Whole-device RGB: segmented `33 05 15 01 RR GG BB …` with a 14-piece `FF 3F` mask.
+- The advertisement never changes, and Home Assistant only calls back on a change, so reachability uses `bluetooth.async_address_present` instead of the callback age (`BLE_STATIC_ADVERT_SKUS`).
 
 #### H66A0 — TV Backlight 3 Pro (`devices.types.light`)
 

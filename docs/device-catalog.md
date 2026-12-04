@@ -1621,7 +1621,9 @@ AWS IoT push `state` keys: `brightness`, `color`, `colorTemInKelvin`, `mode`, `o
 
 ## H6604
 
-Developer API type `devices.types.light`; LAN API reachable in at least one capture; seen in #57, #131.
+Developer API type `devices.types.light`; LAN API reachable in at least one capture; seen in #48, #57, #131.
+
+Direct BLE (field-tested on one H6604 behind an ESPHome Bluetooth proxy): advertises as `Govee_H6604_XXXX` with a constant advertisement, uses the v1 `aes_rc4_psk` encrypted transport (no `2b12` version characteristic), and acknowledges colour and video-mode frames. Paired to Matter, the box is absent from the Developer API device list but still accepts the same BLE commands.
 
 Capabilities:
 
