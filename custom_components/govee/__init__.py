@@ -72,6 +72,10 @@ __all__ = ["GoveeConfigEntry"]
 
 _LOGGER = logging.getLogger(__name__)
 
+# Longest setup waits for the scene lists before starting the platforms (HA
+# gives a platform 60 s; setup must stay well under it, issue #330).
+SCENE_PREFETCH_TIMEOUT = 40
+
 # Saved cloud request counters (see _async_attach_request_counts_store).
 REQUEST_COUNTS_STORAGE_VERSION = 1
 REQUEST_COUNTS_SAVE_DELAY = 60  # seconds; coalesces the saves of a busy poll
@@ -356,6 +360,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoveeConfigEntry) -> boo
     # local transport enhancement — no user configuration needed).
     for unsub in coordinator.setup_ble_subscriptions():
         entry.async_on_unload(unsub)
+
+    # Scene lists: load the copy saved at the last run, then fetch what is
+    # missing for every device at once, so the light and select platforms do
+    # not wait on the Govee cloud one device after the other (issue #330).
+    scene_cache = coordinator._scene_cache  # noqa: SLF001
+    try:
+        scene_cache.attach_store(Store(hass, 1, f"{DOMAIN}.scene_cache.{entry.entry_id}"))
+        await scene_cache.async_load_persisted()
+        await scene_cache.async_prefetch(
+            coordinator.devices.values(),
+            enable_scenes=entry.options.get(CONF_ENABLE_SCENES, DEFAULT_ENABLE_SCENES),
+            enable_diy_scenes=entry.options.get(CONF_ENABLE_DIY_SCENES, DEFAULT_ENABLE_DIY_SCENES),
+            timeout=SCENE_PREFETCH_TIMEOUT,
+        )
+    except Exception as err:  # noqa: BLE001 - the platforms still fetch on their own
+        _LOGGER.warning("Scene list prefetch skipped: %s", err)
 
     # Set up platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
