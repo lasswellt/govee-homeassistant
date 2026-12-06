@@ -39,7 +39,7 @@ async def test_h6604_routes_v1_and_reuses_link() -> None:
             connect.assert_awaited_once()
             setup.assert_awaited_once()
             v2.assert_not_awaited()
-            assert send.await_args.args[2] == bytes.fromhex("3305000164000000000000000000000000000053")
+            assert send.await_args.args[2] == bytes.fromhex("330500010850000200000000000000000000006d")
             assert device._disconnect_timer is not None
         finally:
             await device.stop()
@@ -48,8 +48,8 @@ async def test_h6604_routes_v1_and_reuses_link() -> None:
 
 
 def test_h6604_video_frame() -> None:
-    """The confirmed H6604 frame has no extra style byte before saturation."""
-    assert build_dreamview_packet("H6604").hex() == "3305000164000000000000000000000000000053"
+    """The H6604 uses the H6099 layout: Part sync, saturation 80% (owner-verified 2026-12-05)."""
+    assert build_dreamview_packet("H6604").hex() == "330500010850000200000000000000000000006d"
 
 
 async def test_dreamview_on_and_clear_scene_use_direct_ble() -> None:

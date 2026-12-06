@@ -45,7 +45,7 @@ def test_script_dry_run_without_homeassistant() -> None:
     path = Path(__file__).parents[1] / "scripts/h6604_ble_hw_test.py"
     assert path.exists()
     result = subprocess.run([sys.executable, str(path), "--dry-run"], capture_output=True, text=True, check=True)
-    assert "3305000164000000000000000000000000000053" in result.stdout
+    assert "330500010850000200000000000000000000006d" in result.stdout
     assert "Home Assistant imported: False" in result.stdout
 
 

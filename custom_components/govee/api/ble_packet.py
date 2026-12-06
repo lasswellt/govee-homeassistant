@@ -38,8 +38,9 @@ DREAMVIEW_SATURATION_MAX = 0x64  # Saturation, 0x00-0x64
 # on the generic frame but shows nothing (the app lists neither Part nor All);
 # this frame, posted and confirmed on two H6099s, starts the sync (#241).
 DREAMVIEW_FRAME_OVERRIDES: dict[str, tuple[int, ...]] = {
-    # AI Sync Box 2: encrypted direct-BLE ack + owner-observed HDMI sync.
-    "H6604": (0x33, 0x05, 0x00, 0x01, 0x64),
+    # AI Sync Box 2: same layout as the H6099 (byte 5 = saturation, 0x50 = 80%). The short frame left neither
+    # Part nor All selected and the backlight one solid colour; this one restores Part sync (owner-verified 2026-12-05).
+    "H6604": (0x33, 0x05, 0x00, 0x01, 0x08, 0x50, 0x00, 0x02),
     "H6099": (0x33, 0x05, 0x00, 0x01, 0x08, 0x64, 0x00, 0x02),  # Part + Game
 }
 
