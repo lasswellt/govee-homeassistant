@@ -128,6 +128,8 @@ class SceneCacheManager:
         # Set once the startup prefetch is over: from then on a caller never
         # waits on a fetch still in flight, it gets what is cached.
         self._startup_done = False
+        # Prefetch jobs still running after the deadline; cancelled on unload.
+        self._prefetch_jobs: set[asyncio.Future[list[dict[str, Any]]]] = set()
 
         # In-flight request deduplication
         self._scene_inflight: dict[str, asyncio.Task[list[dict[str, Any]]]] = {}
@@ -138,7 +140,12 @@ class SceneCacheManager:
         self._store = store
 
     async def async_load_persisted(self) -> int:
-        """Fill the caches from the store. Returns the number of lists loaded."""
+        """Fill the caches from the store. Returns the number of lists loaded.
+
+        Saved lists are loaded as already expired: the prefetch still asks the
+        cloud, so a restart or reload picks up scenes added in the Govee app.
+        The saved copy is only served while that fetch is late or failing.
+        """
         if self._store is None:
             return 0
         try:
@@ -148,12 +155,12 @@ class SceneCacheManager:
             return 0
         if not isinstance(data, dict):
             return 0
-        now = time.monotonic()
+        expired = time.monotonic() - self._cache_ttl
         loaded = 0
         for key, cache in (("scenes", self._scene_cache), ("diy", self._diy_scene_cache)):
             for device_id, scenes in (data.get(key) or {}).items():
                 if isinstance(scenes, list) and device_id not in cache:
-                    cache[device_id] = (now, scenes)
+                    cache[device_id] = (expired, scenes)
                     loaded += 1
         _LOGGER.debug("Loaded %d saved scene lists", loaded)
         return loaded
@@ -180,6 +187,9 @@ class SceneCacheManager:
         enable_scenes: bool,
         enable_diy_scenes: bool,
         timeout: float,
+        create_task: (
+            Callable[[Coroutine[Any, Any, list[dict[str, Any]]], str], asyncio.Future[list[dict[str, Any]]]] | None
+        ) = None,
     ) -> int:
         """Fetch every device's scene lists at once, waiting at most ``timeout``.
 
@@ -189,17 +199,28 @@ class SceneCacheManager:
         the background; until they finish, callers get the cached list (the
         saved one, if any) instead of waiting.
 
+        ``create_task(coro, name)`` starts each job (the coordinator passes the
+        config entry's background task factory, so the jobs end with the
+        entry); ``async_cancel_pending`` stops whatever is left.
+
         Returns:
             Number of fetches not finished by the deadline.
         """
+
+        def start(coro: Coroutine[Any, Any, list[dict[str, Any]]], name: str) -> asyncio.Future[list[dict[str, Any]]]:
+            job = create_task(coro, name) if create_task is not None else asyncio.ensure_future(coro)
+            self._prefetch_jobs.add(job)
+            job.add_done_callback(self._prefetch_jobs.discard)
+            return job
+
         jobs: list[asyncio.Future[list[dict[str, Any]]]] = []
         for device in devices:
             if device.is_group:
                 continue
             if enable_scenes and device.supports_scenes:
-                jobs.append(asyncio.ensure_future(self.async_get_scenes(device.device_id, device)))
+                jobs.append(start(self.async_get_scenes(device.device_id, device), "govee_scene_prefetch"))
             if enable_diy_scenes and device.supports_diy_scenes:
-                jobs.append(asyncio.ensure_future(self.async_get_diy_scenes(device.device_id, device)))
+                jobs.append(start(self.async_get_diy_scenes(device.device_id, device), "govee_diy_scene_prefetch"))
         pending: set[asyncio.Future[list[dict[str, Any]]]] = set()
         if jobs:
             _done, pending = await asyncio.wait(jobs, timeout=timeout)
@@ -211,6 +232,26 @@ class SceneCacheManager:
                 timeout,
             )
         return len(pending)
+
+    async def async_cancel_pending(self) -> None:
+        """Cancel prefetch jobs and scene fetches still in flight (entry unload).
+
+        A fetch hung on the Govee cloud must not keep running against a
+        coordinator that has been torn down.
+        """
+        tasks: list[asyncio.Future[Any]] = [
+            *self._prefetch_jobs,
+            *self._scene_inflight.values(),
+            *self._diy_scene_inflight.values(),
+        ]
+        tasks = [task for task in tasks if not task.done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._prefetch_jobs.clear()
+        self._scene_inflight.clear()
+        self._diy_scene_inflight.clear()
 
     @property
     def scene_cache_count(self) -> int:
