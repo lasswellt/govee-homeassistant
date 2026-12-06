@@ -67,6 +67,7 @@ async def test_dreamview_on_and_clear_scene_use_direct_ble() -> None:
         ),
     )
     ble = MagicMock(spec=GoveeBLEDevice)
+    ble.is_connected = True
     ble.set_video_mode = AsyncMock()
     coord._ble_devices[DEV] = ble
     coord._record_transport_success(DEV, "ble")
@@ -98,6 +99,7 @@ async def test_failed_video_does_not_clear_scene_or_claim_rest_success() -> None
     )
     state.active_diy_scene = "9"
     ble = MagicMock(spec=GoveeBLEDevice)
+    ble.is_connected = True
     ble.set_video_mode = AsyncMock(side_effect=BleakError("no ack"))
     coord._ble_devices[DEV] = ble
     coord._record_transport_success(DEV, "ble")

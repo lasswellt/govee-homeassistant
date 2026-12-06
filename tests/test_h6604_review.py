@@ -86,3 +86,65 @@ async def test_ineligible_scene_clear_uses_old_hdmi_path(fallback_success) -> No
     coord._api_client.control_device.assert_awaited_once_with(DEV, "H6604", ModeCommand("hdmiSource", 2))
     assert state.active_scene == (None if fallback_success else "7")
     assert state.active_diy_scene == (None if fallback_success else "9")
+
+
+async def test_ble_only_failed_first_write_recovers_switch_availability() -> None:
+    """Presence re-enables a BLE-only entity after backoff, without another advert."""
+    from custom_components.govee.const import CONF_BLE_ONLY_DEVICES
+    from custom_components.govee.switch import GoveeDreamViewSwitchEntity
+
+    coord = _coordinator(options={CONF_BLE_ONLY_DEVICES: DEV})
+    coord._add_ble_only_devices()
+    switch = GoveeDreamViewSwitchEntity(coord, coord._devices[DEV])
+    ble = MagicMock(spec=GoveeBLEDevice)
+    ble.address = "CC:DD:EE:FF:00:11"
+    ble.is_connected = False
+    ble.supports_readback = False
+    ble.set_video_mode.side_effect = BleakError("first write failed")
+    coord._ble_devices[DEV] = ble
+    coord._record_transport_success(DEV, "ble")
+    health = coord.get_transport_health(DEV, "ble")
+    advert_ts = health.last_success_ts
+    with patch("custom_components.govee.coordinator._ble_address_present", return_value=True):
+        assert switch.available
+        assert not await coord.async_send_dreamview(DEV, True)
+        coord._refresh_ble_staleness()
+        assert not switch.available  # Still in backoff: no reconnect storm.
+        assert health.last_failure_reason == "first write failed"
+        coord._ble_connect_backoff_until[DEV] = 0
+        coord._refresh_ble_staleness()
+        assert switch.available
+        assert health.last_failure_reason is None
+        assert health.last_success_ts == advert_ts  # Presence is not a write/packet.
+        ble.set_video_mode.side_effect = None
+        assert await coord.async_send_dreamview(DEV, True)
+    coord._api_client.control_device.assert_not_awaited()
+
+
+@pytest.mark.parametrize("connected", [False, True])
+async def test_ble_only_box_loses_availability_when_absent(connected) -> None:
+    """An optimistic online flag cannot mask unplugging a Bluetooth-only box."""
+    from custom_components.govee.const import CONF_BLE_ONLY_DEVICES
+    from custom_components.govee.switch import GoveeDreamViewSwitchEntity
+
+    coord = _coordinator(options={CONF_BLE_ONLY_DEVICES: DEV})
+    coord._add_ble_only_devices()
+    switch = GoveeDreamViewSwitchEntity(coord, coord._devices[DEV])
+    ble = MagicMock(spec=GoveeBLEDevice)
+    ble.address = "CC:DD:EE:FF:00:11"
+    ble.is_connected = False
+    ble.supports_readback = False
+    coord._ble_devices[DEV] = ble
+    coord._record_transport_success(DEV, "ble")
+    with patch("custom_components.govee.coordinator._ble_address_present", return_value=True):
+        assert await coord.async_send_dreamview(DEV, True)
+    assert coord._states[DEV].online is True
+    ble.is_connected = connected
+    with patch("custom_components.govee.coordinator._ble_address_present", return_value=False):
+        coord._refresh_ble_staleness()
+        assert switch.available is connected
+        assert coord._ble_write_eligible(DEV) is connected
+    ble.is_connected = False
+    with patch("custom_components.govee.coordinator._ble_address_present", return_value=True):
+        coord._refresh_ble_staleness()
+        assert switch.available

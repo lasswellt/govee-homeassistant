@@ -102,12 +102,25 @@ class TransportHealthTracker:
         device_ids: Iterable[str],
         ble_connected_ids: set[str],
         live_gatt_ids: set[str] | None = None,
+        *,
+        presence_available: dict[str, bool] | None = None,
     ) -> None:
-        """Age advertisements only when a device has no live GATT connection."""
+        """Age adverts, or use authoritative presence/write eligibility when provided.
+
+        Presence recovery clears a failed write only after the caller's backoff.
+        It does not fabricate a received packet or move last-success timestamps.
+        """
         now = datetime.now(timezone.utc)
         for device_id in device_ids:
             self.ensure(device_id)
             ble = self._health[device_id]["ble"]
+            if presence_available is not None and device_id in presence_available:
+                ble.is_available = presence_available[device_id]
+                if ble.is_available:
+                    ble.last_failure_reason = None
+                elif ble.last_failure_reason is None:
+                    ble.last_failure_reason = "stale_advertisement"
+                continue
             if device_id not in ble_connected_ids:
                 ble.is_available = False
                 continue

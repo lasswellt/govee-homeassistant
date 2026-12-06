@@ -948,6 +948,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         state = self._states.get(device_id)
         if state is None:
             return False
+        if device_id in self._ble_only_ids:
+            # No cloud polls ever reset a Bluetooth-only device's optimistic
+            # online flag. Its availability must follow current BLE health.
+            health = self._transport.get(device_id, "ble")
+            return health is not None and health.is_available
         if state.online:
             return True
         for kind in ("lan", "ble"):
@@ -1091,7 +1096,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             {
                 did
                 for did, client in self._ble_devices.items()
-                if (client.supports_readback is True and client.is_connected is True) or self._ble_address_present(did)
+                if client.supports_readback is True and client.is_connected is True
+            },
+            presence_available={
+                did: self._ble_write_eligible(did)
+                for did in self._ble_devices
+                if did in self._devices and self._devices[did].sku in BLE_STATIC_ADVERT_SKUS
             },
         )
 
@@ -6709,11 +6719,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         health = self._transport.get(device_id, "ble")
         if self._h6104_idle_reconnect_eligible(device_id):
             return True
-        # A static-advert device (H6604) never sends a changed advert to clear a write
-        # failure, so once its backoff has expired, presence alone allows a retry. A
-        # phone app holding the box's only BLE link must not disable BLE until reload.
-        if health is not None and health.last_failure_reason is not None and self._ble_address_present(device_id):
-            return True
+        # Presence is authoritative for static-advert SKUs in both directions:
+        # it permits retry after backoff and rejects a recently unplugged box.
+        device = self._devices.get(device_id)
+        if device is not None and device.sku in BLE_STATIC_ADVERT_SKUS:
+            client = self._ble_devices.get(device_id)
+            return client is not None and (client.is_connected is True or self._ble_address_present(device_id))
         if health is not None and health.last_failure_reason == "stale_advertisement":
             client = self._ble_devices.get(device_id)
             if client is not None and client.supports_readback is True and client.is_connected is True:
