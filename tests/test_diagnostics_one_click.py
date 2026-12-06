@@ -25,7 +25,7 @@ def _stub_lan_scan(monkeypatch):
 
 def _one_click(idx: int) -> OneClick:
     return OneClick(
-        id=f"oc{idx}",
+        id=f"7_{idx}" if idx == 1 else f"oc_{idx}",
         name=f"Bedtime-Marker{idx}",
         group_name=None,
         steps=(OneClickStep(topic=f"GD/abc123topic{idx}", payload=f'{{"msg":"PAYLOAD-MARKER{idx}"}}'),),
@@ -36,7 +36,13 @@ async def test_counts_only_when_enabled() -> None:
     clicks = {c.id: c for c in (_one_click(1), _one_click(2))}
     coordinator = _coordinator_stub(one_clicks_enabled=True, one_clicks=clicks, one_click_skipped=3)
     dump = await async_get_config_entry_diagnostics(None, _entry_stub(coordinator))
-    assert dump["one_clicks"] == {"enabled": True, "one_click_count": 2, "one_click_skipped": 3}
+    assert dump["one_clicks"] == {
+        "enabled": True,
+        "one_click_count": 2,
+        "one_click_skipped": 3,
+        "id_from_preset": 1,
+        "id_fallback": 1,
+    }
     text = json.dumps(dump, default=str)
     for needle in ("abc123topic", "PAYLOAD-MARKER", "Bedtime-Marker"):
         assert needle not in text
@@ -45,4 +51,10 @@ async def test_counts_only_when_enabled() -> None:
 async def test_disabled_reports_zero() -> None:
     coordinator = _coordinator_stub(one_clicks_enabled=False, one_clicks={}, one_click_skipped=0)
     dump = await async_get_config_entry_diagnostics(None, _entry_stub(coordinator))
-    assert dump["one_clicks"] == {"enabled": False, "one_click_count": 0, "one_click_skipped": 0}
+    assert dump["one_clicks"] == {
+        "enabled": False,
+        "one_click_count": 0,
+        "one_click_skipped": 0,
+        "id_from_preset": 0,
+        "id_fallback": 0,
+    }
