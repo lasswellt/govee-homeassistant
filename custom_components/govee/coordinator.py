@@ -6317,7 +6317,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         #     work-modes / toggles (and the H5080/H5083 power quirk) return None
         #     so they keep using REST, where the write is acknowledged and no
         #     readback confirmation is needed.
-        mapped = command_to_lan(command, device.sku, device.brightness_range)
+        mapped = command_to_lan(command, device.sku, device.brightness_range, info.firmware)
         if mapped is None:
             return False
         cmd, data = mapped
@@ -6648,9 +6648,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """
         if self._lan_client is None or device.is_group or looks_like_group_id(device_id):
             return False
-        if device_id not in self._lan_devices:
+        info = self._lan_devices.get(device_id)
+        if info is None:
             return False
-        if command_to_lan(command, device.sku, device.brightness_range) is None:
+        if command_to_lan(command, device.sku, device.brightness_range, info.firmware) is None:
             return False
         health = self._transport.get(device_id, "lan")
         if device_id not in self._lan_write_only and (health is None or not health.is_available):

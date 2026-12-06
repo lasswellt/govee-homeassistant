@@ -327,14 +327,14 @@ async def _wire_lan(monkeypatch: pytest.MonkeyPatch, coord: Any) -> tuple[GoveeL
     return client, responder
 
 
-def _correlate(coord: Any, device_id: str, ip: str) -> None:
+def _correlate(coord: Any, device_id: str, ip: str, *, sku: str = "H6072", firmware: str = "1.0.0") -> None:
     """Register ``device_id`` as a LAN-correlated device at ``ip``."""
     coord._lan_devices[device_id] = LanDeviceInfo(
         device_id=device_id,
         ip=ip,
         mac=device_id,
-        sku="H6072",
-        firmware="1.0.0",
+        sku=sku,
+        firmware=firmware,
         last_correlated_ts=time.monotonic(),
     )
 
@@ -503,6 +503,35 @@ class TestVerifiedWrites:
         assert coord._states[self.DEVICE_ID].brightness == 55
         sent = [json.loads(d.decode())["msg"] for d, _ in client._send_transport.sent]
         assert {"cmd": "brightness", "data": {"value": 55}} in sent
+
+
+class TestH60A6PowerOffByFirmware:
+    """#308: the H60A6 LAN power-off exclusion follows the scanned firmware."""
+
+    DEVICE_ID = "AA:BB:CC:DD:EE:FF:00:22"
+    IP = "10.0.0.6"
+
+    async def _off(self, monkeypatch: pytest.MonkeyPatch, firmware: str) -> tuple[Any, list[str]]:
+        coord, _ = _build_coordinator({self.DEVICE_ID: _light_device(self.DEVICE_ID, sku="H60A6")})
+        client, responder = await _wire_lan(monkeypatch, coord)
+        _correlate(coord, self.DEVICE_ID, self.IP, sku="H60A6", firmware=firmware)
+        responder.add(self.IP, on=True, brightness=50)
+        await coord._refresh_lan_reads()
+        await coord.async_control_device(self.DEVICE_ID, PowerCommand(power_on=False))
+        sent = [json.loads(d.decode())["msg"]["cmd"] for d, _ in client._send_transport.sent]
+        return coord, sent
+
+    @pytest.mark.asyncio
+    async def test_firmware_1_00_49_powers_off_over_lan(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        coord, sent = await self._off(monkeypatch, "1.00.49")
+        assert "turn" in sent
+        coord._api_client.control_device.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_firmware_1_00_48_powers_off_over_cloud(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        coord, sent = await self._off(monkeypatch, "1.00.48")
+        assert "turn" not in sent
+        coord._api_client.control_device.assert_called_once()
 
 
 # ==============================================================================

@@ -107,8 +107,32 @@ def lan_brightness_to_device(v_0_100: int, brightness_range: tuple[int, int]) ->
     return _clamp(scaled, minimum, maximum)
 
 
+def _version_tuple(version: str) -> tuple[int, ...] | None:
+    """Parse ``"1.00.49"`` into ``(1, 0, 49)``; None when any part is not a number."""
+    parts = version.strip().split(".")
+    if not version.strip() or not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
+def lan_power_off_excluded(sku: str, firmware: str) -> bool:
+    """Return True when this SKU and firmware must not get a LAN power-off (#308).
+
+    The exclusion holds up to the firmware listed in ``LAN_POWER_OFF_EXCLUDED_SKUS``
+    and whenever the firmware is unknown; a newer firmware gets LAN power-off.
+    """
+    last_bad = LAN_POWER_OFF_EXCLUDED_SKUS.get(sku.upper())
+    if last_bad is None:
+        return False
+    current = _version_tuple(firmware)
+    limit = _version_tuple(last_bad)
+    if current is None or limit is None:
+        return True
+    return current <= limit
+
+
 def command_to_lan(
-    command: DeviceCommand, sku: str, brightness_range: tuple[int, int]
+    command: DeviceCommand, sku: str, brightness_range: tuple[int, int], firmware: str = ""
 ) -> tuple[str, dict[str, Any]] | None:
     """Map a command to ``(cmd, data)`` for native LAN control.
 
@@ -118,7 +142,8 @@ def command_to_lan(
     control path. ``None`` is also returned for the H5080/H5083 power-quirk
     SKUs so their 17/16 power encoding (honoured only by the REST/MQTT path)
     is preserved. Power-off is likewise ``None`` for
-    ``LAN_POWER_OFF_EXCLUDED_SKUS`` (H60A6 reboots on LAN off, #308).
+    ``LAN_POWER_OFF_EXCLUDED_SKUS`` up to the listed firmware (H60A6 1.00.48
+    reboots on LAN off, #308).
 
     Colour and colour temperature share the one ``colorwc`` command. The
     protocol expects the unused half zeroed: an RGB write sends
@@ -130,6 +155,8 @@ def command_to_lan(
         sku: The device SKU (model), used to detect power-quirk SKUs.
         brightness_range: The device's ``(min, max)`` brightness bounds, used
             to scale brightness into the LAN 0-100 range.
+        firmware: The LAN scan's firmware version (``wifiVersionSoft``), or
+            ``""`` when unknown.
 
     Returns:
         A ``(cmd, data)`` tuple for the LAN protocol, or ``None`` if the
@@ -138,7 +165,7 @@ def command_to_lan(
     if isinstance(command, PowerCommand):
         if sku in POWER_QUIRK_SKUS:
             return None
-        if not command.power_on and sku.upper() in LAN_POWER_OFF_EXCLUDED_SKUS:
+        if not command.power_on and lan_power_off_excluded(sku, firmware):
             return None
         return ("turn", {"value": 1 if command.power_on else 0})
     if isinstance(command, BrightnessCommand):
