@@ -358,6 +358,8 @@ DEFAULT_LAN_TARGETS: Final = ""
 DEFAULT_BLE_ONLY_DEVICES: Final = ""
 # The SKU a Bluetooth-only device is added as: its BLE control needs nothing from the cloud.
 BLE_ONLY_SKU: Final = "H6604"
+# Only colour and video mode have been verified on hardware; not power/brightness.
+BLE_COLOR_VIDEO_ONLY_SKUS: Final = frozenset({"H6604"})
 # SKUs whose BLE advertisement never changes. Home Assistant only calls back when
 # advertisement data changes, so for these, scanner presence (not callback age)
 # decides whether BLE is still reachable.

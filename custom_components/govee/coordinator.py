@@ -86,6 +86,7 @@ from .brightness import normalize_reported_brightness
 from .const import (
     BLE_ONLY_SKU,
     BLE_STATIC_ADVERT_SKUS,
+    BLE_COLOR_VIDEO_ONLY_SKUS,
     CONF_BLE_ONLY_DEVICES,
     CONF_ENABLE_ONE_CLICKS,
     DEFAULT_ENABLE_ONE_CLICKS,
@@ -6763,6 +6764,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         device = self._devices.get(device_id)
         ble_sku = device.sku if device is not None else "unknown"
         detail = None
+        if ble_sku in BLE_COLOR_VIDEO_ONLY_SKUS and isinstance(command, (PowerCommand, BrightnessCommand)):
+            return False
 
         try:
             if isinstance(command, PowerCommand):

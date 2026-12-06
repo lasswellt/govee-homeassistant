@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 
 async def test_script_sequence_and_disconnect() -> None:
-    """The owner-operated script uses one session and cleans up after the burst."""
+    """The owner-operated script uses only verified colour/video and cleans up."""
     path = Path(__file__).parents[1] / "scripts/h6604_ble_hw_test.py"
     assert path.exists()
     spec = importlib.util.spec_from_file_location("h6604_hw_test", path)
@@ -33,8 +33,8 @@ async def test_script_sequence_and_disconnect() -> None:
     ):
         await module.run_test()
     assert wrapper.set_rgb.await_count == 2
-    assert wrapper.turn_on.await_count == 3
-    assert wrapper.turn_off.await_count == 2
+    wrapper.turn_on.assert_not_awaited()
+    wrapper.turn_off.assert_not_awaited()
     wrapper.set_video_mode.assert_awaited_once()
     wrapper.stop.assert_awaited_once()
     client.disconnect.assert_awaited_once()

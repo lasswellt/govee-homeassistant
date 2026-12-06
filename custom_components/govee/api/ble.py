@@ -60,6 +60,8 @@ from bleak_retry_connector import (  # type: ignore[attr-defined]
     establish_connection,
 )
 
+from ..const import BLE_COLOR_VIDEO_ONLY_SKUS
+
 from .ble_crypto import (
     GoveeBLESession,
     async_establish_session,
@@ -112,7 +114,6 @@ BLE_COMMAND_SUPPORTED_MODELS: frozenset[str] = frozenset(
         # "advertises BLE but ignores writes" before ble_crypto existed.
         # Field-tested on hardware: power, brightness and colour all confirmed.
         "H1270",
-        "H6604",  # AI Sync Box 2: v1 encrypted RGB and video mode field-tested.
     }
 )
 
@@ -650,12 +651,16 @@ class GoveeBLEDevice:
 
     async def turn_on(self) -> None:
         """Power the device on."""
+        if self._sku in BLE_COLOR_VIDEO_ONLY_SKUS:
+            raise BleakError("BLE power is not verified for this SKU")
         await self._write(_build_power_frame(True))
         self._state.power = True
         self._emit()
 
     async def turn_off(self) -> None:
         """Power the device off."""
+        if self._sku in BLE_COLOR_VIDEO_ONLY_SKUS:
+            raise BleakError("BLE power is not verified for this SKU")
         await self._write(_build_power_frame(False))
         self._state.power = False
         self._emit()
@@ -667,6 +672,8 @@ class GoveeBLEDevice:
         This matches Beshelmek's reference which uses 0-255 for every SKU it
         supports.
         """
+        if self._sku in BLE_COLOR_VIDEO_ONLY_SKUS:
+            raise BleakError("BLE brightness is not verified for this SKU")
         value = max(0, min(255, int(brightness)))
         await self._write(_build_brightness_frame(value))
         self._state.brightness = value

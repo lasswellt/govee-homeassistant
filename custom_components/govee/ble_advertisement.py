@@ -34,7 +34,7 @@ except ImportError:  # pragma: no cover — HA installs without Bluetooth
 
 from homeassistant.core import HomeAssistant, callback
 
-from .const import GOVEE_BLE_MANUFACTURER_IDS
+from .const import BLE_COLOR_VIDEO_ONLY_SKUS, GOVEE_BLE_MANUFACTURER_IDS
 
 if TYPE_CHECKING:
     from .coordinator import GoveeCoordinator
@@ -142,7 +142,7 @@ class BleAdvertisementHandler:
         Advertising alone cannot prove that a light accepts our GATT frames.
         Do not add H6104 to the hardware-verified model allowlist until tested.
         """
-        if sku in BLE_COMMAND_SUPPORTED_MODELS:
+        if sku in BLE_COMMAND_SUPPORTED_MODELS or sku in BLE_COLOR_VIDEO_ONLY_SKUS:
             return True
         return sku == "H6104" and self._coord.h6104_ble_enabled
 

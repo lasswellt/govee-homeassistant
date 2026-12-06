@@ -17,7 +17,7 @@ from custom_components.govee.models.commands import create_dreamview_command
 
 async def test_h6604_routes_v1_and_reuses_link() -> None:
     """Only the verified SKU opts into v1; writes share its negotiated session."""
-    assert "H6604" in BLE_COMMAND_SUPPORTED_MODELS
+    assert "H6604" not in BLE_COMMAND_SUPPORTED_MODELS
     device = GoveeBLEDevice(BLEDevice("test", "Govee_H6604_1A2B", {}), sku="H6604")
     client = MagicMock()
     client.is_connected = True

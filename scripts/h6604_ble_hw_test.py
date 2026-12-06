@@ -1,4 +1,4 @@
-"""Owner-watched H6604 BLE test; requires explicit --execute (flashes twice).
+"""Owner-watched H6604 BLE colour/video test; requires explicit --execute.
 
 No Home Assistant required. Install bleak, bleak-retry-connector and cryptography
 in a local venv. Imports this checkout's real BLE modules, not the reference
@@ -88,15 +88,6 @@ async def run_test(name: str | None = None) -> None:
         for label, rgb in (("red ack", (255, 0, 0)), ("green ack", (0, 255, 0))):
             await timed(label, wrapper.set_rgb(*rgb))
             await asyncio.sleep(3.0)
-        print("Flash burst: 2 on/off cycles; target 0.6 s between sends (acks may extend it)", flush=True)
-        for cycle in range(1, 3):
-            for label, action in (("on", wrapper.turn_on), ("off", wrapper.turn_off)):
-                start = time.monotonic()
-                await timed(f"flash {cycle} {label} ack", action())
-                await asyncio.sleep(max(0.0, 0.6 - (time.monotonic() - start)))
-        # The burst finishes off. Turn back on before asking the owner to
-        # confirm that video mode follows the live HDMI picture.
-        await timed("power on after burst ack", wrapper.turn_on())
         await timed("video mode ack", wrapper.set_video_mode())
         print("Verify visually: lights follow the TV picture, not solid green", flush=True)
         await asyncio.sleep(3.0)
@@ -113,7 +104,11 @@ def main() -> None:
     """Require an explicit physical-test flag; dry-run is radio-free."""
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
-    modes.add_argument("--execute", action="store_true", help="Operate the box (owner watching; flashes twice)")
+    modes.add_argument(
+        "--execute",
+        action="store_true",
+        help="Change colour and restore video (owner watching; box already powered on)",
+    )
     modes.add_argument("--dry-run", action="store_true", help="Import and print the frame; no Bluetooth I/O")
     parser.add_argument("--name", help="Exact local name, e.g. Govee_H6604_1A2B (default: first H6604 found)")
     args = parser.parse_args()
