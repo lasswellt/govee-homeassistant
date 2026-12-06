@@ -41,8 +41,60 @@ brief: Thank bradleytech25 and neiltaylor07 for the event list and the full make
 
 ## #241
 close: no
-brief: Thank praxis88 for the Part/All × Movie/Game table and the working send_raw_ptreal frames, and confirm the reading: the DreamView switch sends Part + Game (33 05 00 01 08 64 00 02). Offering the four modes as a selectable option for the H6099 is being considered, using exactly the frames they posted. Ask the other H6099 owners to confirm the switch now starts syncing. Do not cite this version.
+brief: Thank praxis88 for the Part/All × Movie/Game table and the four working send_raw_ptreal frames. This release (cite the version) adds a "DreamView sync mode" select on the H6099 with those four modes, sending exactly those frames. Picking a mode while DreamView is on switches at once; while it is off, the choice is used the next time the DreamView switch turns on. The light never reports its mode, so the select shows the last choice (Part, game until one is made, which is what the switch has sent since v2026.11.3). Ask H6099 owners to update and confirm each of the four modes behaves like the app, and that the switch starts syncing. Leave the issue open until they confirm.
 
 ## #330
 close: no
 brief: Thank them for the detailed report. PR #336 from another user addresses this (scene lists saved between restarts and fetched in parallel with one deadline, so setup no longer waits on a slow cloud) and is under review; it is not in this release. Do not cite this version.
+
+## #308
+close: yes
+brief: The reporter said this can be closed. This release (cite the version) sends power-off over LAN again for the H60A6 on firmware 1.00.49 and later, as both owners asked; firmware 1.00.48 and earlier, or a firmware version the LAN scan doesn't report, still turns off through the cloud. Thank muccijacopo and Rballesteros for the firmware testing. Close, and invite a reopen if a light on 1.00.49 or later turns back on after an off from Home Assistant.
+
+## #285
+close: duplicate
+brief: Thank Irmark40 again. The Lightning-A/B/C problem was the missing scene paramId, tracked and fixed in #309 and shipped in v2026.11.1; there has been no reply since. Close as a duplicate of #309 and invite a reopen if the three scenes still look the same on v2026.11.1 or later. Do not cite this version.
+
+## #316
+close: no
+brief: Short follow-up, no thanks paragraph. The mqtt_silent fix shipped in v2026.11.2 (status queries count only for devices the integration believes are online). Ask whether it is resolved for them on the current version, or for what we last asked for, and say we'll close this in two weeks without a reply. Do not cite this version.
+
+## #309
+close: no
+brief: Short follow-up, no thanks paragraph. The scene paramId fix shipped in v2026.11.1. Ask whether it is resolved for them on the current version, or for what we last asked for, and say we'll close this in two weeks without a reply. Do not cite this version.
+
+## #307
+close: no
+brief: Short follow-up, no thanks paragraph. The H6054 brightness scale fix shipped in v2026.11.1. Ask whether it is resolved for them on the current version, or for what we last asked for, and say we'll close this in two weeks without a reply. Do not cite this version.
+
+## #305
+close: no
+brief: Short follow-up, no thanks paragraph. The via_device_id change shipped in v2026.11.1. Ask whether it is resolved for them on the current version, or for what we last asked for, and say we'll close this in two weeks without a reply. Do not cite this version.
+
+## #301
+close: no
+brief: Short follow-up, no thanks paragraph. The H3A53 segment count from account settings shipped in v2026.11.1. Ask whether it is resolved for them on the current version, or for what we last asked for, and say we'll close this in two weeks without a reply. Do not cite this version.
+
+## #261
+close: no
+brief: Short follow-up, no thanks paragraph. The H1A42 five-segment change shipped in v2026.11.1. Ask whether it is resolved for them on the current version, or for what we last asked for, and say we'll close this in two weeks without a reply. Do not cite this version.
+
+## #315
+close: no
+brief: Short follow-up, no thanks paragraph. We asked for versions and a diagnostics download of the H6022. Ask whether it is resolved for them on the current version, or for what we last asked for, and say we'll close this in two weeks without a reply. Do not cite this version.
+
+## #296
+close: no
+brief: Short follow-up, no thanks paragraph. We explained Govee's Platform API returns no DIY list for the H60B3; if they sign in with their Govee account, v2026.11.3 diagnostics now count the app's own DIY list, which would help (same gap tracked in #314). Ask whether it is resolved for them on the current version, or for what we last asked for, and say we'll close this in two weeks without a reply. Do not cite this version.
+
+## #299
+close: no
+brief: Short follow-up, no thanks paragraph. We asked which device model and for a diagnostics download. Ask whether it is resolved for them on the current version, or for what we last asked for, and say we'll close this in two weeks without a reply. Do not cite this version.
+
+## #289
+close: no
+brief: Short follow-up, no thanks paragraph. We asked them to update from 2026.10.0, check both adapters are enabled in Settings → System → Network, and send diagnostics (its lan_discovery block). Ask whether it is resolved for them on the current version, or for what we last asked for, and say we'll close this in two weeks without a reply. Do not cite this version.
+
+## #236
+close: no
+brief: Short follow-up, no thanks paragraph. We explained the diagnostics show Govee's own stored readings for the two sensors are stale (the H5151 gateway seems to have stopped passing them on) and suggested checks and re-pairing or reading them over Home Assistant's own Bluetooth. Ask whether it is resolved for them on the current version, or for what we last asked for, and say we'll close this in two weeks without a reply. Do not cite this version.
