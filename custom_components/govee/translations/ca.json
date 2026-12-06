@@ -1,4 +1,9 @@
 {
+  "exceptions": {
+    "bluetooth_only_unavailable": {
+      "message": "Aquest dispositiu només Bluetooth no està preparat per a aquesta ordre. Espereu que un adaptador o servidor intermediari Bluetooth connectable el detecti i que acabi el temps d'espera entre reintents. No hi ha cap alternativa al núvol."
+    }
+  },
   "config": {
     "flow_title": "{name}",
     "step": {

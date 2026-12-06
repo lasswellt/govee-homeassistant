@@ -719,6 +719,9 @@
     }
   },
   "exceptions": {
+    "bluetooth_only_unavailable": {
+      "message": "This Bluetooth-only device is not ready for this command. Wait until a connectable Bluetooth adapter or proxy hears it and any retry backoff has expired, then try again. Cloud fallback is not available."
+    },
     "command_failed": {
       "message": "Govee did not accept the command for {device}. Check the device's connectivity and the API rate limit, then try again."
     },

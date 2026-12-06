@@ -121,6 +121,38 @@ async def test_ble_only_failed_first_write_recovers_switch_availability() -> Non
     coord._api_client.control_device.assert_not_awaited()
 
 
+@pytest.mark.parametrize("enrolled", [False, True])
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_unavailable_bluetooth_only_video_never_tries_cloud(enrolled, enabled) -> None:
+    """Before first advert (or in backoff), a cloud-less ID gets a translated error."""
+    from homeassistant.exceptions import HomeAssistantError
+    from custom_components.govee.const import CONF_BLE_ONLY_DEVICES
+
+    coord = _coordinator(options={CONF_BLE_ONLY_DEVICES: DEV})
+    coord._add_ble_only_devices()
+    if enrolled:
+        coord._ble_devices[DEV] = MagicMock(spec=GoveeBLEDevice)
+        coord._ble_connect_backoff_until[DEV] = float("inf")
+    with pytest.raises(HomeAssistantError) as exc:
+        await coord.async_send_dreamview(DEV, enabled)
+    assert exc.value.translation_key == "bluetooth_only_unavailable"
+    coord._api_client.control_device.assert_not_awaited()
+
+
+async def test_bluetooth_only_colour_failure_never_tries_cloud() -> None:
+    """Other command entry points cannot leak a Bluetooth-only ID into REST."""
+    from homeassistant.exceptions import HomeAssistantError
+    from custom_components.govee.const import CONF_BLE_ONLY_DEVICES
+    from custom_components.govee.models import ColorCommand, RGBColor
+
+    coord = _coordinator(options={CONF_BLE_ONLY_DEVICES: DEV})
+    coord._add_ble_only_devices()
+    with pytest.raises(HomeAssistantError) as exc:
+        await coord.async_control_device(DEV, ColorCommand(RGBColor(255, 0, 0)))
+    assert exc.value.translation_key == "bluetooth_only_unavailable"
+    coord._api_client.control_device.assert_not_awaited()
+
+
 @pytest.mark.parametrize("connected", [False, True])
 async def test_ble_only_box_loses_availability_when_absent(connected) -> None:
     """An optimistic online flag cannot mask unplugging a Bluetooth-only box."""

@@ -6038,6 +6038,14 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     translation_key="h6104_bluetooth_required",
                 )
 
+            if device_id in self._ble_only_ids:
+                # These IDs are absent from the cloud account; no REST/LAN/MQTT
+                # fallback can deliver an unsupported or unavailable BLE write.
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="bluetooth_only_unavailable",
+                )
+
             # LAN (UDP) control tier — sits between BLE and MQTT so precedence
             # is BLE > LAN > MQTT > REST. Unlike the BLE/MQTT blocks above,
             # _try_lan_command owns its optimistic update + transport recording
@@ -7111,6 +7119,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             _LOGGER.error("Unknown device for DreamView: %s", device_id)
             return False
 
+        if device_id in self._ble_only_ids and not self._ble_write_eligible(device_id):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="bluetooth_only_unavailable",
+            )
+
         if (
             device.sku == "H6104"
             and self._config_entry.options.get(CONF_ENABLE_H6104_BLE, DEFAULT_ENABLE_H6104_BLE) is True
@@ -7128,8 +7142,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # Try REST API first (works for HTTP-capable devices like H6097), except
         # on SKUs that accept the toggle and ignore it (issue #213), and except
         # for OFF on SKUs that accept OFF but stay in video mode (issue #220).
-        skip_rest = device.sku.upper() in PTREAL_DREAMVIEW_SKUS or (
-            not enabled and device.sku.upper() in DREAMVIEW_OFF_VIA_COLOUR_SKUS
+        skip_rest = (
+            device_id in self._ble_only_ids
+            or device.sku.upper() in PTREAL_DREAMVIEW_SKUS
+            or (not enabled and device.sku.upper() in DREAMVIEW_OFF_VIA_COLOUR_SKUS)
         )
         if not skip_rest:
             try:

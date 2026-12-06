@@ -1,4 +1,9 @@
 {
+  "exceptions": {
+    "bluetooth_only_unavailable": {
+      "message": "Este dispositivo solo Bluetooth no está listo para este comando. Espere a que un adaptador o proxy Bluetooth conectable lo detecte y termine el tiempo de espera entre reintentos. No hay alternativa en la nube."
+    }
+  },
   "config": {
     "flow_title": "{name}",
     "step": {
