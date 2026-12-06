@@ -99,6 +99,11 @@ class GoveeBLEV1Session(FrameCipher):
         if pending is not None and not pending[1].done() and frame[:2] == bytes([0x33, pending[0]]):
             pending[1].set_result(frame)
 
+    def on_disconnected(self) -> None:
+        """Fail the outstanding ack immediately when its owning GATT link drops."""
+        if self._pending is not None and not self._pending[1].done():
+            self._pending[1].set_exception(BleakError("Disconnected during Govee v1 command"))
+
     async def async_write(self, client: BleakClient, write_uuid: str, frame: bytes, *, timeout: float = 6.0) -> None:
         """Send once and require a successful command ack, not just a GATT write.
 
@@ -124,6 +129,8 @@ class GoveeBLEV1Session(FrameCipher):
         finally:
             self._pending = None
             reply.cancel()
+            if not reply.cancelled():
+                reply.exception()  # Retrieve if the disconnect and GATT write both failed.
 
 
 async def async_establish_v1_session(

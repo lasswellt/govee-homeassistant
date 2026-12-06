@@ -487,6 +487,8 @@ class GoveeBLEDevice:
         self._idle_disconnected = False
         if self._pending_status is not None and not self._pending_status[1].done():
             self._pending_status[1].set_exception(BleakError("Disconnected during status read"))
+        if isinstance(self._session, GoveeBLEV1Session):
+            self._session.on_disconnected()
         self._client = None
         # Frame counters restart at 1 on the next connection, so reusing this
         # session would encrypt with nonces the device has already seen.

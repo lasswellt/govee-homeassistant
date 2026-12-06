@@ -36,6 +36,42 @@ async def test_direct_ble_rejects_unverified_commands(method, args) -> None:
     write.assert_not_awaited()
 
 
+@pytest.mark.parametrize("current_client", [True, False])
+async def test_v1_pending_ack_fails_promptly_only_on_own_disconnect(current_client) -> None:
+    """A dropped link fails its pending write immediately; stale callbacks do not."""
+    import asyncio
+    from custom_components.govee.api.ble_crypto_v1 import GoveeBLEV1Session
+    from custom_components.govee.api.ble_packet import build_packet
+
+    ble = GoveeBLEDevice(BLEDevice("test", "Govee_H6604_1A2B", {}), sku="H6604")
+    client = MagicMock(is_connected=True)
+    client.disconnect = AsyncMock()
+    started = asyncio.Event()
+    client.write_gatt_char = AsyncMock(side_effect=lambda *args, **kwargs: started.set())
+    ble._client = client
+    session = GoveeBLEV1Session(bytes(16))
+    ble._session = session
+    command = asyncio.create_task(ble.set_video_mode())
+    try:
+        await started.wait()
+        ble._on_disconnected(client if current_client else MagicMock())
+        if current_client:
+            ble._on_disconnected(client)  # Duplicate callbacks are harmless.
+            with pytest.raises(BleakError, match="Disconnected"):
+                await asyncio.wait_for(command, 0.1)
+            assert ble._client is None
+            assert ble._session is None
+        else:
+            assert not command.done()
+            session.on_frame(build_packet([0x33, 0x05, 0]))
+            await asyncio.wait_for(command, 0.1)
+            assert ble._client is client
+    finally:
+        if not command.done():
+            command.cancel()
+        await ble.stop()
+
+
 @pytest.mark.parametrize("reason", ["backoff", "absent"])
 @pytest.mark.parametrize("rest_success", [True, False])
 async def test_ineligible_video_uses_legacy_fallback(reason, rest_success) -> None:
