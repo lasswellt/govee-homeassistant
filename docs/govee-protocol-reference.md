@@ -2179,6 +2179,10 @@ Direct BLE (`api/ble_crypto_v1.py`, ported from the MIT-licensed govee-ble-local
 - Every command waits up to 6 s for a matching, checksum-valid `33 <cmd> 00` ack; a refusal, timeout or cancellation drops the link rather than resending.
 - Video mode: `33 05 00 01 64` (`3305000164000000000000000000000000000053`), without the generic DreamView frame's style byte.
 - Whole-device RGB: segmented `33 05 15 01 RR GG BB …` with a 14-piece `FF 3F` mask.
+- Only colour and video have been hardware-verified on H6604. Power and brightness remain on non-BLE paths; their direct-BLE frames and brightness scale are unverified and disabled.
+- `DREAMVIEW_FRAME_OVERRIDES` is shared with AWS IoT passthrough, so the H6604 override changes that frame even without direct Bluetooth. Hardware validation covers direct BLE only, not cloud passthrough.
+- An ineligible BLE link retains legacy cloud fallbacks for cloud-listed boxes. A failed attempted BLE video write is returned as failure and does not clear scene state. Bluetooth-only IDs never go to REST/AWS IoT.
+- A disconnect fails the pending command ack immediately, rather than waiting for its 6-second deadline.
 - The advertisement never changes, and Home Assistant only calls back on a change, so reachability uses `bluetooth.async_address_present` instead of the callback age (`BLE_STATIC_ADVERT_SKUS`).
 
 #### H66A0 — TV Backlight 3 Pro (`devices.types.light`)

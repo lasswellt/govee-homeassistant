@@ -185,6 +185,12 @@ This matters beyond speed: Govee's cloud sometimes answers a color command with 
 
 The cloud API cannot put an H6604 back into video sync after a colour or scene: a cloud DreamView write doesn't restore it, and re-selecting the HDMI input leaves the scene running (#48). When a connectable Bluetooth adapter or ESPHome Bluetooth proxy can reach the box, the **DreamView** switch and clearing the scene send the box's own video-mode command over Bluetooth instead, and report failure if the box doesn't acknowledge it. The box only needs to be in Bluetooth range; it can be on Govee Wi-Fi or paired to Matter. A Matter-paired box disappears from the cloud device list, so add it under **Bluetooth-only devices** (above).
 
+Only **colour and video sync** are hardware-verified over direct Bluetooth. Power and brightness retain their existing non-BLE transports; their H6604 BLE frames (including the brightness scale) are not enabled. Each successful BLE command reuses the connection and releases it after 120 seconds of inactivity, temporarily occupying a proxy slot and the box's single Bluetooth link.
+
+When Bluetooth is ineligible (for example out of range or in retry backoff), cloud-listed boxes retain the previous REST/AWS IoT DreamView path and HDMI-source scene-clear fallback. Those paths are not proof that video sync was restored. An attempted BLE video write that fails does **not** fall back or clear the scene. Bluetooth-only boxes never fall back to the cloud: before their first connectable advertisement, or while Bluetooth is unavailable, commands raise a translated error. Their availability follows current Bluetooth presence/connection and retry backoff, not the last optimistic online flag.
+
+The H6604-specific video frame also applies to AWS IoT passthrough when direct Bluetooth is not used. That passthrough frame has **not** been hardware-tested; only the direct-BLE colour/video path has.
+
 ### Experimental H6104 TV backlight Bluetooth control
 
 Enable **Govee → Configure → Enable experimental H6104 Bluetooth control** to
@@ -342,7 +348,7 @@ The H717A keeps its power switch and temperature sensor; its frames are unknown.
 - Thermometer readings refresh on Govee's schedule, typically every 10 minutes for Wi-Fi sensors and up to an hour for Bluetooth sensors behind a gateway; see [Thermometers & sensors](#thermometers--sensors).
 - Account login, real-time MQTT, LAN control, and Bluetooth passthrough use undocumented interfaces that can stop working when Govee changes them. The developer API path is the stable one.
 - Tap-to-Run scenes skip Tap-to-Runs whose steps only work over Bluetooth. They rely on Govee's private app API, which can change without notice.
-- Bluetooth-only devices are not supported here; use Home Assistant's built-in `govee_ble` integration for those.
+- Other Bluetooth-only devices are not supported here; use Home Assistant's built-in `govee_ble` integration for those. The H6604's opt-in **Bluetooth-only devices** option is the exception described above.
 - One Govee account carries one real-time session: two Home Assistant installs signed in to the same account evict each other from AWS IoT in turn. Use separate accounts.
 
 ---

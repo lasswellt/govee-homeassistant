@@ -99,6 +99,47 @@ async def test_ineligible_video_uses_legacy_fallback(reason, rest_success) -> No
     assert state.active_scene is None
 
 
+async def test_ble_only_dreamview_off_uses_colour_without_cloud() -> None:
+    """The Bluetooth-only switch can leave video using its verified colour path."""
+    from custom_components.govee.const import CONF_BLE_ONLY_DEVICES
+
+    coord = _coordinator(options={CONF_BLE_ONLY_DEVICES: DEV})
+    coord._add_ble_only_devices()
+    ble = MagicMock(spec=GoveeBLEDevice)
+    ble.is_connected = True
+    coord._ble_devices[DEV] = ble
+    coord._states[DEV].dreamview_enabled = True
+    assert await coord.async_send_dreamview(DEV, False)
+    ble.set_rgb.assert_awaited_once_with(255, 255, 255)
+    coord._api_client.control_device.assert_not_awaited()
+    assert coord._states[DEV].dreamview_enabled is False
+
+
+@pytest.mark.parametrize("clear_scene", [False, True])
+async def test_attempted_video_failure_preserves_both_scenes(clear_scene) -> None:
+    """Neither public video entry point masks a failed ack with cloud success."""
+    from custom_components.govee.models import GoveeCapability
+
+    coord = _coordinator()
+    state = _add(
+        coord,
+        _device(sku="H6604", caps=(GoveeCapability("devices.capabilities.mode", "hdmiSource", {}),)),
+    )
+    state.active_scene = "7"
+    state.active_diy_scene = "9"
+    ble = MagicMock(spec=GoveeBLEDevice)
+    ble.is_connected = True
+    ble.set_video_mode.side_effect = BleakError("no ack")
+    coord._ble_devices[DEV] = ble
+    if clear_scene:
+        assert not await coord.async_clear_scene(DEV)
+    else:
+        assert not await coord.async_send_dreamview(DEV, True)
+    assert state.active_scene == "7"
+    assert state.active_diy_scene == "9"
+    coord._api_client.control_device.assert_not_awaited()
+
+
 @pytest.mark.parametrize("fallback_success", [True, False])
 async def test_ineligible_scene_clear_uses_old_hdmi_path(fallback_success) -> None:
     """Only successful HDMI fallback may clear scene state while BLE is backed off."""
