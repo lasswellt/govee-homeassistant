@@ -801,6 +801,29 @@ class GoveeOptionsFlow(OptionsFlow):
             return []
         return list(devices.values())
 
+    def _validate_lan_targets(self, raw_lan_targets: str, errors: dict[str, str]) -> None:
+        """Validate the free-text LAN targets, recording a field error in ``errors``."""
+        try:
+            expand_lan_targets(raw_lan_targets)
+            # device_id=ip[!] overrides get the same treatment (#164). The
+            # runtime parser skips a bad one silently so the rest still
+            # bind; here a typo must surface, or the user saves an option
+            # that quietly does nothing.
+            overrides = validate_lan_device_overrides(raw_lan_targets)
+        except LanTargetError as err:
+            _LOGGER.debug("Invalid LAN targets entered: %s", err)
+            errors[CONF_LAN_TARGETS] = "invalid_lan_targets"
+            return
+        # A device_id typo is the likeliest mistake and the only check
+        # the parser can't make for itself — it has no device list.
+        unknown = self._unknown_override_device_ids(overrides)
+        if unknown:
+            _LOGGER.debug(
+                "LAN override names unknown device_id(s): %s",
+                ", ".join(sorted(unknown)),
+            )
+            errors[CONF_LAN_TARGETS] = "unknown_lan_device"
+
     def _unknown_override_device_ids(self, overrides: dict[str, tuple[str, bool]]) -> set[str]:
         """Return override device_ids that aren't devices on this account (#164).
 
@@ -849,27 +872,11 @@ class GoveeOptionsFlow(OptionsFlow):
         if user_input is not None:
             # Validate the free-text LAN targets before saving so a bad subnet
             # is rejected in the form, not silently dropped at scan time (#57).
-            try:
-                raw_lan_targets = user_input.get(CONF_LAN_TARGETS, "")
-                expand_lan_targets(raw_lan_targets)
-                # device_id=ip[!] overrides get the same treatment (#164). The
-                # runtime parser skips a bad one silently so the rest still
-                # bind; here a typo must surface, or the user saves an option
-                # that quietly does nothing.
-                overrides = validate_lan_device_overrides(raw_lan_targets)
-            except LanTargetError as err:
-                _LOGGER.debug("Invalid LAN targets entered: %s", err)
-                errors[CONF_LAN_TARGETS] = "invalid_lan_targets"
-            else:
-                # A device_id typo is the likeliest mistake and the only check
-                # the parser can't make for itself — it has no device list.
-                unknown = self._unknown_override_device_ids(overrides)
-                if unknown:
-                    _LOGGER.debug(
-                        "LAN override names unknown device_id(s): %s",
-                        ", ".join(sorted(unknown)),
-                    )
-                    errors[CONF_LAN_TARGETS] = "unknown_lan_device"
+            raw_lan_targets = user_input.get(CONF_LAN_TARGETS, "")
+            # "off" is the coordinator's escape hatch (no LAN socket at all, e.g. when another
+            # local-control app owns :4002). It isn't an address list, so skip target validation.
+            if not (isinstance(raw_lan_targets, str) and raw_lan_targets.strip().lower() == "off"):
+                self._validate_lan_targets(raw_lan_targets, errors)
 
             if not errors:
                 # Save global options and proceed to device selection if needed.
