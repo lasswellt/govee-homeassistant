@@ -6920,10 +6920,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
 
         if not success:
             # No last scene or scene restore failed - send brightness command
-            # to cleanly exit music mode via REST (avoids visible power cycle)
+            # to cleanly exit music mode (avoids visible power cycle). Straight
+            # to the cloud API: a LAN write of the brightness the lamp already
+            # has confirms on read-back while the lamp stays in music mode.
             state = self._states.get(device_id)
             brightness = state.brightness if state and state.brightness else 100
-            success = await self.async_control_device(device_id, BrightnessCommand(brightness=brightness))
+            success = await self._async_resend_command(device_id, BrightnessCommand(brightness=brightness))
             _LOGGER.debug(
                 "Sent brightness command to %s to exit music mode (brightness=%d)",
                 device.name if device else device_id,
