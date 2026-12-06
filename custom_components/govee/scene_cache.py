@@ -12,6 +12,8 @@ import time
 from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from typing import Any
 
+from homeassistant.helpers.storage import Store
+
 from .api.client import GoveeApiClient
 from .api.exceptions import GoveeApiError
 from .const import DOMAIN
@@ -21,6 +23,9 @@ _LOGGER = logging.getLogger(__name__)
 
 # Scene cache time-to-live (24 hours)
 SCENE_CACHE_TTL = 86400
+
+# Delay before the scene lists are written to disk after a fetch (seconds)
+SCENE_STORE_SAVE_DELAY = 15
 
 
 def scenes_refreshed_signal(device_id: str) -> str:
@@ -117,9 +122,136 @@ class SceneCacheManager:
         self._diy_probe = diy_probe
         self._schedule = schedule
 
+        # Scene lists saved on disk, so a restart or reload does not have to
+        # wait on the Govee cloud for every device again (issue #330).
+        self._store: Store[dict[str, Any]] | None = None
+        # Set once the startup prefetch is over: from then on a caller never
+        # waits on a fetch still in flight, it gets what is cached.
+        self._startup_done = False
+        # Prefetch jobs still running after the deadline; cancelled on unload.
+        self._prefetch_jobs: set[asyncio.Future[list[dict[str, Any]]]] = set()
+
         # In-flight request deduplication
         self._scene_inflight: dict[str, asyncio.Task[list[dict[str, Any]]]] = {}
         self._diy_scene_inflight: dict[str, asyncio.Task[list[dict[str, Any]]]] = {}
+
+    def attach_store(self, store: Store[dict[str, Any]]) -> None:
+        """Keep the scene lists in ``store`` between restarts."""
+        self._store = store
+
+    async def async_load_persisted(self) -> int:
+        """Fill the caches from the store. Returns the number of lists loaded.
+
+        Saved lists are loaded as already expired: the prefetch still asks the
+        cloud, so a restart or reload picks up scenes added in the Govee app.
+        The saved copy is only served while that fetch is late or failing.
+        """
+        if self._store is None:
+            return 0
+        try:
+            data = await self._store.async_load()
+        except Exception as err:  # noqa: BLE001 - a bad file must never block setup
+            _LOGGER.warning("Could not read the saved Govee scene lists: %s", err)
+            return 0
+        if not isinstance(data, dict):
+            return 0
+        expired = time.monotonic() - self._cache_ttl
+        loaded = 0
+        for key, cache in (("scenes", self._scene_cache), ("diy", self._diy_scene_cache)):
+            for device_id, scenes in (data.get(key) or {}).items():
+                if isinstance(scenes, list) and device_id not in cache:
+                    cache[device_id] = (expired, scenes)
+                    loaded += 1
+        _LOGGER.debug("Loaded %d saved scene lists", loaded)
+        return loaded
+
+    def _data_to_save(self) -> dict[str, Any]:
+        """Return the scene lists in the shape saved to disk."""
+        return {
+            "scenes": {k: v[1] for k, v in self._scene_cache.items()},
+            "diy": {k: v[1] for k, v in self._diy_scene_cache.items()},
+        }
+
+    def _schedule_save(self) -> None:
+        """Write the scene lists to disk shortly; saving never breaks a fetch."""
+        if self._store is None:
+            return
+        try:
+            self._store.async_delay_save(self._data_to_save, SCENE_STORE_SAVE_DELAY)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Scene lists not saved: %s", err)
+
+    async def async_prefetch(
+        self,
+        devices: Iterable[GoveeDevice],
+        enable_scenes: bool,
+        enable_diy_scenes: bool,
+        timeout: float,
+        create_task: (
+            Callable[[Coroutine[Any, Any, list[dict[str, Any]]], str], asyncio.Future[list[dict[str, Any]]]] | None
+        ) = None,
+    ) -> int:
+        """Fetch every device's scene lists at once, waiting at most ``timeout``.
+
+        Called before the platforms start, so the light and select setup find
+        the lists in the cache instead of asking the cloud one device after the
+        other (issue #330). Fetches still running at the deadline keep going in
+        the background; until they finish, callers get the cached list (the
+        saved one, if any) instead of waiting.
+
+        ``create_task(coro, name)`` starts each job (the coordinator passes the
+        config entry's background task factory, so the jobs end with the
+        entry); ``async_cancel_pending`` stops whatever is left.
+
+        Returns:
+            Number of fetches not finished by the deadline.
+        """
+
+        def start(coro: Coroutine[Any, Any, list[dict[str, Any]]], name: str) -> asyncio.Future[list[dict[str, Any]]]:
+            job = create_task(coro, name) if create_task is not None else asyncio.ensure_future(coro)
+            self._prefetch_jobs.add(job)
+            job.add_done_callback(self._prefetch_jobs.discard)
+            return job
+
+        jobs: list[asyncio.Future[list[dict[str, Any]]]] = []
+        for device in devices:
+            if device.is_group:
+                continue
+            if enable_scenes and device.supports_scenes:
+                jobs.append(start(self.async_get_scenes(device.device_id, device), "govee_scene_prefetch"))
+            if enable_diy_scenes and device.supports_diy_scenes:
+                jobs.append(start(self.async_get_diy_scenes(device.device_id, device), "govee_diy_scene_prefetch"))
+        pending: set[asyncio.Future[list[dict[str, Any]]]] = set()
+        if jobs:
+            _done, pending = await asyncio.wait(jobs, timeout=timeout)
+        self._startup_done = True
+        if pending:
+            _LOGGER.warning(
+                "Govee cloud did not return %d scene lists within %ss; using saved lists for those",
+                len(pending),
+                timeout,
+            )
+        return len(pending)
+
+    async def async_cancel_pending(self) -> None:
+        """Cancel prefetch jobs and scene fetches still in flight (entry unload).
+
+        A fetch hung on the Govee cloud must not keep running against a
+        coordinator that has been torn down.
+        """
+        tasks: list[asyncio.Future[Any]] = [
+            *self._prefetch_jobs,
+            *self._scene_inflight.values(),
+            *self._diy_scene_inflight.values(),
+        ]
+        tasks = [task for task in tasks if not task.done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._prefetch_jobs.clear()
+        self._scene_inflight.clear()
+        self._diy_scene_inflight.clear()
 
     @property
     def scene_cache_count(self) -> int:
@@ -209,6 +341,10 @@ class SceneCacheManager:
         # Shielded so a cancelled caller (an entity being removed mid-add)
         # does not cancel the fetch every other waiter shares.
         if device_id in self._scene_inflight:
+            if self._startup_done and not refresh:
+                # Do not hold a caller on a slow cloud after startup (#330).
+                cached_entry = self._scene_cache.get(device_id)
+                return cached_entry[1] if cached_entry else []
             _LOGGER.debug("Joining in-flight scene request for %s", device.name)
             return await asyncio.shield(self._scene_inflight[device_id])
 
@@ -236,6 +372,7 @@ class SceneCacheManager:
         try:
             scenes = await self._api_client.get_dynamic_scenes(device_id, device.sku)
             self._scene_cache[device_id] = (time.monotonic(), scenes)
+            self._schedule_save()
             _LOGGER.debug(
                 "Fetched and cached %d scenes for %s",
                 len(scenes),
@@ -303,6 +440,9 @@ class SceneCacheManager:
         # Deduplicate concurrent requests for the same device
         # Shielded for the same reason as the scene fetch above.
         if device_id in self._diy_scene_inflight:
+            if self._startup_done and not refresh:
+                cached_entry = self._diy_scene_cache.get(device_id)
+                return cached_entry[1] if cached_entry else []
             _LOGGER.debug("Joining in-flight DIY scene request for %s", device.name)
             return await asyncio.shield(self._diy_scene_inflight[device_id])
 
@@ -330,6 +470,7 @@ class SceneCacheManager:
         try:
             scenes = await self._api_client.get_diy_scenes(device_id, device.sku)
             self._diy_scene_cache[device_id] = (time.monotonic(), scenes)
+            self._schedule_save()
             self._diy_fetch_results[device_id] = {"count": len(scenes)}
             _LOGGER.debug(
                 "Fetched and cached %d DIY scenes for %s",

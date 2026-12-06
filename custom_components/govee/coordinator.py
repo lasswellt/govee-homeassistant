@@ -7406,6 +7406,31 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         diy_scenes = await self.async_get_diy_scenes(device_id, refresh=True) if device.supports_diy_scenes else []
         async_dispatcher_send(self.hass, scenes_refreshed_signal(device_id), scenes, diy_scenes)
 
+    async def async_prepare_scene_cache(
+        self,
+        store: Store[dict[str, Any]],
+        *,
+        enable_scenes: bool,
+        enable_diy_scenes: bool,
+        timeout: float,
+    ) -> int:
+        """Load the saved scene lists, then fetch every device's lists at once.
+
+        Runs before the platforms start, so the light and select setup find the
+        lists in the cache instead of asking the cloud one device after the
+        other (issue #330). Prefetch jobs run as the entry's background tasks,
+        so they end with the entry; returns the number not done by ``timeout``.
+        """
+        self._scene_cache.attach_store(store)
+        await self._scene_cache.async_load_persisted()
+        return await self._scene_cache.async_prefetch(
+            self._devices.values(),
+            enable_scenes=enable_scenes,
+            enable_diy_scenes=enable_diy_scenes,
+            timeout=timeout,
+            create_task=lambda coro, name: self._config_entry.async_create_background_task(self.hass, coro, name),
+        )
+
     def _schedule_diy_probe(self, coro: Coroutine[Any, Any, None]) -> None:
         """Run the account DIY probe as a tracked background task, dropped after shutdown."""
         if self._shut_down:
@@ -7613,6 +7638,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if self._lan_client is not None:
             await self._lan_client.async_stop()
             self._lan_client = None
+
+        # Stop scene fetches still hung on the cloud (issue #330).
+        await self._scene_cache.async_cancel_pending()
 
         await self._api_client.close()
 

@@ -72,6 +72,12 @@ __all__ = ["GoveeConfigEntry"]
 
 _LOGGER = logging.getLogger(__name__)
 
+# Longest setup waits for the scene lists before starting the platforms (HA
+# gives a platform 60 s; setup must stay well under it, issue #330).
+SCENE_PREFETCH_TIMEOUT = 40
+# Saved scene lists (see _scene_cache_store).
+SCENE_CACHE_STORAGE_VERSION = 1
+
 # Saved cloud request counters (see _async_attach_request_counts_store).
 REQUEST_COUNTS_STORAGE_VERSION = 1
 REQUEST_COUNTS_SAVE_DELAY = 60  # seconds; coalesces the saves of a busy poll
@@ -165,6 +171,11 @@ def _async_create_2fa_issue(hass: HomeAssistant, entry: GoveeConfigEntry) -> Non
     )
 
 
+def _scene_cache_store(hass: HomeAssistant, entry: GoveeConfigEntry) -> Store[dict[str, Any]]:
+    """Per-entry storage for the scene lists (issue #330)."""
+    return Store(hass, SCENE_CACHE_STORAGE_VERSION, f"{DOMAIN}.scene_cache.{entry.entry_id}")
+
+
 def _request_counts_store(hass: HomeAssistant, entry: GoveeConfigEntry) -> Store[dict[str, Any]]:
     """Per-entry storage for the cloud request counters."""
     return Store(hass, REQUEST_COUNTS_STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.request_counts")
@@ -205,8 +216,9 @@ async def _async_attach_request_counts_store(
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: GoveeConfigEntry) -> None:
-    """Delete the entry's saved request counters when the entry is removed."""
+    """Delete the entry's saved request counters and scene lists when the entry is removed."""
     await _request_counts_store(hass, entry).async_remove()
+    await _scene_cache_store(hass, entry).async_remove()
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: GoveeConfigEntry) -> bool:
@@ -356,6 +368,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoveeConfigEntry) -> boo
     # local transport enhancement — no user configuration needed).
     for unsub in coordinator.setup_ble_subscriptions():
         entry.async_on_unload(unsub)
+
+    # Scene lists: load the copy saved at the last run, then fetch every
+    # device's lists at once, so the light and select platforms do not wait on
+    # the Govee cloud one device after the other. The saved copy is served only
+    # where the cloud misses the deadline (issue #330).
+    try:
+        await coordinator.async_prepare_scene_cache(
+            _scene_cache_store(hass, entry),
+            enable_scenes=entry.options.get(CONF_ENABLE_SCENES, DEFAULT_ENABLE_SCENES),
+            enable_diy_scenes=entry.options.get(CONF_ENABLE_DIY_SCENES, DEFAULT_ENABLE_DIY_SCENES),
+            timeout=SCENE_PREFETCH_TIMEOUT,
+        )
+    except Exception as err:  # noqa: BLE001 - the platforms still fetch on their own
+        _LOGGER.warning("Scene list prefetch skipped: %s", err)
 
     # Set up platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
