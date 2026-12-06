@@ -25,6 +25,7 @@ from .const import (
     DEFAULT_ENABLE_SCENES,
     DOMAIN,
     SUFFIX_DIY_SCENE_SELECT,
+    SUFFIX_DREAMVIEW_SYNC_MODE_SELECT,
     SUFFIX_HDMI_SOURCE_SELECT,
     SUFFIX_HEATER_FAN_SPEED,
     SUFFIX_LIGHT_MODE_SELECT,
@@ -35,6 +36,7 @@ from .const import (
     SUFFIX_SCENE_SELECT,
     SUFFIX_SNAPSHOT_SELECT,
 )
+from .api.ble_packet import DREAMVIEW_SYNC_MODE_FRAMES
 from .coordinator import GoveeConfigEntry, GoveeCoordinator
 from .entity import GoveeEntity
 from .h6104 import GoveeTVAreaSelect
@@ -141,6 +143,12 @@ async def async_setup_entry(
                 device.name,
             )
             continue
+
+        # DreamView sync mode (Part/All x Movie/Game) for models whose four
+        # frames are known (#241). Created alongside the DreamView switch.
+        if device.supports_dreamview and device.sku.upper() in DREAMVIEW_SYNC_MODE_FRAMES:
+            entities.append(GoveeDreamViewSyncModeSelectEntity(coordinator, device))
+            _LOGGER.debug("Created DreamView sync mode select for %s", device.name)
 
         # Light mode for lamps whose parts are mutually exclusive (H60B0:
         # bottom or ripple; side runs with either). Not gated on scenes.
@@ -1111,3 +1119,42 @@ class GoveeLightModeSelectEntity(_GoveeSelectBase, RestoreEntity):
         self._restored_option = option
         self.async_write_ha_state()
         _LOGGER.debug("Set light mode '%s' on %s", option, self._device.name)
+
+
+class GoveeDreamViewSyncModeSelectEntity(_GoveeSelectBase, RestoreEntity):
+    """Pick how DreamView syncs with the TV: Part or All, Movie or Game (#241).
+
+    The device never reports which mode it is in, so the select shows the last
+    choice (restored across restarts, Part + Game until one is made). While
+    DreamView is on, a new choice is sent at once; while it is off, the choice
+    is kept for the next time the DreamView switch turns on.
+    """
+
+    _attr_translation_key = "govee_dreamview_sync_mode"
+
+    def __init__(self, coordinator: GoveeCoordinator, device: GoveeDevice) -> None:
+        """Initialize the DreamView sync mode select entity."""
+        super().__init__(coordinator, device)
+        self._attr_options = list(DREAMVIEW_SYNC_MODE_FRAMES[device.sku.upper()])
+        self._attr_unique_id = f"{device.device_id}{SUFFIX_DREAMVIEW_SYNC_MODE_SELECT}"
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last chosen mode into the coordinator."""
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        if last_state is not None and last_state.state in self._attr_options:
+            self.coordinator.set_dreamview_sync_mode(self._device_id, last_state.state)
+
+    @property
+    def current_option(self) -> str | None:
+        """Return the chosen mode; Part + Game, the switch's frame, until one is chosen."""
+        return self.coordinator.dreamview_sync_mode(self._device_id) or "part_game"
+
+    async def async_select_option(self, option: str) -> None:
+        """Choose a sync mode, resending DreamView ON when it is on."""
+        if option not in self._attr_options:
+            raise self._unknown_option(option)
+        if not await self.coordinator.async_set_dreamview_sync_mode(self._device_id, option):
+            raise self._command_failed()
+        self.async_write_ha_state()
+        _LOGGER.debug("Set DreamView sync mode '%s' on %s", option, self._device.name)

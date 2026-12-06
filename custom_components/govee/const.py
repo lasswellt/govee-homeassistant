@@ -762,6 +762,7 @@ SUFFIX_PURIFIER_MODE_SELECT: Final = "_purifier_mode_select"
 SUFFIX_PRESET_SCENE_SELECT: Final = "_preset_scene_select"
 SUFFIX_NIGHTLIGHT_SCENE_SELECT: Final = "_nightlight_scene_select"
 SUFFIX_LIGHT_MODE_SELECT: Final = "_light_mode_select"
+SUFFIX_DREAMVIEW_SYNC_MODE_SELECT: Final = "_dreamview_sync_mode"
 # H7175 kettle. The water heater is suffixed so the kettle's existing power
 # switch keeps its bare-device-id unique_id.
 SUFFIX_KETTLE: Final = "_kettle"

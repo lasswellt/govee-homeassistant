@@ -190,6 +190,15 @@
       "govee_nightlight_scene_select": {
         "name": "Escena de luz nocturna"
       },
+      "govee_dreamview_sync_mode": {
+        "name": "Modo de sincronización DreamView",
+        "state": {
+          "part_movie": "Parcial, película",
+          "part_game": "Parcial, juego",
+          "all_movie": "Todo, película",
+          "all_game": "Todo, juego"
+        }
+      },
       "govee_light_mode": {
         "name": "Modo de luz",
         "state": {
