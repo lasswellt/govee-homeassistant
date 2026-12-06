@@ -6003,6 +6003,15 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                             name=f"govee_h6104_readback_{device_id}",
                         )
                     return True
+                if (
+                    device.sku == "H6604"
+                    and isinstance(command, ToggleCommand)
+                    and command.toggle_instance == INSTANCE_DREAMVIEW
+                    and command.enabled
+                ):
+                    # An attempted video write needs an ack. Do not hide its
+                    # failure behind a REST toggle that can be a no-op.
+                    return False
                 # BLE failed — fall through to LAN/MQTT/REST
 
             if (
@@ -6027,18 +6036,6 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             # back. A confirmed write returns True here; an unreachable /
             # unconfirmed / value-mismatched write returns False and falls
             # through to MQTT -> REST, so a device is never stranded.
-            # H6604 REST accepts the toggle but does not restore video. When
-            # direct BLE is enrolled, a failed/backed-off video write must not
-            # become an optimistic REST success that clears the active scene.
-            if (
-                device.sku == "H6604"
-                and device_id in self._ble_devices
-                and isinstance(command, ToggleCommand)
-                and command.toggle_instance == INSTANCE_DREAMVIEW
-                and command.enabled
-            ):
-                return False
-
             if await self._try_lan_command(device_id, device, command):
                 return True
             # LAN unavailable / unconfirmed — fall through to MQTT/REST.
@@ -7109,7 +7106,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         ):
             return await self.async_control_device(device_id, create_dreamview_command(enabled))
 
-        if enabled and device.sku == "H6604" and device_id in self._ble_devices:
+        if (
+            enabled
+            and device.sku == "H6604"
+            and device_id in self._ble_devices
+            and self._ble_write_eligible(device_id)
+        ):
             return await self.async_control_device(device_id, create_dreamview_command(True))
 
         # Try REST API first (works for HTTP-capable devices like H6097), except
@@ -7591,11 +7593,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # HDMI sync boxes (e.g., H6604 AI Sync Box) have no meaningful "static
         # color" to restore — their default mode is video sync of the live HDMI
         # feed. Sending ColorCommand(white) here would lock the device into
-        # manual color mode and lose the sync (issue #48). H6604 needs the
-        # video opcode: re-selecting hdmiSource does NOT leave a scene. Other
-        # HDMI devices retain their existing source-selection fallback.
+        # manual color mode and lose the sync (issue #48). Prefer H6604's
+        # verified video opcode when BLE is eligible; otherwise preserve the
+        # historical HDMI-source fallback for cloud-connected boxes.
         if device.supports_hdmi_source:
-            if device.sku == "H6604" and device_id in self._ble_devices:
+            if device.sku == "H6604" and device_id in self._ble_devices and self._ble_write_eligible(device_id):
                 success = await self.async_send_dreamview(device_id, True)
                 if success:
                     self.clear_scene(device_id)

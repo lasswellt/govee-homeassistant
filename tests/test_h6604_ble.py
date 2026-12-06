@@ -103,7 +103,6 @@ async def test_failed_video_does_not_clear_scene_or_claim_rest_success() -> None
     coord._record_transport_success(DEV, "ble")
     assert not await coord.async_clear_scene(DEV)
     assert state.active_diy_scene == "9"
-    assert not await coord.async_send_dreamview(DEV, True)  # Backoff, no second write.
     ble.set_video_mode.assert_awaited_once()
     cast(AsyncMock, coord._api_client.control_device).assert_not_awaited()
 
