@@ -2484,7 +2484,9 @@ Capabilities:
 - `temperature_setting/sliderTemperature` — field temperature range 40–100; field unit options Celsius=Celsius, Fahrenheit=Fahrenheit
 - `work_mode/workMode` — field workMode options M1=2, M2=3, M3=4, M4=5; field modeValue options M1=None, M2=None, M3=None, M4=None
 
-Account (BFF) list: not seen (captures without account login, or not listed).
+Account (BFF) list: `deviceSettings` carries `boilWaterCompletedNotiOnOff`, `boilWaterExceptionNotiOnOff`, `completionNotiOnOff`, `autoShutDownOnOff`, `pactType` 2 / `pactCode` 1, `supportEnc` true (#339).
+
+AWS IoT push: `onOff`, `sta` (`setTem` ×100 in °F, `temp_ctrlerr`) plus BLE-format status frames in `op.command`: `aa 10`, `aa 17`, `aa 19`, `aa 22` in the H7175 layout, `aa 05 <wm> <°F>` presets in one byte, `aa 1f`, `aa 23`. The heating status also arrives as a `multiSync` message with one `aa 19` frame per change: `03`, `04` (reached target), `02` (keeping warm) two seconds apart as a boil reached its target (#339).
 
 ## H8057
 

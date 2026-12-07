@@ -325,7 +325,7 @@ With account login the kettle's real‑time push updates the water temperature a
 
 **Custom slot labels.** Govee's API only calls the custom slots Custom 1–4. In ⚙️ Configure → *Kettle slot labels* you can give them labels (for example the names from the Govee app). Labels are display text only: the mode stays `custom_1`–`custom_4`, so automations keep working when a label changes, and the labels appear in the water heater's and Brew mode selector's `labels` attribute for dashboards.
 
-The H717A keeps its power switch and temperature sensor; its frames are unknown. The H7170 shares the H7175 frames (verified on hardware); its button events are not confirmed.
+The H717A keeps its power switch and temperature sensor, and with account login gets the status entities above: **Heating status** (so an automation can run when the water reaches its target), **Keep warm**, **On base**, **Button**, **Keep warm duration** and **Keep warm remaining**. Its mode, target and temperature stay on the cloud poll: its mode and preset frames differ from the H7175's, so it has no water heater or Brew mode selector. The H7170 shares the H7175 frames (verified on hardware); the H7170's and H717A's button events are not confirmed.
 
 ---
 

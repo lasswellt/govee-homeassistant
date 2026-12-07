@@ -4264,8 +4264,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if device is not None and device.mqtt_outlet_count:
             self._apply_outlet_mask(device, state, state_data.get("onOff"))
         # H7175 kettles push their temperatures under ``sta``, and their mode,
-        # heating status and keep warm in frames.
-        if device is not None and device.decodes_kettle_frames:
+        # heating status and keep warm in frames; the H717A only its status
+        # frames (kettle/manager.py).
+        if device is not None and device.decodes_kettle_status_frames:
             self.kettles.on_push(device_id, state, state_data, self._op_frames_from(state_data))
 
         if was_offline:
@@ -5369,7 +5370,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     state.heater_thermostat = existing_state.heater_thermostat
                 if existing_state.device_temperature_unit is not None and state.device_temperature_unit is None:
                     state.device_temperature_unit = existing_state.device_temperature_unit
-                if device.decodes_kettle_frames:
+                if device.decodes_kettle_status_frames:
                     self.kettles.merge_poll(device_id, existing_state, state)
 
                 # Stand-alone thermometer/hygrometer readings (H5179, H5109,

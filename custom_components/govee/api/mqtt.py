@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from ..models.device import PROBE_THERMOMETER_BFF_SKUS
+from ..models.device import KETTLE_STATUS_FRAME_SKUS, PROBE_THERMOMETER_BFF_SKUS
 from .probe_thermometer import (
     concat_command_blocks,
     decode_limits,
@@ -981,6 +981,30 @@ class GoveeAwsIotClient:
         except Exception as err:
             _LOGGER.error("probe callback failed for %s: %s", device_id, err)
 
+    def _handle_kettle_multisync(self, device_id: str, commands: list[Any]) -> None:
+        """Pass a kettle's multiSync frames on as a status push's frames.
+
+        The H717A sends its heating status (``aa 19``) as a multiSync message
+        rather than in a status push (#339). The frames have the status push's
+        ``op.command`` format, so they go through the same path; the kettle
+        decoder ignores what it does not know.
+        """
+        frames: list[str] = []
+        for cmd_b64 in commands:
+            try:
+                raw = base64.b64decode(cmd_b64)
+            except (binascii.Error, ValueError):
+                _LOGGER.debug("Failed to decode multiSync command base64")
+                continue
+            self._record_multisync(device_id, raw)
+            frames.append(raw.hex())
+        if not frames:
+            return
+        try:
+            self._on_state_update(device_id, {"_op_frames": frames})
+        except Exception as err:
+            _LOGGER.error("kettle multiSync callback failed for %s: %s", device_id, err)
+
     def _handle_multisync(self, hub_device_id: str, data: dict[str, Any]) -> None:
         """Handle multiSync messages from hub devices (e.g., H5043 leak hub).
 
@@ -999,6 +1023,10 @@ class GoveeAwsIotClient:
         """
         op = data.get("op", {})
         commands = op.get("command", [])
+
+        if str(data.get("sku", "")).upper() in KETTLE_STATUS_FRAME_SKUS:
+            self._handle_kettle_multisync(hub_device_id, commands)
+            return
 
         for cmd_b64 in commands:
             try:

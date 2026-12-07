@@ -52,10 +52,15 @@ FRAME_CLIMATE_DEHUMIDIFIER_SKUS = frozenset({"H7152", "H7151"})
 
 # Kettles whose AWS IoT push (``sta`` temperatures and BLE-format status
 # frames, see kettle/frames.py) is decoded. Verified on the H7175 and the
-# H7170 (#278, same frames, correct 104-212 F on hardware): the H717A shares
-# the capability family but its frames are unknown, so its pushes are handled
-# as before.
+# H7170 (#278, same frames, correct 104-212 F on hardware).
 KETTLE_FRAME_SKUS = frozenset({"H7170", "H7175"})
+
+# Kettles whose status frames only are decoded: heating status (``aa 19``),
+# keep warm (``aa 22``), on base and button (``aa 17``). The H717A sends these
+# in the H7175 layout, the heating status as a ``multiSync`` message (#339),
+# but its ``aa 05`` mode and preset frames differ (a preset is one byte, whole
+# °F), so its modes, targets and temperatures stay on the cloud poll.
+KETTLE_STATUS_FRAME_SKUS = KETTLE_FRAME_SKUS | {"H717A"}
 
 # Smart outlets that report live voltage/current/power/energy over AWS IoT
 # push frames rather than any capability (issue #200). Detection is
@@ -709,6 +714,11 @@ class GoveeDevice:
     def decodes_kettle_frames(self) -> bool:
         """Whether this kettle's AWS IoT push is decoded (KETTLE_FRAME_SKUS)."""
         return self.is_kettle and self.sku.upper() in KETTLE_FRAME_SKUS
+
+    @property
+    def decodes_kettle_status_frames(self) -> bool:
+        """Whether this kettle's status frames are decoded (KETTLE_STATUS_FRAME_SKUS)."""
+        return self.is_kettle and self.sku.upper() in KETTLE_STATUS_FRAME_SKUS
 
     @property
     def is_aroma_diffuser(self) -> bool:

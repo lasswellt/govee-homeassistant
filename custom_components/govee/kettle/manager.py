@@ -17,8 +17,10 @@ yield to the request budget. The cloud can answer with values older than a
 push or a command: a field a push or command set keeps that value through
 cloud reads until the cloud agrees or KETTLE_PROTECT_SECONDS pass.
 
-Only kettles in ``KETTLE_FRAME_SKUS`` are handled here; any other kettle's
-push, poll and commands are handled exactly as before.
+Kettles in ``KETTLE_FRAME_SKUS`` are handled fully here. Kettles only in
+``KETTLE_STATUS_FRAME_SKUS`` (the H717A) get their status frames applied
+(heating status, keep warm, on base, button) and nothing else; any other
+kettle's push, poll and commands are handled exactly as before.
 """
 
 from __future__ import annotations
@@ -95,7 +97,7 @@ def _diy_slot(previous: int | None, slot_flags: dict[int, bool]) -> int | None:
 
 
 class KettleManager:
-    """Push decoding, unit decisions and poll rules for H7175 kettles."""
+    """Push decoding, unit decisions and poll rules for decoded kettles."""
 
     def __init__(self, coordinator: GoveeCoordinator) -> None:
         """Initialize for a coordinator."""
@@ -197,9 +199,28 @@ class KettleManager:
     def on_push(
         self, device_id: str, state: GoveeDeviceState, data: dict[str, Any], frames: list[bytes]
     ) -> KettleFrameReport:
-        """Apply a push: mode, heating, keep warm and DIY slot, then temperatures."""
+        """Apply a push: heating, keep warm and on base, then mode, DIY slot and temperatures.
+
+        A status-only kettle (not in ``KETTLE_FRAME_SKUS``) stops after the
+        status frames.
+        """
         report = decode_kettle_frames(frames)
         self._record_frames(device_id, frames)
+        if report.heating_seen:
+            state.kettle_heating_status = report.heating_status
+        if report.keep_warm is not None:
+            state.kettle_keep_warm_enabled, state.kettle_keep_warm_minutes = report.keep_warm
+        if report.keep_warm_remaining is not None:
+            state.kettle_keep_warm_remaining = report.keep_warm_remaining
+        if report.on_base is not None:
+            state.kettle_on_base = report.on_base
+        if report.base_frame is not None:
+            state.kettle_base_frame = report.base_frame.hex()
+        if report.button_down is not None:
+            self._note_button(device_id, report.button_down)
+        device = self._coordinator.devices.get(device_id)
+        if device is None or not device.decodes_kettle_frames:
+            return report
         pushed = ["power_state"] if "onOff" in data else []
         if report.work_mode is not None:
             state.work_mode = report.work_mode
@@ -207,20 +228,8 @@ class KettleManager:
             state.kettle_mode_value = report.mode_value
             pushed += ["work_mode", "mode_value", "kettle_mode_value"]
             self._check_work_mode(device_id, report.work_mode)
-        if report.heating_seen:
-            state.kettle_heating_status = report.heating_status
-        if report.keep_warm is not None:
-            state.kettle_keep_warm_enabled, state.kettle_keep_warm_minutes = report.keep_warm
-        if report.keep_warm_remaining is not None:
-            state.kettle_keep_warm_remaining = report.keep_warm_remaining
         if report.slot_flags:
             state.kettle_diy_slot = _diy_slot(state.kettle_diy_slot, report.slot_flags)
-        if report.on_base is not None:
-            state.kettle_on_base = report.on_base
-        if report.base_frame is not None:
-            state.kettle_base_frame = report.base_frame.hex()
-        if report.button_down is not None:
-            self._note_button(device_id, report.button_down)
         if not self.unit_known(device_id):
             _LOGGER.debug("Withholding pushed temperatures for %s until its unit is known", device_id)
             self._protect(device_id, state, pushed)
@@ -250,7 +259,16 @@ class KettleManager:
         return report
 
     def merge_poll(self, device_id: str, existing: GoveeDeviceState, polled: GoveeDeviceState) -> None:
-        """Carry over what a cloud poll does not report."""
+        """Carry over what a cloud poll does not report.
+
+        A status-only kettle carries over its push-only fields only.
+        """
+        for name in _PUSH_ONLY_FIELDS:
+            if getattr(polled, name) is None:
+                setattr(polled, name, getattr(existing, name))
+        device = self._coordinator.devices.get(device_id)
+        if device is None or not device.decodes_kettle_frames:
+            return
         if polled.kettle_target_temperature is None:
             polled.kettle_target_temperature = existing.kettle_target_temperature
         # The remembered slot belongs to the workMode it was seen in.
@@ -258,9 +276,6 @@ class KettleManager:
             polled.kettle_mode_value = existing.kettle_mode_value
         if not polled.kettle_preset_temperatures:
             polled.kettle_preset_temperatures = existing.kettle_preset_temperatures
-        for name in _PUSH_ONLY_FIELDS:
-            if getattr(polled, name) is None:
-                setattr(polled, name, getattr(existing, name))
         self._keep_protected(device_id, polled)
         if polled.work_mode is not None:
             self._check_work_mode(device_id, polled.work_mode)

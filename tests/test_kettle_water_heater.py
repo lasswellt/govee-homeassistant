@@ -555,8 +555,16 @@ class TestThroughHomeAssistant:
         assert hass.states.get(heater).state == "manual"
 
     async def test_other_kettles_get_no_water_heater(self, hass: HomeAssistant):
+        """The H717A gets the status entities only (#339): no water heater, brew mode or DIY slot."""
         entry = await _setup_entry(hass, _device("H717A"), _state(pushed=False))
         registry = er.async_get(hass)
         unique_ids = {e.unique_id for e in er.async_entries_for_config_entry(registry, entry.entry_id)}
         assert DEVICE_ID in unique_ids  # the power switch
-        assert not any("_kettle" in unique_id for unique_id in unique_ids)
+        assert {unique_id.removeprefix(DEVICE_ID) for unique_id in unique_ids if "_kettle" in unique_id} == {
+            "_kettle_heating_status",
+            "_kettle_keep_warm_minutes",
+            "_kettle_keep_warm_remaining",
+            "_kettle_keep_warm_status",
+            "_kettle_on_base",
+            "_kettle_button",
+        }

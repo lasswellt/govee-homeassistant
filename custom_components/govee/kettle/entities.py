@@ -1,4 +1,4 @@
-"""H7175 kettle entities shared by the platforms.
+"""Kettle entities shared by the platforms (H7175, H7170; status entities also H717A).
 
 Status entities (added by the sensor and binary_sensor platforms) read the
 kettle's AWS IoT frames and stay unknown until the kettle has pushed (account
@@ -285,32 +285,32 @@ class GoveeKettleButtonEvent(_KettleEntity, EventEntity):
 
 
 def kettle_events(coordinator: GoveeCoordinator) -> list[EventEntity]:
-    """The button event of every H7175 kettle."""
+    """The button event of every kettle whose status frames are decoded."""
     return [
         GoveeKettleButtonEvent(coordinator, device)
         for device in coordinator.devices.values()
-        if device.decodes_kettle_frames and not device.is_group
+        if device.decodes_kettle_status_frames and not device.is_group
     ]
 
 
 def kettle_sensors(coordinator: GoveeCoordinator) -> list[SensorEntity]:
-    """The status sensors of every H7175 kettle."""
+    """The status sensors of every kettle whose status frames are decoded."""
     entities: list[SensorEntity] = []
     for device in coordinator.devices.values():
-        if device.decodes_kettle_frames and not device.is_group:
+        if device.decodes_kettle_status_frames and not device.is_group:
             entities.append(GoveeKettleHeatingStatusSensor(coordinator, device))
             entities.append(GoveeKettleKeepWarmMinutesSensor(coordinator, device))
             entities.append(GoveeKettleKeepWarmRemainingSensor(coordinator, device))
-            if any(opt["slotted"] for opt in device.get_kettle_mode_options()):
+            if device.decodes_kettle_frames and any(opt["slotted"] for opt in device.get_kettle_mode_options()):
                 entities.append(GoveeKettleDiySlotSensor(coordinator, device))
     return entities
 
 
 def kettle_binary_sensors(coordinator: GoveeCoordinator) -> list[BinarySensorEntity]:
-    """The keep-warm and on-base binary sensors of every H7175 kettle."""
+    """The keep-warm and on-base binary sensors of every kettle whose status frames are decoded."""
     entities: list[BinarySensorEntity] = []
     for device in coordinator.devices.values():
-        if device.decodes_kettle_frames and not device.is_group:
+        if device.decodes_kettle_status_frames and not device.is_group:
             entities.append(GoveeKettleKeepWarmBinarySensor(coordinator, device))
             entities.append(GoveeKettleOnBaseBinarySensor(coordinator, device))
     return entities
