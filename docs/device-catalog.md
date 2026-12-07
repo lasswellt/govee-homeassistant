@@ -1664,6 +1664,8 @@ Developer API type `devices.types.light`; LAN API reachable in at least one capt
 
 Direct BLE (field-tested on one H6604 behind an ESPHome Bluetooth proxy): advertises as `Govee_H6604_XXXX` with a constant advertisement, uses the v1 `aes_rc4_psk` encrypted transport (no `2b12` version characteristic), and acknowledges colour and video-mode frames. Paired to Matter, the box is absent from the Developer API device list but still accepts the same BLE commands.
 
+HDMI signal readback (opt-in `enable_h6604_hdmi_signal`, firmware 1.01.02, one Matter-paired unit through an ESPHome proxy, HDMI 1): the encrypted read `aa a9 03` answers `aa a9 03 02 01 80` while the selected input has a picture and `aa a9 03 02 01 00` while it has none; the box also notifies `ee 30 03 02 01 80/00` on change while a link is open. Identified from an iOS Govee app Bluetooth capture (the app shows "HDMI-1 port is not connected to the playback source" on `00`) and confirmed with direct reads with the source asleep and awake. Power (`aa 01`) and mode (`aa 05`) stay on/video either way.
+
 Capabilities:
 
 - `color_setting/colorRgb` — range 0–16777215

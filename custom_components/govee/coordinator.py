@@ -98,6 +98,8 @@ from .const import (
     ACCOUNT_LOGIN_RETRY_MAX_INTERVAL,
     CONF_ENABLE_H6104_BLE,
     DEFAULT_ENABLE_H6104_BLE,
+    CONF_ENABLE_H6604_HDMI_SIGNAL,
+    DEFAULT_ENABLE_H6604_HDMI_SIGNAL,
     HEATER_AUTO_STOP_STRUCT_SKUS,
     CONF_API_TEMPERATURE_UNIT,
     CONF_EMAIL,
@@ -784,6 +786,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # Devices added from CONF_BLE_ONLY_DEVICES: absent from the Developer
         # API, controlled over Bluetooth only, never polled over the cloud.
         self._ble_only_ids: set[str] = set()
+        # H6604 HDMI input signal per device with its receive time, from
+        # Bluetooth reads/notifications. Kept outside GoveeDeviceState so cloud
+        # polls can't reset it.
+        self._hdmi_signal: dict[str, tuple[bool, datetime]] = {}
+        self._hdmi_read_task: asyncio.Task[None] | None = None
         # Developer-API devices the BFF also lists but has no reading for yet
         # (issue #151). They stay on the Developer poll — claiming them would
         # leave the sensor permanently unknown — and are promoted into
@@ -5171,6 +5178,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # MQTT freshness. Captured before the skips below; it runs after the
         # cloud fetch so a slow UART read never delays the cloud state.
         h6104_readback_ids = [did for did, dev in pollable.items() if dev.sku == "H6104"]
+        hdmi_signal_ids = [did for did in pollable if self.supports_hdmi_signal(did)]
 
         # Devices a local transport has already reported on more recently than
         # one poll interval need no cloud read this cycle (see
@@ -5234,6 +5242,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
 
         # The throttled helper skips duplicate UART queries.
         await asyncio.gather(*(self._async_refresh_h6104_ble_status(did) for did in h6104_readback_ids))
+        self._async_schedule_hdmi_signal_reads(hdmi_signal_ids)
 
         # Process results. Held state handed back without a fresh cloud read
         # (a 429, a group, ...) is kept but is not a successful update: it
@@ -7483,6 +7492,80 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """Whether the user opted in to H6104 Bluetooth control and readback."""
         return self._config_entry.options.get(CONF_ENABLE_H6104_BLE, DEFAULT_ENABLE_H6104_BLE) is True
 
+    def supports_hdmi_signal(self, device_id: str) -> bool:
+        """An H6604 (not a group) while the owner has turned on the HDMI signal option."""
+        device = self._devices.get(device_id)
+        if device is None or device.sku != "H6604" or device.is_group:
+            return False
+        return self._config_entry.options.get(CONF_ENABLE_H6604_HDMI_SIGNAL, DEFAULT_ENABLE_H6604_HDMI_SIGNAL) is True
+
+    def hdmi_signal(self, device_id: str) -> bool | None:
+        """Last HDMI signal flag received from the box, or None before the first reply."""
+        sample = self._hdmi_signal.get(device_id)
+        return sample[0] if sample is not None else None
+
+    def hdmi_signal_available(self, device_id: str) -> bool:
+        """Bluetooth can reach the box and the last reading is recent enough to trust.
+
+        Only Bluetooth carries this reading, so cloud reachability doesn't count.
+        A reading older than three poll intervals (at least five minutes) is
+        dropped to unavailable rather than shown as current.
+        """
+        health = self._transport.get(device_id, "ble")
+        if health is None or not health.is_available:
+            return False
+        sample = self._hdmi_signal.get(device_id)
+        if sample is None:
+            return True
+        poll = self.update_interval.total_seconds() if self.update_interval is not None else 60.0
+        return (dt_util.utcnow() - sample[1]).total_seconds() <= max(3 * poll, 300.0)
+
+    def _apply_h6604_hdmi_signal(self, device_id: str, signal: bool) -> None:
+        """Store a received HDMI signal flag (read reply or device notification)."""
+        if not self.supports_hdmi_signal(device_id):
+            return
+        was_available = self.hdmi_signal_available(device_id)
+        previous = self.hdmi_signal(device_id)
+        # A valid reply is data received over Bluetooth: it may restore BLE
+        # health, but never touches the write back-off.
+        self._record_transport_success(device_id, "ble")
+        self._hdmi_signal[device_id] = (signal, dt_util.utcnow())
+        if (previous is not signal or not was_available) and self.data is not None:
+            self.async_update_listeners()
+
+    def _async_schedule_hdmi_signal_reads(self, device_ids: list[str]) -> None:
+        """Start this cycle's reads in the background so they never hold up the poll."""
+        if not device_ids or (self._hdmi_read_task is not None and not self._hdmi_read_task.done()):
+            return
+        self._hdmi_read_task = self._config_entry.async_create_background_task(
+            self.hass,
+            self._async_read_hdmi_signals(device_ids),
+            "govee_h6604_hdmi_signal",
+        )
+
+    async def _async_read_hdmi_signals(self, device_ids: list[str]) -> None:
+        before = {did: self.hdmi_signal_available(did) for did in device_ids}
+        await asyncio.gather(*(self._async_refresh_h6604_hdmi_signal(did) for did in device_ids))
+        # A reading that went stale without a reply must show as unavailable;
+        # changed values were already published as they arrived.
+        if self.data is not None and any(self.hdmi_signal_available(did) != was for did, was in before.items()):
+            self.async_update_listeners()
+
+    async def _async_refresh_h6604_hdmi_signal(self, device_id: str) -> None:
+        """Best-effort HDMI signal read on the existing poll cadence; never raises."""
+        if not self.supports_hdmi_signal(device_id):
+            return
+        client = self._ble_devices.get(device_id)
+        if client is None or not self._ble_write_eligible(device_id):
+            return
+        try:
+            async with asyncio.timeout(15):
+                await client.async_read_hdmi_signal()
+        except Exception as err:
+            # A missed read is missing data, not a transport failure: it must
+            # not start the write back-off that video commands depend on.
+            _LOGGER.debug("H6604 HDMI signal read failed for %s: %s: %s", device_id, type(err).__name__, err)
+
     async def _async_refresh_h6104_ble_status(self, device_id: str, *, force: bool = False) -> None:
         """Best-effort status reads on commands and the existing poll cadence."""
         device = self._devices.get(device_id)
@@ -8814,6 +8897,13 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if self._status_poll_unsub:
             self._status_poll_unsub()
             self._status_poll_unsub = None
+
+        # Stop an in-flight HDMI signal read first: it holds the device lock
+        # that stop() below waits for.
+        read_task, self._hdmi_read_task = self._hdmi_read_task, None
+        if read_task is not None and not read_task.done():
+            read_task.cancel()
+            await asyncio.wait([read_task])
 
         # Disconnect all BLE devices
         for ble_device in self._ble_devices.values():

@@ -7,6 +7,12 @@
       "govee_pump_state": {
         "default": "mdi:pump"
       },
+      "hdmi_signal": {
+        "default": "mdi:video-input-hdmi",
+        "state": {
+          "off": "mdi:video-off-outline"
+        }
+      },
       "govee_water_leak": {
         "default": "mdi:water-alert"
       },
