@@ -1,0 +1,606 @@
+"""The scene select follows the scene a light reports in its ``aa 05 04`` mode frame.
+
+The light reports the running scene's library ``sceneCode`` in its AWS IoT
+status, also for a scene started in the Govee app. The SKU's scene library
+(``appsku/v1/light-effect-libraries``) links that code to the Developer API
+scene id and paramId. Golden frames below are from an H1AB1 (COB Strip Light 2).
+"""
+
+from __future__ import annotations
+
+import time
+from contextlib import asynccontextmanager
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import aiohttp
+import pytest
+
+from custom_components.govee.api.auth import (
+    GOVEE_LIGHT_EFFECT_LIBRARY_URL,
+    GoveeAuthClient,
+    GoveeIotCredentials,
+    _parse_light_effect_codes,
+)
+from custom_components.govee.api.exceptions import GoveeApiError, GoveeAuthError
+from custom_components.govee.coordinator import GoveeCoordinator
+from custom_components.govee.models import GoveeCapability, GoveeDevice, GoveeDeviceState
+from custom_components.govee.models.commands import PowerCommand
+from custom_components.govee.models.device import CAPABILITY_DYNAMIC_SCENE, INSTANCE_SCENE
+from custom_components.govee.scene_cache import SceneCacheManager
+
+DEV = "AA:BB:CC:DD:EE:FF:00:11"
+OTHER = "AA:BB:CC:DD:EE:FF:00:22"
+SKU = "H1AB1"
+TOKEN = "secret-token-abc123"
+
+# H1AB1 reports, captured after picking the scene in the Govee app.
+AURORA_FRAME = "aa05044c400000000000000000000000000000a7"  # sceneCode 16460
+# H1AB1 report while Forest runs after a Developer API scene command: code 100,
+# not Forest's library code 16461, so it must leave the state alone.
+API_STARTED_FRAME = "aa050464000000000000000000000000000000cf"
+# H1AB1 after a solid colour (red) in the app, and after music mode on the
+# light's own microphone.
+COLOR_FRAME = "aa051500000000000000000000000000000000ba"
+MUSIC_FRAME = "aa051305630500ff000000000000000000000020"
+
+LIBRARY = {
+    16460: (30493, 42613),  # Aurora
+    16461: (30494, 42614),  # Forest
+    1: (30522, 42642),  # Sunset (built in)
+}
+SCENES = [
+    {"name": "Aurora", "value": {"id": 30493, "paramId": 42613}},
+    {"name": "Forest", "value": {"id": 30494, "paramId": 42614}},
+    {"name": "Sunset", "value": {"id": 30522, "paramId": 42642}},
+]
+
+_POWER = GoveeCapability(type="devices.capabilities.on_off", instance="powerSwitch", parameters={})
+_SCENE = GoveeCapability(type=CAPABILITY_DYNAMIC_SCENE, instance=INSTANCE_SCENE, parameters={})
+
+CREDS = GoveeIotCredentials(
+    token="tok",
+    refresh_token="r",
+    account_topic="GA/x",
+    iot_cert="c",
+    iot_key="k",
+    iot_ca=None,
+    client_id="cid",
+    endpoint="ep",
+)
+
+
+def _frame(code: int, *, mode: int = 0x04) -> bytes:
+    body = bytes([0xAA, 0x05, mode, code & 0xFF, code >> 8]).ljust(19, b"\x00")
+    checksum = 0
+    for byte in body:
+        checksum ^= byte
+    return body + bytes([checksum])
+
+
+# --- library parsing and request -------------------------------------------------
+
+
+def _library_body(*scenes: dict[str, Any]) -> dict[str, Any]:
+    return {"status": 200, "data": {"categories": [{"scenes": list(scenes)}]}}
+
+
+def test_parse_codes_per_variant() -> None:
+    """should map every variant's sceneCode to (sceneId, scenceParamId)."""
+    body = _library_body(
+        {"sceneId": 30493, "lightEffects": [{"sceneCode": 16460, "scenceParamId": 42613}]},
+        {"sceneId": "7", "lightEffects": [{"sceneCode": "8", "scenceParamId": None}, {"sceneCode": 9}]},
+    )
+    assert _parse_light_effect_codes(body) == {16460: (30493, 42613), 8: (7, None), 9: (7, None)}
+
+
+def test_parse_skips_junk_and_keeps_first_claim() -> None:
+    """should skip malformed entries, code 0, and a code a later scene repeats."""
+    body = {
+        "data": {
+            "categories": [
+                "junk",
+                {"scenes": "bad"},
+                {
+                    "scenes": [
+                        None,
+                        {"sceneId": None, "lightEffects": [{"sceneCode": 1}]},
+                        {"sceneId": 5, "lightEffects": "bad"},
+                        {
+                            "sceneId": 6,
+                            "lightEffects": [None, {"sceneCode": 0}, {"sceneCode": True}, {"sceneCode": 2}],
+                        },
+                        {"sceneId": 7, "lightEffects": [{"sceneCode": 2}]},
+                    ]
+                },
+            ]
+        }
+    }
+    assert _parse_light_effect_codes(body) == {2: (6, None)}
+
+
+def test_parse_scene_level_code_as_fallback() -> None:
+    """should use a scene's own sceneCode only when no variant claimed it."""
+    body = _library_body(
+        {"sceneId": 1, "sceneCode": 11, "lightEffects": [{"sceneCode": 11, "scenceParamId": 101}]},
+        {"sceneId": 2, "sceneCode": 22, "lightEffects": [{"sceneCode": 0, "scenceParamId": 202}]},
+        {"sceneId": 3, "sceneCode": 33},
+        {"sceneId": 4, "sceneCode": 0, "lightEffects": [{"sceneCode": 0}]},
+    )
+    assert _parse_light_effect_codes(body) == {11: (1, 101), 22: (2, 202), 33: (3, None)}
+
+
+@pytest.mark.parametrize("data", [None, [], {"data": None}, {"data": {}}, {"data": {"categories": "x"}}])
+def test_parse_bad_shapes(data: Any) -> None:
+    """should return {} for bodies of the wrong shape."""
+    assert _parse_light_effect_codes(data) == {}
+
+
+@asynccontextmanager
+async def _cm(value: Any):  # type: ignore[no-untyped-def]
+    yield value
+
+
+def _response(status: int, body: Any = None, *, json_error: bool = False) -> MagicMock:
+    response = MagicMock()
+    response.status = status
+    if json_error:
+        response.json = AsyncMock(side_effect=ValueError("not json"))
+    else:
+        response.json = AsyncMock(return_value=body)
+    return response
+
+
+def _auth(response: MagicMock, captured: dict[str, Any] | None = None) -> GoveeAuthClient:
+    session = MagicMock(spec=aiohttp.ClientSession)
+
+    def _get(url: str, *, headers: dict[str, str] | None = None, params: Any = None, **_kw: Any):  # type: ignore[no-untyped-def]
+        if captured is not None:
+            captured.update(url=url, headers=headers, params=params)
+        return _cm(response)
+
+    session.get = _get
+    return GoveeAuthClient(session=session)
+
+
+async def test_request_shape() -> None:
+    """should GET the library URL for the SKU with Bearer headers."""
+    captured: dict[str, Any] = {}
+    body = _library_body({"sceneId": 30493, "lightEffects": [{"sceneCode": 16460, "scenceParamId": 42613}]})
+    client = _auth(_response(200, body), captured)
+
+    assert await client.fetch_light_effect_library(TOKEN, SKU) == {16460: (30493, 42613)}
+
+    assert captured["url"] == GOVEE_LIGHT_EFFECT_LIBRARY_URL
+    assert captured["params"] == {"sku": SKU}
+    assert captured["headers"]["Authorization"] == f"Bearer {TOKEN}"
+
+
+async def test_http_401_raises_auth_error() -> None:
+    """should raise GoveeAuthError on HTTP 401 so the BFF call can log in again."""
+    with pytest.raises(GoveeAuthError):
+        await _auth(_response(401, {"message": "expired"})).fetch_light_effect_library(TOKEN, SKU)
+
+
+async def test_http_500_raises_api_error_with_code() -> None:
+    """should raise GoveeApiError carrying the HTTP status."""
+    with pytest.raises(GoveeApiError) as err:
+        await _auth(_response(500, {"message": "down"})).fetch_light_effect_library(TOKEN, SKU)
+    assert err.value.code == 500
+
+
+async def test_non_json_body_raises_api_error() -> None:
+    """should raise GoveeApiError for a 200 body that is not JSON."""
+    with pytest.raises(GoveeApiError):
+        await _auth(_response(200, json_error=True)).fetch_light_effect_library(TOKEN, SKU)
+
+
+async def test_in_body_error_raises_api_error() -> None:
+    """should raise GoveeApiError for an error envelope under HTTP 200."""
+    with pytest.raises(GoveeApiError):
+        await _auth(_response(200, {"status": 500, "message": "boom"})).fetch_light_effect_library(TOKEN, SKU)
+
+
+# --- frame decoder and state ------------------------------------------------------
+
+
+class TestDecoder:
+    def test_golden_frames(self) -> None:
+        decode = GoveeDeviceState.mode_report_from_frames
+        assert decode([bytes.fromhex(AURORA_FRAME)]) == (0x04, 16460)
+        assert decode([bytes.fromhex(API_STARTED_FRAME)]) == (0x04, 100)
+        assert decode([bytes.fromhex(COLOR_FRAME)]) == (0x15, 0)
+        assert decode([bytes.fromhex(MUSIC_FRAME)]) == (0x13, 0x6305)
+
+    def test_first_mode_frame_wins_after_other_frames(self) -> None:
+        other = bytes.fromhex("aa11001e0f0f00ff320000000000000000000068")
+        assert GoveeDeviceState.mode_report_from_frames([other, _frame(1), _frame(2)]) == (0x04, 1)
+
+    def test_invalid_frames_ignored(self) -> None:
+        bad_sum = bytearray(_frame(5))
+        bad_sum[19] ^= 0xFF
+        frames = [bytes(bad_sum), _frame(5)[:19], _frame(5) + b"\x00", b"\xab" + _frame(5)[1:], b""]
+        assert GoveeDeviceState.mode_report_from_frames(frames) is None
+
+
+class TestClearReportedScene:
+    def test_clears_active_and_keeps_last(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        state.apply_reported_scene("30493", "Aurora", 42613)
+        assert state.clear_reported_scene() is True
+        assert (state.active_scene, state.active_scene_name, state.active_scene_param_id) == (None, None, None)
+        assert (state.last_scene_id, state.last_scene_name) == ("30493", "Aurora")
+
+    def test_nothing_to_clear(self) -> None:
+        assert GoveeDeviceState.create_empty(DEV).clear_reported_scene() is False
+
+    @pytest.mark.parametrize(
+        "field, value", [("active_scene", "1"), ("active_scene_name", "x"), ("active_scene_param_id", 2)]
+    )
+    def test_any_leftover_field_is_cleared(self, field: str, value: Any) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        setattr(state, field, value)
+        assert state.clear_reported_scene() is True
+        assert getattr(state, field) is None
+
+
+class TestApplyReportedScene:
+    def test_sets_scene_and_clears_other_modes(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        state.active_diy_scene = "9"
+        state.music_mode_enabled = True
+        state.music_mode_value = 3
+        state.music_mode_name = "Rolling"
+
+        assert state.apply_reported_scene("30493", "Aurora", 42613) is True
+
+        assert (state.active_scene, state.active_scene_name, state.active_scene_param_id) == ("30493", "Aurora", 42613)
+        assert (state.last_scene_id, state.last_scene_name, state.last_scene_param_id) == ("30493", "Aurora", 42613)
+        assert state.active_diy_scene is None
+        assert state.music_mode_enabled is False
+        assert state.music_mode_value is None
+        assert state.music_mode_name is None
+        assert state.last_optimistic_update is None
+
+    def test_unchanged_returns_false(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        state.apply_reported_scene("30493", "Aurora", 42613)
+        assert state.apply_reported_scene("30493", "Aurora", 42613) is False
+        assert state.apply_reported_scene("30493", None, 42613) is False
+        assert state.active_scene_name == "Aurora"
+
+    def test_name_learned_later_is_picked_up(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        state.apply_reported_scene("30493", None, 42613)
+        assert state.apply_reported_scene("30493", "Aurora", 42613) is True
+        assert state.active_scene_name == state.last_scene_name == "Aurora"
+
+    def test_new_scene_without_name_drops_old_name(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        state.apply_reported_scene("30493", "Aurora", 42613)
+        assert state.apply_reported_scene("7", None, None) is True
+        assert state.active_scene_name is None
+
+    def test_ends_dreamview(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        state.apply_reported_scene("30493", "Aurora", 42613)
+        state.dreamview_enabled = True
+        assert state.apply_reported_scene("30493", "Aurora", 42613) is True
+        assert state.dreamview_enabled is False
+
+    def test_other_variant_or_lingering_mode_is_a_change(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        state.apply_reported_scene("30493", "Aurora", 42613)
+        assert state.apply_reported_scene("30493", "Aurora", 1) is True
+        state.music_mode_enabled = True
+        assert state.apply_reported_scene("30493", "Aurora", 1) is True
+        state.active_diy_scene = "4"
+        assert state.apply_reported_scene("30493", "Aurora", 1) is True
+
+
+def test_cached_scenes_never_fetches() -> None:
+    cache = SceneCacheManager(MagicMock())
+    assert cache.cached_scenes(DEV) == []
+    cache._scene_cache[DEV] = (0.0, SCENES)
+    assert cache.cached_scenes(DEV) == SCENES
+
+
+# --- coordinator ------------------------------------------------------------------
+
+
+def _coordinator(iot: GoveeIotCredentials | None = CREDS) -> tuple[GoveeCoordinator, list[Any]]:
+    entry = MagicMock()
+    entry.entry_id = "scene_frames_entry"
+    entry.options = {}
+    entry.data = {}
+    pending: list[Any] = []
+    entry.async_create_background_task = lambda hass, coro, name=None, **kw: pending.append(coro)
+    coord = GoveeCoordinator(
+        hass=MagicMock(), config_entry=entry, api_client=MagicMock(), iot_credentials=iot, poll_interval=60
+    )
+    coord.async_set_updated_data = MagicMock()  # type: ignore[method-assign]
+    return coord, pending
+
+
+def _add(
+    coord: GoveeCoordinator,
+    device_id: str = DEV,
+    *,
+    sku: str = SKU,
+    caps: tuple[GoveeCapability, ...] = (_POWER, _SCENE),
+    is_group: bool = False,
+) -> GoveeDeviceState:
+    device = GoveeDevice(
+        device_id=device_id,
+        sku=sku,
+        name="Strip",
+        device_type="devices.types.light",
+        capabilities=caps,
+        is_group=is_group,
+    )
+    coord._devices[device_id] = device
+    state = GoveeDeviceState.create_empty(device_id)
+    state.power_state = True
+    coord._states[device_id] = state
+    coord._ensure_transport_health(device_id)
+    return state
+
+
+def _push(coord: GoveeCoordinator, frame: bytes | str, device_id: str = DEV) -> None:
+    hex_frame = frame if isinstance(frame, str) else frame.hex()
+    coord._on_mqtt_state_update(device_id, {"onOff": 1, "_op_frames": [hex_frame]})
+
+
+async def _drain(pending: list[Any]) -> None:
+    while pending:
+        await pending.pop(0)
+
+
+class TestCoordinatorWithLibrary:
+    def _ready(self) -> tuple[GoveeCoordinator, GoveeDeviceState]:
+        coord, _ = _coordinator()
+        state = _add(coord)
+        coord._scene_codes[SKU] = dict(LIBRARY)
+        coord._scene_cache._scene_cache[DEV] = (time.monotonic(), SCENES)
+        return coord, state
+
+    def test_app_started_scene_is_adopted(self) -> None:
+        coord, state = self._ready()
+        _push(coord, AURORA_FRAME)
+        assert (state.active_scene, state.active_scene_name, state.active_scene_param_id) == ("30493", "Aurora", 42613)
+        coord.async_set_updated_data.assert_called()
+
+    def test_api_started_code_leaves_scene_alone(self) -> None:
+        coord, state = self._ready()
+        state.active_scene, state.active_scene_name, state.active_scene_param_id = "30494", "Forest", 42614
+        _push(coord, API_STARTED_FRAME)
+        assert (state.active_scene, state.active_scene_name) == ("30494", "Forest")
+
+    @pytest.mark.parametrize("frame", [AURORA_FRAME, COLOR_FRAME])
+    def test_report_inside_optimistic_grace_is_ignored(self, frame: str) -> None:
+        coord, state = self._ready()
+        state.apply_optimistic_scene("30494", "Forest", 42614)
+        _push(coord, frame)
+        assert state.active_scene == "30494"
+
+    @pytest.mark.parametrize("frame", [COLOR_FRAME, MUSIC_FRAME])
+    def test_colour_or_music_report_clears_scene(self, frame: str) -> None:
+        coord, state = self._ready()
+        _push(coord, AURORA_FRAME)
+        coord.async_set_updated_data.reset_mock()
+        _push(coord, frame)
+        assert state.active_scene is None
+        assert state.last_scene_name == "Aurora"
+        coord.async_set_updated_data.assert_called()
+
+    def test_push_without_mode_report_changes_nothing(self) -> None:
+        coord, state = self._ready()
+        _push(coord, AURORA_FRAME)
+        coord._on_mqtt_state_update(DEV, {"onOff": 1})
+        _push(coord, "aa11001e0f0f00ff320000000000000000000068")
+        assert state.active_scene == "30493"
+
+    def test_unseen_mode_and_zero_scene_code_change_nothing(self) -> None:
+        coord, state = self._ready()
+        _push(coord, AURORA_FRAME)
+        _push(coord, _frame(0, mode=0x02))
+        _push(coord, _frame(0))
+        assert state.active_scene == "30493"
+
+    def test_colour_report_without_scene_is_quiet(self) -> None:
+        coord, state = self._ready()
+        state.power_state = True
+        _push(coord, COLOR_FRAME)
+        coord.async_set_updated_data.reset_mock()
+        _push(coord, COLOR_FRAME)
+        coord.async_set_updated_data.assert_not_called()
+
+    def test_lowercase_sku_uses_same_library(self) -> None:
+        coord, _ = _coordinator()
+        state = _add(coord, sku=SKU.lower())
+        coord._scene_codes[SKU] = dict(LIBRARY)
+        _push(coord, _frame(1))
+        assert state.active_scene == "30522"
+
+    def test_group_and_sceneless_devices_ignored(self) -> None:
+        coord, _ = _coordinator()
+        group = _add(coord, "1234", is_group=True)
+        plain = _add(coord, OTHER, caps=(_POWER,))
+        coord._scene_codes[SKU] = dict(LIBRARY)
+        _push(coord, AURORA_FRAME, "1234")
+        _push(coord, AURORA_FRAME, OTHER)
+        assert group.active_scene is None
+        assert plain.active_scene is None
+        assert coord._pending_scene_codes == {}
+
+
+class TestSceneName:
+    def _coord(self, scenes: list[dict[str, Any]]) -> GoveeCoordinator:
+        coord, _ = _coordinator()
+        coord._scene_cache._scene_cache[DEV] = (time.monotonic(), scenes)
+        return coord
+
+    def test_exact_param_match_beats_first_with_id(self) -> None:
+        coord = self._coord(
+            [{"name": "A1", "value": {"id": 1, "paramId": 10}}, {"name": "A2", "value": {"id": 1, "paramId": 11}}]
+        )
+        assert coord._scene_name(DEV, 1, 11) == "A2"
+
+    def test_falls_back_to_first_with_id(self) -> None:
+        coord = self._coord(
+            [{"name": "A1", "value": {"id": 1, "paramId": 10}}, {"name": "A2", "value": {"id": 1, "paramId": 11}}]
+        )
+        assert coord._scene_name(DEV, 1, 99) == "A1"
+
+    def test_skips_malformed_and_unknown(self) -> None:
+        coord = self._coord(
+            [{"name": "x", "value": 5}, {"name": None, "value": {"id": 1, "paramId": 10}}, {"value": {"id": 2}}]
+        )
+        assert coord._scene_name(DEV, 1, 10) is None
+        assert coord._scene_name(DEV, 3, None) is None
+        assert coord._scene_name(OTHER, 1, 10) is None
+
+
+class TestLibraryFetch:
+    async def test_first_report_fetches_once_then_applies(self) -> None:
+        coord, pending = _coordinator()
+        state = _add(coord)
+        coord._scene_cache._scene_cache[DEV] = (time.monotonic(), SCENES)
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+
+        _push(coord, AURORA_FRAME)
+        _push(coord, _frame(1))
+        assert state.active_scene is None
+        assert len(pending) == 1
+
+        await _drain(pending)
+
+        assert coord._async_bff_call.await_count == 1
+        assert (state.active_scene, state.active_scene_name) == ("30522", "Sunset")
+        assert coord._pending_scene_codes == {}
+        coord.async_set_updated_data.assert_called()
+
+        _push(coord, AURORA_FRAME)
+        assert pending == []
+        assert state.active_scene_name == "Aurora"
+
+    async def test_later_colour_report_drops_waiting_code(self) -> None:
+        coord, pending = _coordinator()
+        state = _add(coord)
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+        _push(coord, AURORA_FRAME)
+        _push(coord, COLOR_FRAME)
+        assert coord._pending_scene_codes == {}
+        await _drain(pending)
+        assert state.active_scene is None
+
+    async def test_fetch_operation_calls_library_endpoint(self) -> None:
+        coord, pending = _coordinator()
+        _add(coord)
+        coord._async_bff_call = AsyncMock(return_value={})  # type: ignore[method-assign]
+        _push(coord, AURORA_FRAME)
+        await _drain(pending)
+
+        operation = coord._async_bff_call.await_args.args[0]
+        auth = MagicMock()
+        auth.fetch_light_effect_library = AsyncMock(return_value={1: (2, 3)})
+        assert await operation(auth, "tok") == {1: (2, 3)}
+        auth.fetch_light_effect_library.assert_awaited_once_with("tok", SKU)
+
+    async def test_pending_code_of_other_sku_or_removed_device_kept_or_dropped(self) -> None:
+        coord, pending = _coordinator()
+        state = _add(coord)
+        other = _add(coord, OTHER, sku="H6199")
+        coord._pending_scene_codes = {OTHER: 7, "GONE": 1, DEV: 16460}
+        coord._scene_code_fetches.add(SKU)
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+
+        await coord._async_fetch_scene_codes(SKU)
+
+        assert state.active_scene == "30493"
+        assert other.active_scene is None
+        assert coord._pending_scene_codes == {OTHER: 7, "GONE": 1}
+        assert pending == []
+
+    async def test_pending_code_inside_grace_or_without_state_not_applied(self) -> None:
+        coord, _ = _coordinator()
+        state = _add(coord)
+        _add(coord, OTHER)
+        del coord._states[OTHER]
+        state.apply_optimistic_scene("30494", "Forest", 42614)
+        coord._pending_scene_codes = {DEV: 16460, OTHER: 1}
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+
+        await coord._async_fetch_scene_codes(SKU)
+
+        assert state.active_scene == "30494"
+        assert coord._pending_scene_codes == {}
+        coord.async_set_updated_data.assert_not_called()
+
+    async def test_unknown_pending_code_changes_nothing(self) -> None:
+        coord, _ = _coordinator()
+        state = _add(coord)
+        coord._pending_scene_codes = {DEV: 100}
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+
+        await coord._async_fetch_scene_codes(SKU)
+
+        assert state.active_scene is None
+        coord.async_set_updated_data.assert_not_called()
+
+    async def test_no_login_allows_a_later_try(self) -> None:
+        coord, pending = _coordinator()
+        _add(coord)
+        coord._async_bff_call = AsyncMock(return_value=None)  # type: ignore[method-assign]
+        _push(coord, AURORA_FRAME)
+        await _drain(pending)
+        assert SKU not in coord._scene_codes
+        _push(coord, AURORA_FRAME)
+        assert len(pending) == 1
+        await _drain(pending)
+
+    async def test_failure_is_swallowed_and_retried_after_delay(self) -> None:
+        coord, pending = _coordinator()
+        state = _add(coord)
+        coord._async_bff_call = AsyncMock(side_effect=GoveeApiError("down"))  # type: ignore[method-assign]
+        _push(coord, AURORA_FRAME)
+        await _drain(pending)
+        assert SKU not in coord._scene_codes
+        assert coord._scene_code_retry_at[SKU] > time.monotonic() + 500
+
+        _push(coord, AURORA_FRAME)
+        assert pending == []
+
+        coord._scene_code_retry_at[SKU] = time.monotonic() - 1
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+        _push(coord, AURORA_FRAME)
+        await _drain(pending)
+        assert state.active_scene == "30493"
+
+    async def test_ha_command_drops_waiting_report(self) -> None:
+        coord, pending = _coordinator()
+        state = _add(coord)
+        coord._command_confirmer = None
+        coord._async_control_tracking_segments = AsyncMock(return_value=True)  # type: ignore[method-assign]
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+        _push(coord, AURORA_FRAME)
+        assert coord._pending_scene_codes == {DEV: 16460}
+
+        assert await coord.async_control_device(DEV, PowerCommand(power_on=True)) is True
+
+        assert coord._pending_scene_codes == {}
+        await _drain(pending)
+        assert state.active_scene is None
+
+    def test_no_credentials_or_shutdown_schedules_nothing(self) -> None:
+        coord, pending = _coordinator(None)
+        _add(coord)
+        _push(coord, AURORA_FRAME)
+        assert pending == []
+        assert coord._pending_scene_codes == {DEV: 16460}
+
+        coord, pending = _coordinator()
+        _add(coord)
+        coord._shut_down = True
+        _push(coord, AURORA_FRAME)
+        assert pending == []

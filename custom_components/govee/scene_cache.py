@@ -131,6 +131,11 @@ class SceneCacheManager:
         """Return number of devices with cached DIY scenes."""
         return len(self._diy_scene_cache)
 
+    def cached_scenes(self, device_id: str) -> list[dict[str, Any]]:
+        """Return the scenes cached for a device, whatever their age, without fetching."""
+        entry = self._scene_cache.get(device_id)
+        return entry[1] if entry else []
+
     def diy_fetch_result(self, device_id: str) -> dict[str, Any] | None:
         """Return the last DIY scene fetch outcome for a device, or None if never fetched.
 

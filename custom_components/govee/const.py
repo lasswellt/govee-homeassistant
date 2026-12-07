@@ -536,6 +536,11 @@ MQTT_STATUS_QUERY_EXCLUDED_SKUS: Final = frozenset({"H5110", "H5220", "H5111", "
 # confirmations clear the window early.
 OPTIMISTIC_GRACE_CAP_SECONDS: Final = 15
 
+# After a failed scene-library fetch (the sceneCode -> scene lookup behind
+# scene reports in ``aa 05 04`` frames), wait this long before a reported
+# scene may ask for the SKU's library again.
+SCENE_LIBRARY_RETRY_SECONDS: Final = 600
+
 # How often (seconds) the coordinator re-checks the Govee account device list to
 # pick up devices added after startup (issue #101). Throttled well above the
 # poll interval to respect the 100/min, 10k/day API rate limits — a new device

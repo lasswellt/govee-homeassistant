@@ -190,6 +190,14 @@ class ProbeReading:
     ambient_min: float | None = None
 
 
+# Modes in a light's ``aa 05 <mode>`` report (BLE mode frame, pushed over AWS IoT).
+MODE_REPORT_SCENE = 0x04
+# Modes seen on an H1AB1 that mean no scene runs: 0x13 music (the light's own
+# microphone) and 0x15 colour (also what phone-microphone music reports, as the
+# app streams colours). Other modes are left alone until seen on real devices.
+MODE_REPORTS_WITHOUT_SCENE = frozenset({0x13, 0x15})
+
+
 @dataclass
 class GoveeDeviceState:
     """Mutable device state updated from API or MQTT.
@@ -732,6 +740,87 @@ class GoveeDeviceState:
             self.dreamview_enabled = enabled
             return changed
         return False
+
+    @staticmethod
+    def mode_report_from_frames(frames: Iterable[bytes]) -> tuple[int, int] | None:
+        """The ``(mode, scene_code)`` of a light's ``aa 05 <mode>`` mode report, or None.
+
+        For mode ``04`` (:data:`MODE_REPORT_SCENE`) bytes 3-4 carry the running
+        scene's ``sceneCode`` little-endian, the code the SKU's scene library
+        lists for it. The light reports it for a scene started anywhere,
+        including the Govee app, which the Developer API never shows. For other
+        modes the second value is meaningless. Only a full 20-byte frame with a
+        valid XOR checksum counts.
+
+        Args:
+            frames: Decoded (not base64) frames from ``op.command``.
+
+        Returns:
+            The first valid report's mode and scene code, or None.
+        """
+        for raw in frames:
+            if len(raw) != 20 or raw[0] != 0xAA or raw[1] != 0x05:
+                continue
+            checksum = 0
+            for byte in raw[:19]:
+                checksum ^= byte
+            if checksum != raw[19]:
+                continue
+            return raw[2], raw[3] | (raw[4] << 8)
+        return None
+
+    def clear_reported_scene(self) -> bool:
+        """Drop the active scene because the light reports another mode; True if it changed.
+
+        ``last_scene_*`` stays so the scene can still be restored later, and
+        colour is untouched (the light's own colour report follows).
+        """
+        if self.active_scene is None and self.active_scene_name is None and self.active_scene_param_id is None:
+            return False
+        self.active_scene = None
+        self.active_scene_name = None
+        self.active_scene_param_id = None
+        return True
+
+    def apply_reported_scene(self, scene_id: str, scene_name: str | None, param_id: int | None) -> bool:
+        """Adopt the scene the light itself reports as running.
+
+        Unlike :meth:`apply_optimistic_scene` this is a confirmed value, so it
+        stamps no optimistic window and keeps colour untouched. Scenes, DIY
+        scenes, Music Mode and DreamView are mutually exclusive, so a reported
+        scene ends the other three. A name the scene catalog learned since an
+        earlier report of the same scene is picked up.
+
+        Args:
+            scene_id: Developer API scene id, as a string like ``active_scene``.
+            scene_name: Display name, when the scene catalog knows it.
+            param_id: Developer API ``paramId`` of the reported variant.
+
+        Returns:
+            True if any scene or mode field changed.
+        """
+        name = scene_name or (self.active_scene_name if self.active_scene == scene_id else None)
+        if (
+            self.active_scene == scene_id
+            and self.active_scene_param_id == param_id
+            and self.active_scene_name == name
+            and not self.active_diy_scene
+            and not self.music_mode_enabled
+            and not self.dreamview_enabled
+        ):
+            return False
+        self.active_scene = scene_id
+        self.active_scene_name = name
+        self.active_scene_param_id = param_id
+        self.last_scene_id = scene_id
+        self.last_scene_name = name
+        self.last_scene_param_id = param_id
+        self.active_diy_scene = None
+        self.music_mode_enabled = False
+        self.music_mode_value = None
+        self.music_mode_name = None
+        self.dreamview_enabled = False
+        return True
 
     def update_ceiling_fan_from_frames(self, frames: Iterable[bytes]) -> bool:
         """Apply the status frames a ceiling-fan combo carries in its AWS push.
