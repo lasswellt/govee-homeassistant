@@ -585,6 +585,10 @@ async def async_get_config_entry_diagnostics(
             "enabled": coordinator.one_clicks_enabled,
             "one_click_count": len(coordinator.one_clicks),
             "one_click_skipped": coordinator.one_click_skipped,
+            # How each id was built (#328): "fallback" counts Tap-to-Runs whose
+            # groupId/presetId pair was missing or shared with another one.
+            "id_from_preset": sum(1 for i in coordinator.one_clicks if not i.startswith("oc_")),
+            "id_fallback": sum(1 for i in coordinator.one_clicks if i.startswith("oc_")),
         },
         **_runtime_diag(coordinator),
     }

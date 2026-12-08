@@ -270,6 +270,15 @@
       "govee_nightlight_scene_select": {
         "name": "Night light scene"
       },
+      "govee_dreamview_sync_mode": {
+        "name": "DreamView sync mode",
+        "state": {
+          "part_movie": "Part, movie",
+          "part_game": "Part, game",
+          "all_movie": "All, movie",
+          "all_game": "All, game"
+        }
+      },
       "kettle_brew_mode": {
         "name": "Brew mode",
         "state": {

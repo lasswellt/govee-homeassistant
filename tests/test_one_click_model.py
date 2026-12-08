@@ -33,7 +33,7 @@ BODY = {
                     {"presetId": 13, "name": "BLE", "iotRules": [{"deviceObj": {}, "rule": [{"blueMsg": "x"}]}]},
                     {"presetId": 14, "name": "Rules only", "execRules": [{"a": 1}], "iotRules": []},
                     "garbage",
-                    {"presetId": 11, "name": "Movie again", "iotRules": [_step("GD/a", MSG_A)]},
+                    {"presetId": 11, "name": "Movie", "iotRules": [_step("GD/a", MSG_A), _step("GD/b", MSG_B)]},
                     {"name": "No preset", "iotRules": [_step("GD/c", MSG_A)]},
                 ],
             },
@@ -47,7 +47,7 @@ BODY = {
 def test_parse_full_body() -> None:
     result = parse_one_clicks(BODY)
     assert [oc.name for oc in result.one_clicks] == ["Movie", "Dict", "No preset"]
-    assert result.skipped == 4
+    assert result.skipped == 4  # BLE, rules only, garbage, exact repeat of Movie
     movie = result.one_clicks[0]
     assert movie.id == "7_11"
     assert movie.group_name == "Evening"
@@ -118,3 +118,70 @@ def test_malformed_steps_are_dropped() -> None:
     assert step.payload == MSG_B
     assert step.sku is None and step.device is None
     assert result.skipped == 2
+
+
+def _shared_preset_body(*entries: tuple[str, str]) -> dict:
+    """Every Tap-to-Run under the same groupId and presetId, as on the #328 account."""
+    return {
+        "data": {
+            "components": [
+                {
+                    "groupId": 5,
+                    "groupName": "Home",
+                    "oneClicks": [
+                        {"presetId": 0, "name": name, "iotRules": [_step(topic, MSG_A)]} for name, topic in entries
+                    ],
+                }
+            ]
+        }
+    }
+
+
+def test_shared_preset_id_keeps_every_one_click() -> None:
+    # #328 / #288: four Tap-to-Runs reported "1 parsed, 3 skipped". Different
+    # Tap-to-Runs sharing an id pair all survive, each with its own id.
+    body = _shared_preset_body(("Alle_Herbst2", "GD/a"), ("Test_HA", "GD/b"), ("Test_HA2", "GD/c"), ("Night", "GD/d"))
+    result = parse_one_clicks(body)
+    assert [oc.name for oc in result.one_clicks] == ["Alle_Herbst2", "Test_HA", "Test_HA2", "Night"]
+    assert result.skipped == 0
+    ids = [oc.id for oc in result.one_clicks]
+    assert len(set(ids)) == 4
+    assert all(i.startswith("oc_") for i in ids)
+    # Ids depend on content, not on list order.
+    reordered = _shared_preset_body(
+        ("Night", "GD/d"), ("Test_HA2", "GD/c"), ("Test_HA", "GD/b"), ("Alle_Herbst2", "GD/a")
+    )
+    assert {oc.name: oc.id for oc in parse_one_clicks(reordered).one_clicks} == {
+        oc.name: oc.id for oc in result.one_clicks
+    }
+
+
+def test_shared_preset_id_and_name_split_by_steps() -> None:
+    body = _shared_preset_body(("Copy", "GD/a"), ("Copy", "GD/b"))
+    result = parse_one_clicks(body)
+    assert [oc.name for oc in result.one_clicks] == ["Copy", "Copy"]
+    assert result.one_clicks[0].id != result.one_clicks[1].id
+    assert result.skipped == 0
+
+
+def test_same_content_under_two_preset_ids_kept_once() -> None:
+    # Identical group, name and steps under colliding preset pairs collapse to one scene.
+    body = {
+        "data": {
+            "components": [
+                {
+                    "groupId": 5,
+                    "groupName": "Home",
+                    "oneClicks": [
+                        {"presetId": 1, "name": "A", "iotRules": [_step("GD/a", MSG_A)]},
+                        {"presetId": 1, "name": "A", "iotRules": [_step("GD/b", MSG_A)]},
+                        {"presetId": 2, "name": "A", "iotRules": [_step("GD/a", MSG_A)]},
+                        {"presetId": 2, "name": "B", "iotRules": [_step("GD/a", MSG_A)]},
+                    ],
+                }
+            ]
+        }
+    }
+    result = parse_one_clicks(body)
+    assert [oc.name for oc in result.one_clicks] == ["A", "A", "B"]
+    assert result.skipped == 1

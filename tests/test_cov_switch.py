@@ -342,7 +342,7 @@ class TestH6099FrameDreamView:
 
         assert await coord.async_send_dreamview(dev.device_id, True) is True
         assert _sent(coord) == []
-        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(dev.device_id, "H6099")
+        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(dev.device_id, "H6099", None)
         assert state.dreamview_enabled is True
 
         state.last_color = RGBColor(10, 20, 30)

@@ -1135,6 +1135,22 @@ class TestRestDisableMusicMode:
         assert state.music_mode_enabled is False
 
     @pytest.mark.asyncio
+    async def test_exit_brightness_skips_the_local_transports(self):
+        # A LAN write of the current brightness confirms on read-back while the
+        # lamp stays in music mode, so the exit write goes to the cloud API only.
+        coord = _coordinator()
+        state = _add(coord, _device())
+        state.brightness = 60
+        state.music_mode_enabled = True
+        coord.async_control_device = AsyncMock(return_value=True)
+
+        assert await coord._rest_disable_music_mode(DEV) is True
+
+        coord.async_control_device.assert_not_awaited()
+        assert _sent(coord) == [BrightnessCommand(brightness=60)]
+        assert state.music_mode_enabled is False
+
+    @pytest.mark.asyncio
     async def test_rejected_brightness_keeps_music_mode_flagged(self):
         coord = _coordinator()
         state = _add(coord, _device())
@@ -1206,7 +1222,7 @@ class TestDreamview:
         assert await coord.async_send_dreamview(DEV, True) is True
 
         assert _sent(coord) == []
-        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H66A0")
+        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H66A0", None)
         assert state.dreamview_enabled is True
 
     @pytest.mark.asyncio
@@ -1261,7 +1277,7 @@ class TestDreamview:
 
         assert await coord.async_send_dreamview(DEV, True) is True
 
-        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H6072")
+        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H6072", None)
         assert state.dreamview_enabled is True
 
 
