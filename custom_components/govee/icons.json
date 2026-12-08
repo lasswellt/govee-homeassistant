@@ -113,6 +113,13 @@
       }
     },
     "select": {
+      "govee_bubble_direction": {
+        "default": "mdi:swap-vertical",
+        "state": {
+          "rising": "mdi:arrow-up",
+          "sinking": "mdi:arrow-down"
+        }
+      },
       "govee_scene_select": {
         "default": "mdi:palette"
       },

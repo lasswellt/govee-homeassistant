@@ -17,6 +17,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import (
+    BUBBLE_DIRECTIONS,
+    PTREAL_ONLY_SEGMENT_SKUS,
+    SUFFIX_BUBBLE_DIRECTION,
     CONF_ENABLE_DIY_SCENES,
     CONF_ENABLE_H6104_BLE,
     DEFAULT_ENABLE_H6104_BLE,
@@ -118,6 +121,10 @@ async def async_setup_entry(
     )
 
     for device in coordinator.devices.values():
+        # Bubble direction of the H1811 projector, set with its light uploads.
+        if device.sku.upper() in PTREAL_ONLY_SEGMENT_SKUS and device.supports_segments:
+            entities.append(GoveeBubbleDirectionSelectEntity(coordinator, device))
+
         if (
             device.sku == "H6104"
             and not device.is_group
@@ -304,6 +311,42 @@ async def async_setup_entry(
 
     async_add_entities(entities)
     _LOGGER.debug("Set up %d Govee scene select entities", len(entities))
+
+
+class GoveeBubbleDirectionSelectEntity(_GoveeSelectBase):
+    """Whether the H1811 projector's bubbles rise or sink.
+
+    Unavailable until the projector reports a direction, which only firmware
+    1.00.07 and later does.
+    """
+
+    _attr_translation_key = "govee_bubble_direction"
+    _attr_options = list(BUBBLE_DIRECTIONS)
+
+    def __init__(self, coordinator: GoveeCoordinator, device: GoveeDevice) -> None:
+        """Initialize the bubble direction select."""
+        super().__init__(coordinator, device)
+        self._attr_unique_id = f"{device.device_id}{SUFFIX_BUBBLE_DIRECTION}"
+
+    @property
+    def available(self) -> bool:
+        """Available once a direction is known."""
+        return super().available and self.current_option is not None
+
+    @property
+    def current_option(self) -> str | None:
+        """Return the reported or last chosen direction."""
+        state = self.coordinator.get_state(self._device_id)
+        value = None if state is None else state.bubble_direction
+        return next((name for name, byte in BUBBLE_DIRECTIONS.items() if byte == value), None)
+
+    async def async_select_option(self, option: str) -> None:
+        """Set the direction."""
+        if option not in BUBBLE_DIRECTIONS:
+            raise self._unknown_option(option)
+        if not await self.coordinator.async_set_bubble_direction(self._device_id, BUBBLE_DIRECTIONS[option]):
+            raise self._command_failed()
+        self.async_write_ha_state()
 
 
 class _GoveeSceneListSelectBase(_GoveeSelectBase):

@@ -7,10 +7,11 @@ import base64
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.govee import light as light_platform
 from custom_components.govee import number as number_platform
+from custom_components.govee import select as select_platform
 from custom_components.govee.api.ble_packet import build_packet, calculate_checksum
 from custom_components.govee.api.projector import build_projector_frames, parse_projector_status
 from custom_components.govee.models import (
@@ -25,6 +26,7 @@ from custom_components.govee.models import (
 from custom_components.govee.models.commands import SnapshotCommand
 from custom_components.govee.models.state import ProjectorLight
 from custom_components.govee.number import GoveeBubbleFlowNumber
+from custom_components.govee.select import GoveeBubbleDirectionSelectEntity
 from custom_components.govee.platforms.segment import GoveeProjectorLightEntity, GoveeSegmentEntity
 from tests.test_cov_coordinator_control import CREDS, DEV, _coordinator
 
@@ -110,21 +112,22 @@ def test_builder_says_what_the_app_said(captured):
     built = build_projector_frames(lights, flow)
 
     assert _decode_upload(built) == (lights, flow)
-    assert [len(built), built[0], built[-1]] == [len(captured), captured[0], captured[-1]]
+    # The captures predate the direction byte, so only the settings frame's start matches.
+    assert [len(built), built[0][:6], built[-1]] == [len(captured), captured[0][:6], captured[-1]]
 
 
 # The builder's own bytes for the two captured uploads. It orders the records
 # differently from the app, so these pin the output against accidental change.
 BUILT_UPLOADS = [
     _frames(
-        "33050c0101320100000000000000000000000009",
+        "33050c0101320101000000000000000000000008",
         "a300010340050001ff00000000040000ff0102e2",
         "a3010304000100ff00050105640001020305013a",
         "a3ff011004000000000000000000000000000049",
         "33050c000000000000000000000000000000003a",
     ),
     _frames(
-        "33050c010114010000000000000000000000002f",
+        "33050c010114010100000000000000000000002e",
         "a3000104400b0001ff0000000001ffff00010013",
         "a3010100ff0002000100ffff0300010000ff04a6",
         "a3020001ff01ff05010264000501015a0101019d",
@@ -155,7 +158,7 @@ def test_builder_decodes_the_second_capture_as_set_in_the_app():
 
 
 def test_status_frames_give_lights_and_flow():
-    lights, flow = parse_projector_status(STATUS)
+    lights, flow, direction = parse_projector_status(STATUS)
 
     assert flow == 50
     assert lights == _decode_upload(APP_UPLOADS[0])[0]
@@ -166,7 +169,7 @@ def test_status_ignores_other_and_damaged_frames():
     scene_mode = build_packet([0xAA, 0x05, 0x04, 0x01, 0x32])
     out_of_range = build_packet([0xAA, 0xA5, 0x01, 200])
 
-    lights, flow = parse_projector_status([damaged, scene_mode, STATUS[0][:10], out_of_range])
+    lights, flow, direction = parse_projector_status([damaged, scene_mode, STATUS[0][:10], out_of_range])
 
     assert flow is None
     assert 0 not in lights
@@ -651,3 +654,116 @@ async def test_the_upload_and_power_tasks_belong_to_the_config_entry():
 
     names = [call.kwargs["name"] for call in coord._config_entry.async_create_background_task.call_args_list]
     assert {f"govee_projector_power_{DEV}", f"govee_projector_upload_{DEV}"} <= set(names)
+
+
+# The clockwise (sinking) upload confirmed on firmware 1.00.07, and the status
+# the projector reported there with that direction set.
+SINKING_UPLOAD = _frames(
+    "33050c010114000100000000000000000000002f",
+    "a3000104400b0001ff0000000001ffff00010013",
+    "a3010100ff0002000100ffff0300010000ff04a6",
+    "a3020001ff01ff05010264000501015a0101019d",
+    "a3ff50020101460301013c040000000000000073",
+    "33050c000000000000000000000000000000003a",
+)
+SINKING_STATUS = "aa050c01140001000000000000000000000000b7"
+
+
+def test_builder_matches_the_upload_confirmed_on_the_new_firmware():
+    lights, flow = _decode_upload(SINKING_UPLOAD)
+
+    assert build_projector_frames(lights, flow, 0) == SINKING_UPLOAD
+
+
+@pytest.mark.parametrize(
+    ("frame", "flow", "direction"),
+    [
+        (SINKING_STATUS, 20, 0),
+        (build_packet([0xAA, 0x05, 0x0C, 0x01, 0x14, 0x01, 0x01]).hex(), 20, 1),
+        # Firmware without a direction byte: "<flow> 01 00".
+        (STATUS[2].hex(), 50, None),
+    ],
+)
+def test_status_direction(frame, flow, direction):
+    assert parse_projector_status([bytes.fromhex(frame)]) == ({}, flow, direction)
+
+
+def _header(coord):
+    return base64.b64decode(coord._ble_manager.async_send_ble_packet.await_args.args[2][0])
+
+
+@pytest.mark.asyncio
+async def test_a_light_write_keeps_the_reported_direction():
+    coord = await _ready()
+    coord._on_mqtt_state_update(DEV, {"_op_frames": [SINKING_STATUS]})
+
+    await coord.async_control_device(DEV, SegmentBrightnessCommand(segment_indices=(0,), brightness=5))
+
+    assert _header(coord)[:8].hex() == "33050c0101140001"
+    assert coord._states[DEV].bubble_direction == 0
+
+
+@pytest.mark.asyncio
+async def test_an_unreported_direction_is_sent_as_rising_and_stays_unknown():
+    coord = await _ready()
+
+    await coord.async_control_device(DEV, SegmentBrightnessCommand(segment_indices=(0,), brightness=5))
+
+    assert _header(coord)[:8].hex() == "33050c0101320101"
+    assert coord._states[DEV].bubble_direction is None
+
+
+@pytest.mark.asyncio
+async def test_setting_the_direction_keeps_the_lights_and_flow():
+    coord = await _ready()
+    before = dict(coord._states[DEV].projector_lights)
+
+    assert await coord.async_set_bubble_direction(DEV, 0) is True
+
+    assert _sent(coord) == (before, 50)
+    assert _header(coord)[6] == 0
+    assert coord._states[DEV].bubble_direction == 0
+
+
+@pytest.mark.asyncio
+async def test_the_cloud_poll_keeps_the_direction():
+    coord = await _ready()
+    coord._states[DEV].bubble_direction = 0
+    coord._api_client.get_device_state = AsyncMock(return_value=GoveeDeviceState.create_empty(DEV))
+
+    polled = await coord._fetch_device_state(DEV, coord.devices[DEV])
+
+    assert polled.bubble_direction == 0
+
+
+@pytest.mark.asyncio
+async def test_direction_refused_for_other_devices():
+    coord = await _discover(CREDS, sku="H6072")
+
+    assert await coord.async_set_bubble_direction(DEV, 0) is False
+    assert await coord.async_set_bubble_direction("unknown", 0) is False
+
+
+@pytest.mark.asyncio
+async def test_the_direction_select():
+    coord = await _ready()
+    entry = MagicMock(runtime_data=coord, options={})
+    added: list = []
+    await select_platform.async_setup_entry(MagicMock(), entry, added.extend)
+    (select,) = [entity for entity in added if isinstance(entity, GoveeBubbleDirectionSelectEntity)]
+    select.async_write_ha_state = MagicMock()
+
+    assert select.options == ["rising", "sinking"]
+    assert (select.current_option, select.available) == (None, False)
+
+    coord._on_mqtt_state_update(DEV, {"_op_frames": [SINKING_STATUS]})
+    assert select.current_option == "sinking"
+
+    await select.async_select_option("rising")
+    assert (select.current_option, _header(coord)[6]) == ("rising", 1)
+
+    with pytest.raises(ServiceValidationError):
+        await select.async_select_option("sideways")
+    with patch.object(coord, "async_set_bubble_direction", AsyncMock(return_value=False)):
+        with pytest.raises(HomeAssistantError):
+            await select.async_select_option("sinking")

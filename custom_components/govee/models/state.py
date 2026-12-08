@@ -222,6 +222,7 @@ class GoveeDeviceState:
     # AWS IoT status frames and accepted writes. Empty/None until known.
     projector_lights: dict[int, ProjectorLight] = field(default_factory=dict)
     bubble_flow: int | None = None
+    bubble_direction: int | None = None  # 1 rising, 0 sinking (firmware 1.00.07+)
     diy_style: str | None = None  # DIY animation style (Fade, Jumping, etc.)
     diy_style_value: int | None = None  # DIY animation style numeric value (0-4)
     music_mode_enabled: bool | None = None  # Music mode on/off state (legacy BLE)

@@ -44,7 +44,7 @@ from .api import (
 from .api.auth import GoveeAuthClient, _derive_client_id, is_connection_error
 from .api.ble_status import H6104Report
 from .api.openapi_events import GoveeOpenApiEventClient
-from .api.projector import build_projector_frames, parse_projector_status
+from .api.projector import DIRECTION_RISING, build_projector_frames, parse_projector_status
 from .ble_passthrough import BlePassthroughManager
 from .command_confirm import CommandConfirmer, PendingConfirm
 from .kettle.manager import KettleManager
@@ -272,6 +272,7 @@ class _ProjectorBatch:
     task: asyncio.Task[None] | None = None
     changes: dict[int, dict[str, Any]] = dataclasses.field(default_factory=dict)
     flow: int | None = None
+    direction: int | None = None
     commands: list[DeviceCommand] = dataclasses.field(default_factory=list)
 
 
@@ -4265,10 +4266,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # The H1811 projector reports each light and the bubble flow rate only
         # in frames (#326).
         if device is not None and device.sku.upper() in PTREAL_ONLY_SEGMENT_SKUS:
-            lights, flow = parse_projector_status(self._op_frames_from(state_data))
+            lights, flow, direction = parse_projector_status(self._op_frames_from(state_data))
             state.projector_lights = {**state.projector_lights, **lights}
             if flow is not None:
                 state.bubble_flow = flow
+            if direction is not None:
+                state.bubble_direction = direction
         # Ceiling lights (H1252 #223, H60A6) report main panel / ring on-off
         # only in an ``aa 30`` frame.
         if device is not None and device.sku.upper() in LIGHT_ZONE_FRAME_SKUS:
@@ -5397,6 +5400,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 # H1811 lights and flow come only from push frames (#326).
                 state.projector_lights = existing_state.projector_lights
                 state.bubble_flow = existing_state.bubble_flow
+                state.bubble_direction = existing_state.bubble_direction
 
                 # Heater state: keep the last known value only when the poll
                 # omits it (the API doesn't reliably return these); a polled
@@ -6302,6 +6306,28 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self.async_set_updated_data(self._states)
         return True
 
+    async def async_set_bubble_direction(self, device_id: str, direction: int) -> bool:
+        """Set the bubble direction of an H1811 projector (firmware 1.00.07+).
+
+        Args:
+            device_id: Device identifier.
+            direction: 1 rising, 0 sinking.
+
+        Returns:
+            False for a device without a bubble direction, else True once sent.
+
+        Raises:
+            HomeAssistantError: As for a per-light write.
+        """
+        device = self._devices.get(device_id)
+        if device is None or device.sku.upper() not in PTREAL_ONLY_SEGMENT_SKUS:
+            return False
+        # The record is for diagnostics only: this command never goes to REST.
+        record = RangeCommand(range_instance="bubbleDirection", value=direction)
+        await self._async_upload_projector(device_id, device, record, (), {}, direction=direction)
+        self.async_set_updated_data(self._states)
+        return True
+
     async def _async_upload_projector(
         self,
         device_id: str,
@@ -6311,6 +6337,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         changes: dict[str, Any],
         *,
         flow: int | None = None,
+        direction: int | None = None,
     ) -> None:
         """Add a change to the device's next upload and wait for it to go out.
 
@@ -6333,6 +6360,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             batch.changes.setdefault(index, {}).update(changes)
         if flow is not None:
             batch.flow = flow
+        if direction is not None:
+            batch.direction = direction
         batch.commands.append(command)
         assert batch.task is not None
         # One caller being cancelled must not drop the others' changes.
@@ -6357,7 +6386,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             del self._projector_batches[device_id]
             sent = False
             if self._ble_manager.available:
-                if not await self._async_wait_for_projector_lights(device_id, count, need_flow=batch.flow is None):
+                # Flow and direction arrive in the same report.
+                need_settings = batch.flow is None or batch.direction is None
+                if not await self._async_wait_for_projector_lights(device_id, count, need_settings=need_settings):
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
                         translation_key="projector_state_unknown",
@@ -6381,7 +6412,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     # Still unreported after asking (as while a scene runs):
                     # 50 is the app's mid value.
                     flow_sent = 50 if state.bubble_flow is None else state.bubble_flow
-                frames = build_projector_frames(lights, flow_sent)
+                direction = batch.direction if batch.direction is not None else state.bubble_direction
+                frames = build_projector_frames(
+                    lights, flow_sent, DIRECTION_RISING if direction is None else direction
+                )
                 sent = await self._ble_manager.async_send_ble_packet(
                     device_id, device.sku, [encode_packet_base64(frame) for frame in frames]
                 )
@@ -6407,14 +6441,18 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             }
             if batch.flow is not None or state.bubble_flow is None:
                 state.bubble_flow = flow_sent
+            # Only a chosen direction: a defaulted one proves nothing about
+            # whether the firmware has the setting.
+            if batch.direction is not None:
+                state.bubble_direction = batch.direction
             self._record_transport_send(device_id, "mqtt")
 
-    async def _async_wait_for_projector_lights(self, device_id: str, count: int, *, need_flow: bool) -> bool:
-        """Wait for every light, and the flow rate if needed, asking the projector for its status if unknown.
+    async def _async_wait_for_projector_lights(self, device_id: str, count: int, *, need_settings: bool) -> bool:
+        """Wait for every light, and the bubble settings if needed, asking the projector for its status if unknown.
 
         Returns:
-            True once every light is known. The flow rate may still be unknown:
-            the projector does not report it in every mode.
+            True once every light is known. The flow rate and direction may
+            still be unknown: the projector does not report them in every mode.
         """
 
         def known() -> bool:
@@ -6422,7 +6460,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             return state is not None and len(state.projector_lights) >= count
 
         def complete() -> bool:
-            return known() and (not need_flow or self._states[device_id].bubble_flow is not None)
+            return known() and (not need_settings or self._states[device_id].bubble_flow is not None)
 
         if complete():
             return True

@@ -240,6 +240,13 @@
       }
     },
     "select": {
+      "govee_bubble_direction": {
+        "name": "Bubble direction",
+        "state": {
+          "rising": "Rising",
+          "sinking": "Sinking"
+        }
+      },
       "govee_scene_select": {
         "name": "Scene"
       },

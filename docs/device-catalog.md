@@ -190,6 +190,8 @@ Rejected or unconfirmed commands (`recent_commands`):
 
 - lan power, brightness and colour → device reported a different value than was sent (the cloud send that followed returned success)
 
+Firmware 1.00.07 added a bubble direction byte to the light upload and status (`<flow> <direction> 01`, `00` sinking, `01` rising); the earlier layout stores the lights but leaves them dark on it.
+
 ## H1A42
 
 Developer API type `devices.types.light`; seen in #261.
