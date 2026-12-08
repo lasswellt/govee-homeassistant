@@ -22,6 +22,7 @@ from homeassistant.components.light import (
     LightEntity,
     LightEntityFeature,
 )
+from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
@@ -1021,7 +1022,36 @@ class GoveeRingLight(GoveeMainPanelLight):
         return await self.coordinator.async_set_ring(self._device_id, rgb=rgb, brightness=brightness, kelvin=kelvin)
 
 
-class GoveeRippleLight(GoveeMainPanelLight):
+class GoveeSectionLight(GoveeMainPanelLight):
+    """Base of the H60B0's section lights: on/off survives a restart.
+
+    Govee can return ``""`` for the section toggles on a poll, so the restored
+    state stands in until the toggle is known, and is put into
+    ``state.toggles`` for the lamp's light limit, which reads it there.
+    """
+
+    _restored_on: bool | None = None
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return the toggle's value, or the restored state while it is unknown."""
+        live = super().is_on
+        return self._restored_on if live is None else live
+
+    async def async_added_to_hass(self) -> None:
+        """Restore on/off along with the colour and brightness."""
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        if last_state is None or last_state.state not in (STATE_ON, STATE_OFF):
+            return
+        self._restored_on = last_state.state == STATE_ON
+        state = self.device_state
+        if state is not None:
+            # A value already reported or sent wins over the restored one.
+            state.toggles.setdefault(self._toggle_instance, self._restored_on)
+
+
+class GoveeRippleLight(GoveeSectionLight):
     """The H60B0 floor lamp's ripple light: the main bulb projecting the ripple.
 
     The Platform API's colour sets the whole lamp, side light included. On/off
@@ -1044,7 +1074,7 @@ class GoveeRippleLight(GoveeMainPanelLight):
         )
 
 
-class GoveeBottomLight(GoveeMainPanelLight):
+class GoveeBottomLight(GoveeSectionLight):
     """The H60B0 floor lamp's bottom (down) light: white, colour temperature only.
 
     On/off goes through ``bottomLightToggle`` and replaces the bottom switch;
@@ -1073,7 +1103,7 @@ class GoveeBottomLight(GoveeMainPanelLight):
         return await self.coordinator.async_set_bottom_light(self._device_id, brightness=brightness, kelvin=kelvin)
 
 
-class GoveeSideLight(GoveeMainPanelLight):
+class GoveeSideLight(GoveeSectionLight):
     """The H60B0 floor lamp's side light: its segmented ring as one light.
 
     On/off goes through ``sideLightToggle`` and replaces the side switch;

@@ -6267,7 +6267,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         batch = self._segment_batches.get(device_id)
         if batch is None:
             batch = self._segment_batches[device_id] = _SegmentBatch()
-            batch.task = asyncio.create_task(self._async_publish_segment_batch(device_id, device, batch))
+            # Tied to the entry, so an unload cancels it before it can send.
+            batch.task = self._config_entry.async_create_background_task(
+                self.hass,
+                self._async_publish_segment_batch(device_id, device, batch),
+                name=f"govee_segment_batch_{device_id}",
+            )
         for index in indices:
             if isinstance(command, SegmentColorCommand):
                 batch.colors[index] = command.color

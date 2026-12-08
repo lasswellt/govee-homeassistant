@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import base64
+import json
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.light import ColorMode
+from homeassistant.core import State
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.govee import light as light_platform
@@ -283,3 +286,60 @@ async def test_the_segment_lights_follow_the_side_light(kwargs, segments):
         assert values[0] is True and values[2][0] == 255 and values[2][2] < 255
     else:
         assert tuple(values) == segments
+
+
+async def _restore(coord, cls, last):
+    """Add a section light whose last state before the restart was ``last``."""
+    entity = cls(coord, coord.devices[DEV])
+    entity.async_get_last_state = AsyncMock(return_value=None if last is None else State("light.part", last))
+    entity.hass = MagicMock()
+    await entity.async_added_to_hass()
+    return entity
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cls", [GoveeRippleLight, GoveeSideLight, GoveeBottomLight])
+@pytest.mark.parametrize(("last", "is_on"), [("on", True), ("off", False), ("unavailable", None), (None, None)])
+async def test_section_lights_restore_on_off_after_a_restart(cls, last, is_on):
+    coord = await _ready()
+    coord._states[DEV].toggles.clear()
+
+    entity = await _restore(coord, cls, last)
+
+    assert entity.is_on is is_on
+    assert coord._states[DEV].toggles.get(entity._toggle_instance) is is_on
+    # Without any state the restored value still shows.
+    coord._states.pop(DEV)
+    assert entity.is_on is is_on
+
+
+@pytest.mark.asyncio
+async def test_a_known_toggle_beats_the_restored_state():
+    coord = await _ready()
+    coord._states[DEV].toggles["rippleLightToggle"] = False
+
+    entity = await _restore(coord, GoveeRippleLight, "on")
+
+    assert entity.is_on is False
+
+
+@pytest.mark.asyncio
+async def test_the_light_limit_works_from_restored_states():
+    coord = await _ready()
+    coord._states[DEV].toggles.clear()
+    coord._api_client.control_device = AsyncMock(return_value=True)
+    side = await _restore(coord, GoveeSideLight, "on")
+    bottom = await _restore(coord, GoveeBottomLight, "on")
+    ripple = await _restore(coord, GoveeRippleLight, "off")
+    ripple.async_write_ha_state = MagicMock()
+
+    await ripple.async_turn_on()
+
+    assert (ripple.is_on, side.is_on, bottom.is_on) == (True, True, False)
+
+
+@pytest.mark.parametrize("language", ["strings.json", "translations/ca.json", "translations/es.json"])
+def test_section_light_names_exist(language):
+    root = Path(__file__).resolve().parent.parent / "custom_components/govee"
+    lights = json.loads((root / language).read_text(encoding="utf-8"))["entity"]["light"]
+    assert {"govee_ripple", "govee_side", "govee_bottom"} <= set(lights)

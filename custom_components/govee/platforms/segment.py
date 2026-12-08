@@ -118,16 +118,23 @@ class GoveeSegmentEntity(GoveeEntity, LightEntity, RestoreEntity):
             # the other they go out as two, close enough together over LAN
             # that the device can drop the second.
             device_brightness = ha_to_device_brightness(self._brightness_range, brightness)
-            await asyncio.gather(
+            color_error, brightness_error = await asyncio.gather(
                 self._async_send_command(SegmentColorCommand(segment_indices=indices, color=color)),
                 self._async_send_command(
                     SegmentBrightnessCommand(segment_indices=indices, brightness=device_brightness)
                 ),
+                return_exceptions=True,
             )
-            self._rgb_color = (r, g, b)
-            self._is_on = True
-            self._brightness = brightness
+            # Keep whichever was accepted: the device is showing it.
+            if color_error is None:
+                self._rgb_color = (r, g, b)
+                self._is_on = True
+            if brightness_error is None:
+                self._brightness = brightness
             self.async_write_ha_state()
+            for error in (color_error, brightness_error):
+                if error is not None:
+                    raise error
             return
 
         # A lit segment changing only its brightness needs no colour write; an

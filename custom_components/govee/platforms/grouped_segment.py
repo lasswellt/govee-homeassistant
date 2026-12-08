@@ -15,7 +15,8 @@ from homeassistant.components.light import (
     ColorMode,
     LightEntity,
 )
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.core import callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from ..brightness import ha_to_device_brightness
@@ -42,7 +43,9 @@ def segments_optimistic_signal(device_id: str) -> str:
     Mirrors the existing ``f"{DOMAIN}_leak_update"`` dispatcher pattern
     (coordinator.py / sensor.py).
 
-    Deliberately one-way. Writing an individual segment does NOT update the
+    The H60B0 Side light sends it too, and the grouped entity listens for that.
+
+    Writing an individual segment does NOT update the
     grouped entity, so the group can show a stale colour after a single
     segment is changed on its own. Syncing back would need a loop guard on
     both sides for little gain: the group is a write-mostly convenience, and
@@ -213,3 +216,27 @@ class GoveeGroupedSegmentEntity(GoveeEntity, LightEntity, RestoreEntity):
         rgb = self._rgb_color if self._is_on else (0, 0, 0)
         for segment_index in self._segment_indices:
             self.coordinator.record_segment_color(self._device_id, segment_index, rgb)
+
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                segments_optimistic_signal(self._device_id),
+                self._handle_all_segments_update,
+            )
+        )
+
+    @callback
+    def _handle_all_segments_update(
+        self,
+        is_on: bool,
+        brightness: int,
+        rgb_color: tuple[int, int, int],
+    ) -> None:
+        """Mirror a write to every segment made elsewhere (the H60B0 Side light).
+
+        This entity's own writes arrive here too and change nothing.
+        """
+        self._is_on = is_on
+        self._brightness = brightness
+        self._rgb_color = rgb_color
+        self.async_write_ha_state()

@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import dataclasses
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.govee.models import GoveeDevice, RGBColor, SegmentBrightnessCommand, SegmentColorCommand
+from custom_components.govee.platforms.grouped_segment import GoveeGroupedSegmentEntity
 from custom_components.govee.platforms.segment import GoveeSegmentEntity
 from tests.test_cov_coordinator_control import CREDS, DEV, _coordinator
 
@@ -317,3 +319,52 @@ async def test_a_segment_light_sends_colour_and_brightness_in_one_message(sku, m
     if messages:
         (message,) = _messages(coord)
         assert [kind for kind, _, _ in message] == ["color", "brightness"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rejected", [SegmentColorCommand, SegmentBrightnessCommand])
+async def test_a_segment_light_keeps_whichever_value_was_accepted(rejected):
+    coord = await _ready()
+
+    async def control(_device_id, command):
+        return not isinstance(command, rejected)
+
+    coord.async_control_device = control
+    entity = GoveeSegmentEntity(coord, coord.devices[DEV], 0)
+    entity.async_write_ha_state = MagicMock()
+
+    with pytest.raises(HomeAssistantError):
+        await entity.async_turn_on(rgb_color=(1, 2, 3), brightness=128)
+
+    color_kept = rejected is not SegmentColorCommand
+    assert entity.rgb_color == ((1, 2, 3) if color_kept else (255, 255, 255))
+    assert entity.brightness == (255 if color_kept else 128)
+    entity.async_write_ha_state.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_the_grouped_entity_listens_for_writes_to_every_segment():
+    coord = await _ready()
+    entity = GoveeGroupedSegmentEntity(coord, coord.devices[DEV])
+    entity.async_get_last_state = AsyncMock(return_value=None)
+    entity.async_write_ha_state = MagicMock()
+    entity.hass = MagicMock()
+
+    with patch("custom_components.govee.platforms.grouped_segment.async_dispatcher_connect") as connect:
+        await entity.async_added_to_hass()
+    _hass, signal, handler = connect.call_args.args
+    handler(True, 128, (1, 2, 3))
+
+    assert signal.endswith(DEV)
+    assert (entity.is_on, entity.brightness, entity.rgb_color) == (True, 128, (1, 2, 3))
+    entity.async_write_ha_state.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_the_batch_task_belongs_to_the_config_entry():
+    coord = await _ready()
+
+    assert await coord.async_control_device(DEV, _color(0, (1, 2, 3)))
+
+    names = [call.kwargs["name"] for call in coord._config_entry.async_create_background_task.call_args_list]
+    assert f"govee_segment_batch_{DEV}" in names
