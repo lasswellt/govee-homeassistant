@@ -113,6 +113,32 @@ def test_builder_says_what_the_app_said(captured):
     assert [len(built), built[0], built[-1]] == [len(captured), captured[0], captured[-1]]
 
 
+# The builder's own bytes for the two captured uploads. It orders the records
+# differently from the app, so these pin the output against accidental change.
+BUILT_UPLOADS = [
+    _frames(
+        "33050c0101320100000000000000000000000009",
+        "a300010340050001ff00000000040000ff0102e2",
+        "a3010304000100ff00050105640001020305013a",
+        "a3ff011004000000000000000000000000000049",
+        "33050c000000000000000000000000000000003a",
+    ),
+    _frames(
+        "33050c010114010000000000000000000000002f",
+        "a3000104400b0001ff0000000001ffff00010013",
+        "a3010100ff0002000100ffff0300010000ff04a6",
+        "a3020001ff01ff05010264000501015a0101019d",
+        "a3ff50020101460301013c040000000000000073",
+        "33050c000000000000000000000000000000003a",
+    ),
+]
+
+
+@pytest.mark.parametrize(("captured", "golden"), zip(APP_UPLOADS, BUILT_UPLOADS))
+def test_builder_output_is_pinned(captured, golden):
+    assert build_projector_frames(*_decode_upload(captured)) == golden
+
+
 def test_builder_decodes_the_second_capture_as_set_in_the_app():
     lights, flow = _decode_upload(APP_UPLOADS[1])
 
@@ -209,15 +235,43 @@ async def test_bubble_flow_keeps_the_lights():
     coord._api_client.control_device.assert_not_awaited()
 
 
+def _answering(coord, *frames):
+    """Make a status request deliver ``frames``."""
+
+    async def answer(*_args, **_kwargs):
+        coord._on_mqtt_state_update(DEV, {"_op_frames": [frame.hex() for frame in frames]})
+        return True
+
+    coord.async_request_status = AsyncMock(side_effect=answer)
+
+
 @pytest.mark.asyncio
-async def test_unreported_flow_is_sent_as_50_and_stays_unknown():
+async def test_an_unknown_flow_is_asked_for_before_a_light_write():
     coord = await _ready()
     coord._states[DEV].bubble_flow = None
+    # The app had set the flow to 0.
+    _answering(coord, *STATUS[:2], build_packet([0xAA, 0x05, 0x0C, 0x01, 0x00, 0x01]))
 
     await coord.async_control_device(DEV, SegmentBrightnessCommand(segment_indices=(0,), brightness=5))
 
+    coord.async_request_status.assert_awaited_once_with(DEV, user=True)
+    assert _sent(coord)[1] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_flow_that_never_arrives_is_sent_as_50_once_asked():
+    coord = await _ready()
+    coord._states[DEV].bubble_flow = None
+    command = SegmentBrightnessCommand(segment_indices=(0,), brightness=5)
+
+    with patch("custom_components.govee.coordinator.asyncio.sleep", AsyncMock()):
+        await coord.async_control_device(DEV, command)
+        await coord.async_control_device(DEV, command)
+
     assert _sent(coord)[1] == 50
-    assert coord._states[DEV].bubble_flow is None
+    assert coord._states[DEV].bubble_flow == 50
+    # The 50 now on the projector is known, so the next write does not ask again.
+    coord.async_request_status.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -565,3 +619,35 @@ async def test_a_refused_power_on_uploads_nothing():
         await entity.async_turn_on(rgb_color=(1, 2, 3))
 
     coord._ble_manager.async_send_ble_packet.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_changes_made_during_an_upload_are_not_overwritten_by_it():
+    coord = await _ready()
+    red = RGBColor(255, 0, 0)
+
+    async def send(*_args):
+        # A whole-projector colour lands while the upload is being published.
+        coord._apply_optimistic_update(DEV, ColorCommand(color=red))
+        return True
+
+    coord._ble_manager.async_send_ble_packet = AsyncMock(side_effect=send)
+
+    await coord.async_control_device(DEV, SegmentColorCommand(segment_indices=(5,), color=RGBColor(0, 0, 255)))
+
+    lights = coord._states[DEV].projector_lights
+    assert [lights[index].color for index in range(5)] == [red] * 5
+    assert lights[5].color == RGBColor(0, 0, 255)
+
+
+@pytest.mark.asyncio
+async def test_the_upload_and_power_tasks_belong_to_the_config_entry():
+    coord = await _ready()
+    coord._states[DEV].power_state = False
+    coord.async_control_device = AsyncMock(return_value=True)
+
+    await coord.async_power_on_projector(DEV)
+    await coord.async_set_bubble_flow(DEV, 7)
+
+    names = [call.kwargs["name"] for call in coord._config_entry.async_create_background_task.call_args_list]
+    assert {f"govee_projector_power_{DEV}", f"govee_projector_upload_{DEV}"} <= set(names)

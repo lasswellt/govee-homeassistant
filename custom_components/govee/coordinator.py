@@ -6271,7 +6271,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """
         task = self._projector_power_on.get(device_id)
         if task is None or task.done():
-            task = asyncio.create_task(self.async_control_device(device_id, PowerCommand(power_on=True)))
+            task = self._config_entry.async_create_background_task(
+                self.hass,
+                self.async_control_device(device_id, PowerCommand(power_on=True)),
+                name=f"govee_projector_power_{device_id}",
+            )
             self._projector_power_on[device_id] = task
         return await asyncio.shield(task)
 
@@ -6319,7 +6323,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         batch = self._projector_batches.get(device_id)
         if batch is None:
             batch = self._projector_batches[device_id] = _ProjectorBatch()
-            batch.task = asyncio.create_task(self._async_send_projector_batch(device_id, device, batch))
+            # Tied to the entry, so an unload cancels it before it can publish.
+            batch.task = self._config_entry.async_create_background_task(
+                self.hass,
+                self._async_send_projector_batch(device_id, device, batch),
+                name=f"govee_projector_upload_{device_id}",
+            )
         for index in indices:
             batch.changes.setdefault(index, {}).update(changes)
         if flow is not None:
@@ -6348,7 +6357,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             del self._projector_batches[device_id]
             sent = False
             if self._ble_manager.available:
-                if not await self._async_wait_for_projector_lights(device_id, count):
+                if not await self._async_wait_for_projector_lights(device_id, count, need_flow=batch.flow is None):
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
                         translation_key="projector_state_unknown",
@@ -6369,7 +6378,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 if batch.flow is not None:
                     flow_sent = batch.flow
                 else:
-                    # Unreported while a scene runs; 50 is the app's mid value.
+                    # Still unreported after asking (as while a scene runs):
+                    # 50 is the app's mid value.
                     flow_sent = 50 if state.bubble_flow is None else state.bubble_flow
                 frames = build_projector_frames(lights, flow_sent)
                 sent = await self._ble_manager.async_send_ble_packet(
@@ -6389,23 +6399,36 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 )
 
             state = self._states[device_id]
-            state.projector_lights = lights
-            if batch.flow is not None:
-                state.bubble_flow = batch.flow
+            # Only what this upload changed: a whole-projector colour or a status
+            # report may have updated the rest while it was being published.
+            state.projector_lights = {
+                **state.projector_lights,
+                **{index: lights[index] for index in batch.changes},
+            }
+            if batch.flow is not None or state.bubble_flow is None:
+                state.bubble_flow = flow_sent
             self._record_transport_send(device_id, "mqtt")
 
-    async def _async_wait_for_projector_lights(self, device_id: str, count: int) -> bool:
-        """True once every light is known, asking the projector for its status if not."""
+    async def _async_wait_for_projector_lights(self, device_id: str, count: int, *, need_flow: bool) -> bool:
+        """Wait for every light, and the flow rate if needed, asking the projector for its status if unknown.
+
+        Returns:
+            True once every light is known. The flow rate may still be unknown:
+            the projector does not report it in every mode.
+        """
 
         def known() -> bool:
             state = self._states.get(device_id)
             return state is not None and len(state.projector_lights) >= count
 
-        if known():
+        def complete() -> bool:
+            return known() and (not need_flow or self._states[device_id].bubble_flow is not None)
+
+        if complete():
             return True
         await self.async_request_status(device_id, user=True)
         for _ in range(PROJECTOR_STATUS_WAIT_STEPS):
-            if known():
+            if complete():
                 return True
             await asyncio.sleep(PROJECTOR_STATUS_WAIT_STEP_SECONDS)
         return known()
