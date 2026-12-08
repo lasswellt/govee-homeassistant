@@ -120,6 +120,7 @@ from .const import (
     LAN_READ_MISS_DEMOTE_THRESHOLD,
     LAN_RESCAN_INTERVAL,
     LAN_SETUP_RETRY_MAX_INTERVAL,
+    LAN_STALE_SECONDS,
     LAN_WRITE_CONFIRM_TIMEOUT,
     LAN_WRITE_SUPPRESS_SECONDS,
     LAN_WRITE_SUPPRESS_THRESHOLD,
@@ -1075,6 +1076,33 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         already stamped success and the device is not falsely marked stale.
         """
         self._transport.refresh_lan_staleness(self._devices, set(self._lan_devices))
+
+    def _lan_power_is_fresher(
+        self,
+        device_id: str,
+        existing_state: GoveeDeviceState,
+        api_state: GoveeDeviceState,
+    ) -> bool:
+        """Whether a recent LAN read should win over the cloud's power state.
+
+        The cloud's copy of a device's power state can stay stale for hours after
+        the device was switched over LAN (the Platform API kept returning
+        ``powerSwitch: 1`` for an H6093 that was off). Applying it over a fresh
+        LAN read flips the light to "on" until the LAN overlay corrects it, and
+        when that cycle's LAN read is missed the false "on" stays for a whole
+        poll. While the device is LAN-active and its last LAN read is within the
+        staleness window, keep the LAN power state; the LAN overlay later in the
+        same cycle still applies any real change the device reports.
+        """
+        if existing_state.source != "lan" or existing_state.power_state == api_state.power_state:
+            return False
+        if device_id not in getattr(self, "_lan_devices", {}):
+            return False
+        health = self._transport.get(device_id, "lan")
+        if health is None or not health.is_available or health.last_success_ts is None:
+            return False
+        age = (datetime.now(timezone.utc) - health.last_success_ts).total_seconds()
+        return age <= LAN_STALE_SECONDS
 
     @property
     def states(self) -> dict[str, GoveeDeviceState]:
@@ -5306,6 +5334,16 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     state.brightness = existing_state.brightness
                     state.source = "optimistic"
                     state.last_optimistic_update = existing_state.last_optimistic_update
+                elif self._lan_power_is_fresher(device_id, existing_state, state):
+                    _LOGGER.debug(
+                        "Keeping LAN power for %s: a recent LAN read says %s, the cloud says %s",
+                        device_id,
+                        existing_state.power_state,
+                        state.power_state,
+                    )
+                    state.power_state = existing_state.power_state
+                    state.brightness = existing_state.brightness
+                    state.source = "lan"
 
                 # Log state transitions from API for debugging stale-state issues
                 if existing_state.power_state != state.power_state:

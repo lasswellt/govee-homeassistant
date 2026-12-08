@@ -4904,3 +4904,65 @@ class TestDeviceIdPrefixCollisions:
         coord._devices_with_all_entities_disabled()
 
         assert calls["n"] == 1
+
+
+class TestLanPowerWinsOverStaleCloud:
+    """A stale cloud power state must not override a fresh LAN read (#345)."""
+
+    DID = "AA:BB:CC:DD:EE:FF:00:11"
+
+    def _coord(self, device, lan_age_seconds):
+        from datetime import datetime, timedelta, timezone
+
+        import custom_components.govee.coordinator as coord_mod
+
+        hass = MagicMock()
+        config_entry = MagicMock()
+        config_entry.entry_id = "test_entry"
+        coord = coord_mod.GoveeCoordinator(
+            hass=hass,
+            config_entry=config_entry,
+            api_client=MagicMock(),
+            iot_credentials=MagicMock(token="tok"),
+            poll_interval=60,
+        )
+        coord._devices[self.DID] = device
+        coord._lan_devices = {self.DID: MagicMock()}
+        existing = GoveeDeviceState.create_empty(self.DID)
+        existing.power_state = False
+        existing.source = "lan"
+        coord._states[self.DID] = existing
+        if lan_age_seconds is not None:
+            coord._transport.ensure(self.DID)
+            last = datetime.now(timezone.utc) - timedelta(seconds=lan_age_seconds)
+            coord._transport.get(self.DID, "lan").mark_success(last)
+        cloud = GoveeDeviceState.create_empty(self.DID)
+        cloud.power_state = True
+        coord._api_client.get_device_state = AsyncMock(return_value=cloud)
+        return coord
+
+    @pytest.mark.asyncio
+    async def test_fresh_lan_read_keeps_power_off(self, sample_device):
+        coord = self._coord(sample_device, lan_age_seconds=30)
+        result = await coord._fetch_device_state(self.DID, sample_device)
+        assert result.power_state is False
+        assert result.source == "lan"
+
+    @pytest.mark.asyncio
+    async def test_stale_lan_read_takes_cloud_power(self, sample_device):
+        coord = self._coord(sample_device, lan_age_seconds=const.LAN_STALE_SECONDS + 60)
+        result = await coord._fetch_device_state(self.DID, sample_device)
+        assert result.power_state is True
+
+    @pytest.mark.asyncio
+    async def test_no_lan_read_takes_cloud_power(self, sample_device):
+        coord = self._coord(sample_device, lan_age_seconds=None)
+        result = await coord._fetch_device_state(self.DID, sample_device)
+        assert result.power_state is True
+
+    @pytest.mark.asyncio
+    async def test_device_not_lan_active_takes_cloud_power(self, sample_device):
+        coord = self._coord(sample_device, lan_age_seconds=30)
+        coord._lan_devices = {}
+        result = await coord._fetch_device_state(self.DID, sample_device)
+        assert result.power_state is True
