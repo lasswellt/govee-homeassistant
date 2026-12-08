@@ -22,11 +22,13 @@ from homeassistant.components.light import (
     LightEntity,
     LightEntityFeature,
 )
+from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
+from homeassistant.util import color as color_util
 
 from .const import (
     CONF_ENABLE_DIY_SCENES,
@@ -44,9 +46,12 @@ from .const import (
     SEGMENT_MODE_BOTH,
     SEGMENT_MODE_GROUPED,
     SEGMENT_MODE_INDIVIDUAL,
+    SUFFIX_BOTTOM,
     SUFFIX_MAIN_LIGHT_TOGGLE,
     SUFFIX_MAIN_PANEL,
     SUFFIX_RING,
+    SUFFIX_RIPPLE,
+    SUFFIX_SIDE,
 )
 from .brightness import device_to_ha_brightness, ha_to_device_brightness
 from .coordinator import GoveeConfigEntry, GoveeCoordinator
@@ -62,7 +67,7 @@ from .models import (
     ToggleCommand,
 )
 from .models.device import INSTANCE_BACKGROUND_LIGHT_TOGGLE, INSTANCE_MAIN_LIGHT_TOGGLE, INSTANCE_NIGHT_LIGHT
-from .platforms.grouped_segment import GoveeGroupedSegmentEntity
+from .platforms.grouped_segment import GoveeGroupedSegmentEntity, segments_optimistic_signal
 from .platforms.segment import GoveeSegmentEntity
 from .scene_cache import scenes_refreshed_signal
 
@@ -123,6 +128,14 @@ async def async_setup_entry(
                 # H1252: the ring as one light, next to the main panel above
                 # (issue #223).
                 entities.append(GoveeRingLight(coordinator, device))
+            if device.supports_ripple_light:
+                # H60B0: the ripple light's own colour and brightness; the
+                # whole-lamp light above changes the side light too.
+                entities.append(GoveeRippleLight(coordinator, device))
+            if device.supports_side_light:
+                entities.append(GoveeSideLight(coordinator, device))
+            if device.supports_bottom_light:
+                entities.append(GoveeBottomLight(coordinator, device))
 
         # Appliances whose only light is the nightlight (e.g. H5089 outlet
         # extender, H7124 purifier) get a dedicated nightlight light entity —
@@ -921,7 +934,7 @@ class GoveeMainPanelLight(GoveeEntity, LightEntity, RestoreEntity):
         return self._color_mode
 
     @property
-    def rgb_color(self) -> tuple[int, int, int]:
+    def rgb_color(self) -> tuple[int, int, int] | None:
         """Return the optimistic zone RGB colour."""
         return self._rgb_color
 
@@ -1007,3 +1020,117 @@ class GoveeRingLight(GoveeMainPanelLight):
     async def _async_set_zone(self, *, rgb: RGBColor | None, brightness: int | None, kelvin: int | None) -> bool:
         """Send the ring's ptReal frames through the coordinator."""
         return await self.coordinator.async_set_ring(self._device_id, rgb=rgb, brightness=brightness, kelvin=kelvin)
+
+
+class GoveeSectionLight(GoveeMainPanelLight):
+    """Base of the H60B0's section lights: on/off survives a restart.
+
+    Govee can return ``""`` for the section toggles on a poll, so the restored
+    state stands in until the toggle is known, and is put into
+    ``state.toggles`` for the lamp's light limit, which reads it there.
+    """
+
+    _restored_on: bool | None = None
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return the toggle's value, or the restored state while it is unknown."""
+        live = super().is_on
+        return self._restored_on if live is None else live
+
+    async def async_added_to_hass(self) -> None:
+        """Restore on/off along with the colour and brightness."""
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        if last_state is None or last_state.state not in (STATE_ON, STATE_OFF):
+            return
+        self._restored_on = last_state.state == STATE_ON
+        state = self.device_state
+        if state is not None:
+            # A value already reported or sent wins over the restored one.
+            state.toggles.setdefault(self._toggle_instance, self._restored_on)
+
+
+class GoveeRippleLight(GoveeSectionLight):
+    """The H60B0 floor lamp's ripple light: the main bulb projecting the ripple.
+
+    The Platform API's colour sets the whole lamp, side light included. On/off
+    goes through ``rippleLightToggle``, replacing the ripple switch other
+    named-toggle lamps get (switching it on turns the bottom light off on the
+    lamp); colour, colour temperature
+    and brightness go as ptReal frames (``coordinator.async_set_ripple_light``).
+    Nothing reads them back, so they are optimistic and restored like the
+    H1252 zones.
+    """
+
+    _attr_translation_key = "govee_ripple"
+    _toggle_instance = "rippleLightToggle"
+    _unique_suffix = SUFFIX_RIPPLE
+
+    async def _async_set_zone(self, *, rgb: RGBColor | None, brightness: int | None, kelvin: int | None) -> bool:
+        """Send the ripple light's ptReal frames through the coordinator."""
+        return await self.coordinator.async_set_ripple_light(
+            self._device_id, rgb=rgb, brightness=brightness, kelvin=kelvin
+        )
+
+
+class GoveeBottomLight(GoveeSectionLight):
+    """The H60B0 floor lamp's bottom (down) light: white, colour temperature only.
+
+    On/off goes through ``bottomLightToggle`` and replaces the bottom switch;
+    colour temperature and brightness go as ptReal frames
+    (``coordinator.async_set_bottom_light``). The lamp has no colour frame for
+    it, so a colour Home Assistant passes anyway is not sent.
+    """
+
+    _attr_translation_key = "govee_bottom"
+    _attr_supported_color_modes = {ColorMode.COLOR_TEMP}
+    _toggle_instance = "bottomLightToggle"
+    _unique_suffix = SUFFIX_BOTTOM
+
+    @property
+    def color_mode(self) -> ColorMode:
+        """The bottom light is always set by colour temperature."""
+        return ColorMode.COLOR_TEMP
+
+    @property
+    def rgb_color(self) -> None:
+        """No colour: the bottom light is white."""
+        return None
+
+    async def _async_set_zone(self, *, rgb: RGBColor | None, brightness: int | None, kelvin: int | None) -> bool:
+        """Send the bottom light's ptReal frames through the coordinator (never a colour)."""
+        return await self.coordinator.async_set_bottom_light(self._device_id, brightness=brightness, kelvin=kelvin)
+
+
+class GoveeSideLight(GoveeSectionLight):
+    """The H60B0 floor lamp's side light: its segmented ring as one light.
+
+    On/off goes through ``sideLightToggle`` and replaces the side switch;
+    colour, colour temperature and brightness go to every segment at once
+    (``coordinator.async_set_side_light``). The segment lights are told the
+    new colour, the way the grouped segment entity keeps them in step.
+    """
+
+    _attr_translation_key = "govee_side"
+    _toggle_instance = "sideLightToggle"
+    _unique_suffix = SUFFIX_SIDE
+
+    async def _async_set_zone(self, *, rgb: RGBColor | None, brightness: int | None, kelvin: int | None) -> bool:
+        """Send the side light's ptReal frames through the coordinator."""
+        return await self.coordinator.async_set_side_light(
+            self._device_id, rgb=rgb, brightness=brightness, kelvin=kelvin
+        )
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Set the side light, then show its new colour on the segment lights."""
+        await super().async_turn_on(**kwargs)
+        if ATTR_RGB_COLOR in kwargs:
+            rgb = self._rgb_color
+        elif ATTR_COLOR_TEMP_KELVIN in kwargs and self._color_temp_kelvin is not None:
+            r, g, b = color_util.color_temperature_to_rgb(self._color_temp_kelvin)
+            rgb = (round(r), round(g), round(b))
+        else:
+            # A brightness alone leaves each segment its own colour.
+            return
+        async_dispatcher_send(self.hass, segments_optimistic_signal(self._device_id), True, self._brightness, rgb)

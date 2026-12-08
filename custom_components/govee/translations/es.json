@@ -158,6 +158,15 @@
       },
       "govee_grouped_segment": {
         "name": "Segmentos de {device_name}"
+      },
+      "govee_ripple": {
+        "name": "Luz ondulante"
+      },
+      "govee_bottom": {
+        "name": "Luz inferior"
+      },
+      "govee_side": {
+        "name": "Luz lateral"
       }
     },
     "number": {
@@ -197,13 +206,6 @@
           "part_game": "Parcial, juego",
           "all_movie": "Todo, película",
           "all_game": "Todo, juego"
-        }
-      },
-      "govee_light_mode": {
-        "name": "Modo de luz",
-        "state": {
-          "bottom": "Luz inferior",
-          "ripple": "Luz ondulante"
         }
       },
       "kettle_brew_mode": {

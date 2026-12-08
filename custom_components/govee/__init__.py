@@ -58,6 +58,10 @@ from .const import (
     SEGMENT_MODE_INDIVIDUAL,
     SUFFIX_DIY_SCENE_SELECT,
     SUFFIX_DIY_STYLE_SELECT,
+    SUFFIX_BOTTOM_LIGHT,
+    SUFFIX_LIGHT_MODE_SELECT,
+    SUFFIX_SIDE_LIGHT,
+    SUFFIX_RIPPLE_LIGHT,
     SUFFIX_GROUPED_SEGMENT,
     SUFFIX_SCENE_SELECT,
     SUFFIX_SEGMENT,
@@ -648,6 +652,20 @@ async def _async_cleanup_orphaned_entities(
                 # The DIY style selector never sent a command; it was removed.
                 should_remove = True
                 removal_reason = "DIY style selector removed"
+            elif suffix == SUFFIX_RIPPLE_LIGHT and coordinator.devices[owner_id].supports_ripple_light:
+                # The Ripple light replaces the ripple on/off switch (H60B0).
+                should_remove = True
+                removal_reason = "ripple switch replaced by the Ripple light"
+            elif suffix == SUFFIX_BOTTOM_LIGHT and coordinator.devices[owner_id].supports_bottom_light:
+                should_remove = True
+                removal_reason = "bottom switch replaced by the Bottom light"
+            elif suffix == SUFFIX_SIDE_LIGHT and coordinator.devices[owner_id].supports_side_light:
+                should_remove = True
+                removal_reason = "side switch replaced by the Side light"
+            elif suffix == SUFFIX_LIGHT_MODE_SELECT:
+                # The H60B0 Light mode select gave way to its section lights.
+                should_remove = True
+                removal_reason = "light mode select removed"
 
         if should_remove:
             entries_to_remove.append(entity_entry)

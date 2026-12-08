@@ -96,6 +96,15 @@
       },
       "govee_ring_light": {
         "default": "mdi:circle-outline"
+      },
+      "govee_ripple": {
+        "default": "mdi:waves"
+      },
+      "govee_bottom": {
+        "default": "mdi:floor-lamp"
+      },
+      "govee_side": {
+        "default": "mdi:led-strip-variant"
       }
     },
     "number": {
@@ -121,13 +130,6 @@
       },
       "govee_dreamview_sync_mode": {
         "default": "mdi:television-ambient-light"
-      },
-      "govee_light_mode": {
-        "default": "mdi:floor-lamp-torchiere-variant",
-        "state": {
-          "bottom": "mdi:floor-lamp",
-          "ripple": "mdi:waves"
-        }
       },
       "govee_hdmi_source_select": {
         "default": "mdi:hdmi-port"

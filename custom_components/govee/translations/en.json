@@ -205,6 +205,15 @@
       },
       "govee_ring_light": {
         "name": "Ring light"
+      },
+      "govee_ripple": {
+        "name": "Ripple light"
+      },
+      "govee_bottom": {
+        "name": "Bottom light"
+      },
+      "govee_side": {
+        "name": "Side light"
       }
     },
     "number": {
@@ -268,13 +277,6 @@
           "part_game": "Part, game",
           "all_movie": "All, movie",
           "all_game": "All, game"
-        }
-      },
-      "govee_light_mode": {
-        "name": "Light mode",
-        "state": {
-          "bottom": "Bottom light",
-          "ripple": "Ripple light"
         }
       },
       "kettle_brew_mode": {

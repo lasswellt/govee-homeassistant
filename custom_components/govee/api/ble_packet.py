@@ -330,6 +330,115 @@ def build_light_zone_ptreal(zone: int, on: bool) -> list[int]:
     ]
 
 
+def build_side_light_color_ptreal(rgb: RGBColor, mask: int, kelvin: int = 0) -> list[int]:
+    """Build the H60B0 side-light segment colour frame data: ``33 05 2c 02 01 R G B <Kelvin> <mask>``.
+
+    From the H60B0 frame table posted on #211; verified on an H60B0 (2026-12).
+    For a colour the Kelvin bytes are ``00 00``; for a colour temperature the
+    app sends the temperature (big-endian) with an RGB approximation of it.
+
+    Args:
+        rgb: Target colour, or the RGB approximation of ``kelvin``.
+        mask: 2-byte little-endian segment bitmask, bit i = segment i.
+        kelvin: Colour temperature, or 0 for a plain colour.
+
+    Returns:
+        Packet data bytes (before ``build_packet`` padding/checksum).
+    """
+    return [
+        MUSIC_PACKET_PREFIX,
+        0x05,
+        0x2C,
+        0x02,
+        0x01,
+        rgb.r,
+        rgb.g,
+        rgb.b,
+        (kelvin >> 8) & 0xFF,
+        kelvin & 0xFF,
+        mask & 0xFF,
+        (mask >> 8) & 0xFF,
+    ]
+
+
+def build_side_light_brightness_ptreal(pct: int, mask: int) -> list[int]:
+    """Build the H60B0 side-light segment brightness frame data: ``33 05 2c 02 02 <1-100> <mask>``.
+
+    From the H60B0 frame table posted on #211, which gives the range as 1-100;
+    verified on an H60B0 (2026-12).
+
+    Args:
+        pct: Brightness percentage, clamped to 1-100.
+        mask: 2-byte little-endian segment bitmask, bit i = segment i.
+
+    Returns:
+        Packet data bytes (before ``build_packet`` padding/checksum).
+    """
+    return [MUSIC_PACKET_PREFIX, 0x05, 0x2C, 0x02, 0x02, max(1, min(100, pct)), mask & 0xFF, (mask >> 8) & 0xFF]
+
+
+def build_ripple_color_ptreal(rgb: RGBColor, kelvin: int = 0) -> list[int]:
+    """Build the H60B0 ripple light colour frame data: ``33 05 2c 01 01 R G B <Kelvin>``.
+
+    From the H60B0 frame table posted on #211. For a colour the Kelvin bytes
+    are ``00 00``; for a colour temperature the app sends the temperature
+    (big-endian) with an RGB approximation of it.
+
+    Args:
+        rgb: Colour, or the RGB approximation of ``kelvin``.
+        kelvin: Colour temperature, or 0 for a plain colour.
+
+    Returns:
+        Packet data bytes (before ``build_packet`` padding/checksum).
+    """
+    return [MUSIC_PACKET_PREFIX, 0x05, 0x2C, 0x01, 0x01, rgb.r, rgb.g, rgb.b, (kelvin >> 8) & 0xFF, kelvin & 0xFF]
+
+
+def build_ripple_brightness_ptreal(pct: int) -> list[int]:
+    """Build the H60B0 ripple light brightness frame data: ``33 05 2c 01 02 <1-100>``.
+
+    From the H60B0 frame table posted on #211.
+
+    Args:
+        pct: Brightness percentage, clamped to 1-100.
+
+    Returns:
+        Packet data bytes (before ``build_packet`` padding/checksum).
+    """
+    return [MUSIC_PACKET_PREFIX, 0x05, 0x2C, 0x01, 0x02, max(1, min(100, pct))]
+
+
+def build_bottom_color_temp_ptreal(kelvin: int) -> list[int]:
+    """Build the H60B0 bottom light colour-temperature frame data: ``33 05 2c 03 01 <Kelvin>``.
+
+    From the H60B0 frame table posted on #211. Unlike the ripple and side
+    frames there are no RGB bytes: per the table's author, sending them, or a
+    temperature outside 2700-6500 K, blacks the lamp out.
+
+    Args:
+        kelvin: Colour temperature, clamped to PTREAL_ZONE_MIN_KELVIN - PTREAL_ZONE_MAX_KELVIN.
+
+    Returns:
+        Packet data bytes (before ``build_packet`` padding/checksum).
+    """
+    kelvin = max(PTREAL_ZONE_MIN_KELVIN, min(PTREAL_ZONE_MAX_KELVIN, int(kelvin)))
+    return [MUSIC_PACKET_PREFIX, 0x05, 0x2C, 0x03, 0x01, (kelvin >> 8) & 0xFF, kelvin & 0xFF]
+
+
+def build_bottom_brightness_ptreal(pct: int) -> list[int]:
+    """Build the H60B0 bottom light brightness frame data: ``33 05 2c 03 02 <1-100>``.
+
+    From the H60B0 frame table posted on #211.
+
+    Args:
+        pct: Brightness percentage, clamped to 1-100.
+
+    Returns:
+        Packet data bytes (before ``build_packet`` padding/checksum).
+    """
+    return [MUSIC_PACKET_PREFIX, 0x05, 0x2C, 0x03, 0x02, max(1, min(100, pct))]
+
+
 def build_ripple_flow_ptreal(speed: int) -> list[int]:
     """Build the H60B0 ripple flow-speed frame data: ``33 05 2c 01 03 <speed>``.
 

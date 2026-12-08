@@ -21,7 +21,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from ..brightness import ha_to_device_brightness
-from ..const import SUFFIX_SEGMENT
+from ..const import PTREAL_BATCH_SEGMENT_SKUS, SUFFIX_SEGMENT
 from ..coordinator import GoveeCoordinator
 from ..entity import GoveeEntity
 from ..models import GoveeDevice, RGBColor, SegmentBrightnessCommand, SegmentColorCommand
@@ -111,10 +111,35 @@ class GoveeSegmentEntity(GoveeEntity, LightEntity, RestoreEntity):
         r, g, b = rgb_color
         color = RGBColor(r=r, g=g, b=b)
         indices = (self._segment_index,)
+        send_color = ATTR_RGB_COLOR in kwargs or not send_brightness or not self._is_on
+
+        if send_color and send_brightness and self._device.sku.upper() in PTREAL_BATCH_SEGMENT_SKUS:
+            # Sent together so they share one ptReal message: sent one after
+            # the other they go out as two, close enough together over LAN
+            # that the device can drop the second.
+            device_brightness = ha_to_device_brightness(self._brightness_range, brightness)
+            color_error, brightness_error = await asyncio.gather(
+                self._async_send_command(SegmentColorCommand(segment_indices=indices, color=color)),
+                self._async_send_command(
+                    SegmentBrightnessCommand(segment_indices=indices, brightness=device_brightness)
+                ),
+                return_exceptions=True,
+            )
+            # Keep whichever was accepted: the device is showing it.
+            if color_error is None:
+                self._rgb_color = (r, g, b)
+                self._is_on = True
+            if brightness_error is None:
+                self._brightness = brightness
+            self.async_write_ha_state()
+            for error in (color_error, brightness_error):
+                if error is not None:
+                    raise error
+            return
 
         # A lit segment changing only its brightness needs no colour write; an
         # off segment is black and has to be relit with its colour first.
-        if ATTR_RGB_COLOR in kwargs or not send_brightness or not self._is_on:
+        if send_color:
             await self._async_send_command(SegmentColorCommand(segment_indices=indices, color=color))
             self._rgb_color = (r, g, b)
             self._is_on = True
