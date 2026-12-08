@@ -120,6 +120,8 @@ from .const import (
     LAN_READ_MISS_DEMOTE_THRESHOLD,
     LAN_RESCAN_INTERVAL,
     LAN_SETUP_RETRY_MAX_INTERVAL,
+    LAN_STALE_POLL_FACTOR,
+    LAN_STALE_SECONDS,
     LAN_WRITE_CONFIRM_TIMEOUT,
     LAN_WRITE_SUPPRESS_SECONDS,
     LAN_WRITE_SUPPRESS_THRESHOLD,
@@ -1074,7 +1076,28 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         Runs AFTER :meth:`_refresh_lan_reads` so a read applied this cycle has
         already stamped success and the device is not falsely marked stale.
         """
-        self._transport.refresh_lan_staleness(self._devices, set(self._lan_devices))
+        self._transport.refresh_lan_staleness(
+            self._devices,
+            set(self._lan_devices),
+            stale_seconds=self._lan_stale_seconds(),
+        )
+
+    def _lan_stale_seconds(self) -> float:
+        """Age past which a LAN read counts as stale, scaled to the current poll.
+
+        LAN reads only happen once per coordinator poll, and budget pacing, the
+        idle cadence and rate-limit back-off all stretch the poll past the 60s
+        default. Against a fixed ``LAN_STALE_SECONDS`` a single missed read at a
+        119s poll already marked the device ``stale_lan``, so its connection
+        mode flipped between ``lan`` and ``cloud_api`` several times an hour and
+        LAN-only commands failed while it read ``cloud_api``. Keep
+        ``LAN_STALE_SECONDS`` as the floor and tolerate one missed read at the
+        current interval.
+        """
+        interval = getattr(self, "update_interval", None) or getattr(self, "_original_update_interval", None)
+        if interval is None:
+            return float(LAN_STALE_SECONDS)
+        return max(float(LAN_STALE_SECONDS), interval.total_seconds() * LAN_STALE_POLL_FACTOR)
 
     @property
     def states(self) -> dict[str, GoveeDeviceState]:
