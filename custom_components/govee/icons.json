@@ -129,6 +129,9 @@
       "govee_diy_scene_select": {
         "default": "mdi:palette-advanced"
       },
+      "govee_dreamview_sync_mode": {
+        "default": "mdi:television-ambient-light"
+      },
       "govee_light_mode": {
         "default": "mdi:floor-lamp-torchiere-variant",
         "state": {

@@ -279,6 +279,15 @@ class TestLanTargetsOption:
         assert result["type"] == "create_entry"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", ["off", "OFF", " Off "])
+    async def test_lan_off_accepted(self, value):
+        # "off" disables the LAN transport (coordinator escape hatch), so the form must save it
+        flow, entry = _options_flow()
+        result = await _run_init(flow, entry, {CONF_POLL_INTERVAL: 60, CONF_LAN_TARGETS: value})
+        assert result["type"] == "create_entry"
+        assert result["data"][CONF_LAN_TARGETS] == value
+
+    @pytest.mark.asyncio
     async def test_invalid_lan_targets_rejected(self):
         flow, entry = _options_flow()
         result = await _run_init(flow, entry, {CONF_POLL_INTERVAL: 60, CONF_LAN_TARGETS: "not-an-ip"})

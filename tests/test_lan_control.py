@@ -66,6 +66,16 @@ class TestCommandToLanPower:
     def test_h60a6_power_off_case_insensitive(self):
         assert command_to_lan(PowerCommand(power_on=False), "h60a6", RANGE_0_100) is None
 
+    @pytest.mark.parametrize("firmware", ["", "1.00.48", "1.00.47", "1.0.48", "1.00.48-beta", "garbage"])
+    def test_h60a6_power_off_cloud_up_to_1_00_48_or_unknown(self, firmware):
+        # 1.00.48 and older, or a version we cannot read, keep the cloud power-off (#308).
+        assert command_to_lan(PowerCommand(power_on=False), "H60A6", RANGE_0_100, firmware) is None
+
+    @pytest.mark.parametrize("firmware", ["1.00.49", "1.01.00", "2.0"])
+    def test_h60a6_power_off_on_lan_from_1_00_49(self, firmware):
+        # Two owners confirmed 1.00.49 turns off over LAN without rebooting (#308).
+        assert command_to_lan(PowerCommand(power_on=False), "H60A6", RANGE_0_100, firmware) == ("turn", {"value": 0})
+
     def test_h60a6_power_on_stays_on_lan(self):
         assert command_to_lan(PowerCommand(power_on=True), "H60A6", RANGE_0_100) == ("turn", {"value": 1})
 

@@ -642,6 +642,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # segments afterwards to leave the ring where the user put it
         # (issue #131). See ``async_reassert_segments``.
         self._segment_colors: dict[str, dict[int, tuple[int, int, int]]] = {}
+        # DreamView sync mode chosen per device (#241), restored by its select.
+        self._dreamview_sync_modes: dict[str, str] = {}
 
         # Track rate limit state to avoid spamming repair issues
         self._rate_limited: bool = False
@@ -6594,7 +6596,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         #     work-modes / toggles (and the H5080/H5083 power quirk) return None
         #     so they keep using REST, where the write is acknowledged and no
         #     readback confirmation is needed.
-        mapped = command_to_lan(command, device.sku, device.brightness_range)
+        mapped = command_to_lan(command, device.sku, device.brightness_range, info.firmware)
         if mapped is None:
             return False
         cmd, data = mapped
@@ -6925,9 +6927,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """
         if self._lan_client is None or device.is_group or looks_like_group_id(device_id):
             return False
-        if device_id not in self._lan_devices:
+        info = self._lan_devices.get(device_id)
+        if info is None:
             return False
-        if command_to_lan(command, device.sku, device.brightness_range) is None:
+        if command_to_lan(command, device.sku, device.brightness_range, info.firmware) is None:
             return False
         health = self._transport.get(device_id, "lan")
         if device_id not in self._lan_write_only and (health is None or not health.is_available):
@@ -7196,10 +7199,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
 
         if not success:
             # No last scene or scene restore failed - send brightness command
-            # to cleanly exit music mode via REST (avoids visible power cycle)
+            # to cleanly exit music mode (avoids visible power cycle). Straight
+            # to the cloud API: a LAN write of the brightness the lamp already
+            # has confirms on read-back while the lamp stays in music mode.
             state = self._states.get(device_id)
             brightness = state.brightness if state and state.brightness else 100
-            success = await self.async_control_device(device_id, BrightnessCommand(brightness=brightness))
+            success = await self._async_resend_command(device_id, BrightnessCommand(brightness=brightness))
             _LOGGER.debug(
                 "Sent brightness command to %s to exit music mode (brightness=%d)",
                 device.name if device else device_id,
@@ -7244,6 +7249,29 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 self._h6104_tv_settings[device_id] = previous
                 raise
             return True
+
+    def dreamview_sync_mode(self, device_id: str) -> str | None:
+        """Return the DreamView sync mode chosen for this device, if any (#241)."""
+        return self._dreamview_sync_modes.get(device_id)
+
+    def set_dreamview_sync_mode(self, device_id: str, sync_mode: str) -> None:
+        """Remember the sync mode the next DreamView ON sends, without sending (#241)."""
+        self._dreamview_sync_modes[device_id] = sync_mode
+
+    async def async_set_dreamview_sync_mode(self, device_id: str, sync_mode: str) -> bool:
+        """Choose the DreamView sync mode; resend DreamView ON when it is on (#241).
+
+        While DreamView is off the mode is only remembered, so picking a mode
+        never starts syncing by itself; the switch then starts it in that mode.
+
+        Returns:
+            False when DreamView is on and the device rejected the new mode.
+        """
+        self._dreamview_sync_modes[device_id] = sync_mode
+        state = self._states.get(device_id)
+        if state is None or not state.dreamview_enabled:
+            return True
+        return await self.async_send_dreamview(device_id, True)
 
     async def async_send_dreamview(self, device_id: str, enabled: bool) -> bool:
         """Send DreamView command via REST API, with BLE fallback.
@@ -7321,7 +7349,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             )
             return False
 
-        success = await self._ble_manager.async_send_dreamview(device_id, device.sku)
+        success = await self._ble_manager.async_send_dreamview(
+            device_id, device.sku, self._dreamview_sync_modes.get(device_id)
+        )
 
         if success:
             state = self._states.get(device_id)

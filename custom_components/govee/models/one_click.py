@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -104,21 +105,48 @@ def _parse_steps(iot_rules: object) -> tuple[OneClickStep, ...]:
     return tuple(steps)
 
 
-def _stable_id(one_click: dict[str, Any], component: dict[str, Any], name: str, group_name: str | None) -> str:
-    """Build the stable id: groupId_presetId, else a deterministic hash of group name and name."""
+def _primary_id(one_click: dict[str, Any], component: dict[str, Any]) -> str | None:
+    """Return ``groupId_presetId`` when both are present, else None."""
     preset_id = _first(one_click.get("presetId"), one_click.get("id"))
     group_id = _first(one_click.get("groupId"), component.get("groupId"))
     if preset_id is not None and group_id is not None:
         return f"{group_id}_{preset_id}"
-    digest = hashlib.sha1(f"{group_name or ''}\0{name}".encode(), usedforsecurity=False).hexdigest()
+    return None
+
+
+def _hash_id(*parts: str) -> str:
+    """Return a deterministic ``oc_`` id from the given text parts."""
+    digest = hashlib.sha1("\0".join(parts).encode(), usedforsecurity=False).hexdigest()
     return f"oc_{digest[:12]}"
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    primary_id: str | None
+    name: str
+    group_name: str | None
+    steps: tuple[OneClickStep, ...]
+
+    @property
+    def name_id(self) -> str:
+        return _hash_id(self.group_name or "", self.name)
+
+    @property
+    def content_id(self) -> str:
+        return _hash_id(self.group_name or "", self.name, *(f"{s.topic}\0{s.payload}" for s in self.steps))
 
 
 def parse_one_clicks(body: Any) -> OneClickParseResult:
     """Parse an ``exec-plat/home`` response body into Tap-to-Runs.
 
-    Never raises on shape problems. A oneClick with no valid step, a malformed
-    entry, or a duplicate id is skipped and counted.
+    Never raises on shape problems. A oneClick with no valid step or a
+    malformed entry is skipped and counted, and so is an exact repeat (same
+    id, name and steps, as when one Tap-to-Run is listed in two components).
+
+    The id is ``groupId_presetId`` when that pair is unique. Accounts where
+    several different Tap-to-Runs share the pair (#328: only one of four was
+    kept) fall back to a hash of group name and name, and to a hash of the
+    steps as well when the names also repeat, so no Tap-to-Run is dropped.
 
     Args:
         body: Decoded JSON response.
@@ -133,8 +161,7 @@ def parse_one_clicks(body: Any) -> OneClickParseResult:
     if not isinstance(components, list):
         return OneClickParseResult()
 
-    found: list[OneClick] = []
-    seen: set[str] = set()
+    candidates: list[_Candidate] = []
     skipped = 0
     for component in components:
         if not isinstance(component, dict):
@@ -152,10 +179,29 @@ def parse_one_clicks(body: Any) -> OneClickParseResult:
                 skipped += 1
                 continue
             group_name = _first(entry.get("groupName"), component.get("groupName"), component.get("name"))
-            one_click_id = _stable_id(entry, component, name, group_name)
-            if one_click_id in seen:
+            candidate = _Candidate(_primary_id(entry, component), name, group_name, steps)
+            if candidate in candidates:
                 skipped += 1
                 continue
-            seen.add(one_click_id)
-            found.append(OneClick(id=one_click_id, name=name, group_name=group_name, steps=steps))
+            candidates.append(candidate)
+
+    primary_counts = Counter(c.primary_id for c in candidates if c.primary_id is not None)
+    name_counts = Counter(c.name_id for c in candidates)
+    found: list[OneClick] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        if candidate.primary_id is not None and primary_counts[candidate.primary_id] == 1:
+            one_click_id = candidate.primary_id
+        elif name_counts[candidate.name_id] == 1:
+            one_click_id = candidate.name_id
+        else:
+            one_click_id = candidate.content_id
+        if one_click_id in seen:
+            # Same group, name and steps under different preset ids: one scene is enough.
+            skipped += 1
+            continue
+        seen.add(one_click_id)
+        found.append(
+            OneClick(id=one_click_id, name=candidate.name, group_name=candidate.group_name, steps=candidate.steps)
+        )
     return OneClickParseResult(one_clicks=tuple(found), skipped=skipped)

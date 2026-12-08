@@ -132,10 +132,12 @@ CONF_API_TEMPERATURE_UNIT: Final = "api_temperature_unit"
 # coordinator synthesises the capability and sends colour over AWS IoT.
 MQTT_COLOR_SKUS: Final = frozenset({"H7073"})
 
-# SKUs that must never receive a LAN power-off (#308, H60A6: firmware 1.00.48
-# reboots on LAN ``turn`` value 0 and comes back on; cloud off works). Power-on
-# and every other LAN command still go over LAN.
-LAN_POWER_OFF_EXCLUDED_SKUS: Final = frozenset({"H60A6"})
+# SKUs whose power-off must not go over LAN up to and including the given
+# firmware (#308, H60A6: 1.00.48 reboots on LAN ``turn`` value 0 and comes back
+# on; 1.00.49 turns off normally, confirmed by two owners). The version is the
+# LAN scan reply's ``wifiVersionSoft``; an unknown or unparsable version keeps
+# the exclusion. Power-on and every other LAN command still go over LAN.
+LAN_POWER_OFF_EXCLUDED_SKUS: Final[dict[str, str]] = {"H60A6": "1.00.48"}
 
 # SKUs whose reported brightness (REST poll and AWS IoT push) is on a raw
 # (low, high) scale instead of the 1-100 the API advertises: the H6054 reports
@@ -782,6 +784,7 @@ SUFFIX_PURIFIER_MODE_SELECT: Final = "_purifier_mode_select"
 SUFFIX_PRESET_SCENE_SELECT: Final = "_preset_scene_select"
 SUFFIX_NIGHTLIGHT_SCENE_SELECT: Final = "_nightlight_scene_select"
 SUFFIX_LIGHT_MODE_SELECT: Final = "_light_mode_select"
+SUFFIX_DREAMVIEW_SYNC_MODE_SELECT: Final = "_dreamview_sync_mode"
 # H7175 kettle. The water heater is suffixed so the kettle's existing power
 # switch keeps its bare-device-id unique_id.
 SUFFIX_KETTLE: Final = "_kettle"

@@ -38,7 +38,20 @@ DREAMVIEW_SATURATION_MAX = 0x64  # Saturation, 0x00-0x64
 # on the generic frame but shows nothing (the app lists neither Part nor All);
 # this frame, posted and confirmed on two H6099s, starts the sync (#241).
 DREAMVIEW_FRAME_OVERRIDES: dict[str, tuple[int, ...]] = {
-    "H6099": (0x33, 0x05, 0x00, 0x01, 0x08, 0x64, 0x00, 0x02),
+    "H6099": (0x33, 0x05, 0x00, 0x01, 0x08, 0x64, 0x00, 0x02),  # Part + Game
+}
+
+# Sync modes the app offers, per model: Part (zone aware) or All (average
+# screen colour), each as Movie (smooth) or Game (fast). Byte 3 is Movie 00 /
+# Game 01 and byte 4 Part 08 / All 09; all four frames were posted and used
+# by an H6099 owner (#241). The DreamView switch sends the chosen mode's frame.
+DREAMVIEW_SYNC_MODE_FRAMES: dict[str, dict[str, tuple[int, ...]]] = {
+    "H6099": {
+        "part_movie": (0x33, 0x05, 0x00, 0x00, 0x08, 0x64, 0x00, 0x02),
+        "part_game": (0x33, 0x05, 0x00, 0x01, 0x08, 0x64, 0x00, 0x02),
+        "all_movie": (0x33, 0x05, 0x00, 0x00, 0x09, 0x64, 0x00, 0x02),
+        "all_game": (0x33, 0x05, 0x00, 0x01, 0x09, 0x64, 0x00, 0x02),
+    },
 }
 DIY_MODE_INDICATOR = 0x0A  # DIY mode indicator
 
@@ -332,7 +345,7 @@ def build_ripple_flow_ptreal(speed: int) -> list[int]:
     return [MUSIC_PACKET_PREFIX, 0x05, 0x2C, 0x01, 0x03, max(0, min(100, int(speed)))]
 
 
-def build_dreamview_packet(sku: str | None = None) -> bytes:
+def build_dreamview_packet(sku: str | None = None, sync_mode: str | None = None) -> bytes:
     """Build the DreamView (video/camera sync) activation packet.
 
     Byte 2 of a ``0x33 0x05`` frame selects the colour operation mode, and
@@ -350,10 +363,16 @@ def build_dreamview_packet(sku: str | None = None) -> bytes:
 
     Args:
         sku: Device model; a model in ``DREAMVIEW_FRAME_OVERRIDES`` gets its own frame.
+        sync_mode: A key of the model's ``DREAMVIEW_SYNC_MODE_FRAMES`` entry; an
+            unknown mode, or a model without one, gets the default frame.
 
     Returns:
         20-byte BLE packet that enables video mode.
     """
+    if sku and sync_mode:
+        mode_frame = DREAMVIEW_SYNC_MODE_FRAMES.get(sku.upper(), {}).get(sync_mode)
+        if mode_frame is not None:
+            return build_packet(list(mode_frame))
     override = DREAMVIEW_FRAME_OVERRIDES.get(sku.upper()) if sku else None
     if override is not None:
         return build_packet(list(override))
