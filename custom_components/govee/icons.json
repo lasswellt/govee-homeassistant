@@ -51,6 +51,24 @@
       },
       "reported_online": {
         "default": "mdi:cloud-check-outline"
+      },
+      "ice_maker_ice_full": {
+        "default": "mdi:cube-outline",
+        "state": {
+          "on": "mdi:cube"
+        }
+      },
+      "ice_maker_water_shortage": {
+        "default": "mdi:water",
+        "state": {
+          "on": "mdi:water-off"
+        }
+      },
+      "ice_maker_bin_removed": {
+        "default": "mdi:tray",
+        "state": {
+          "on": "mdi:tray-alert"
+        }
       }
     },
     "button": {
@@ -152,6 +170,15 @@
       },
       "govee_tv_area": {
         "default": "mdi:monitor-screenshot"
+      },
+      "ice_maker_size": {
+        "default": "mdi:cube-outline"
+      },
+      "ice_maker_mode": {
+        "default": "mdi:snowflake",
+        "state": {
+          "cleaning": "mdi:spray-bottle"
+        }
       }
     },
     "sensor": {
@@ -209,6 +236,15 @@
       },
       "last_measurement": {
         "default": "mdi:clock-check-outline"
+      },
+      "ice_maker_run_state": {
+        "default": "mdi:snowflake",
+        "state": {
+          "no_water": "mdi:water-off",
+          "bin_removed": "mdi:tray-alert",
+          "defrosting": "mdi:snowflake-melt",
+          "standby": "mdi:power-sleep"
+        }
       }
     },
     "switch": {
@@ -271,6 +307,9 @@
       },
       "govee_base_light": {
         "default": "mdi:lamp"
+      },
+      "ice_maker_precool": {
+        "default": "mdi:snowflake-thermometer"
       }
     },
     "water_heater": {
@@ -281,6 +320,11 @@
     "scene": {
       "one_click": {
         "default": "mdi:gesture-tap-button"
+      }
+    },
+    "event": {
+      "ice_maker_event": {
+        "default": "mdi:bell-outline"
       }
     }
   }

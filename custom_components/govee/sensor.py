@@ -46,6 +46,7 @@ from .const import (
 )
 from .coordinator import GoveeConfigEntry, GoveeCoordinator
 from .entity import GoveeEntity
+from .ice_maker import ice_maker_sensors
 from .kettle.entities import kettle_sensors
 from .models import GoveeDevice, TransportHealth, TransportKind
 from .models.device import GoveeLeakSensor, leak_sensor_device_info
@@ -220,6 +221,7 @@ async def async_setup_entry(
             entities.append(GoveeThermoBatterySensor(coordinator, device))
 
     entities.extend(kettle_sensors(coordinator))
+    entities.extend(ice_maker_sensors(coordinator))
 
     # Register gateway hubs (leak + thermo) before async_add_entities so the
     # entities' `via_device` links resolve (must run after orphan-cleanup in

@@ -297,6 +297,16 @@
           "part": "Part of screen",
           "whole": "Whole screen"
         }
+      },
+      "ice_maker_size": {
+        "name": "Ice size"
+      },
+      "ice_maker_mode": {
+        "name": "Mode",
+        "state": {
+          "ice_making": "Ice making",
+          "cleaning": "Cleaning"
+        }
       }
     },
     "switch": {
@@ -374,6 +384,9 @@
       },
       "govee_base_light": {
         "name": "Base light"
+      },
+      "ice_maker_precool": {
+        "name": "Pre-cool"
       }
     },
     "sensor": {
@@ -508,6 +521,22 @@
       },
       "kettle_keep_warm_remaining": {
         "name": "Keep warm remaining"
+      },
+      "ice_maker_run_state": {
+        "name": "Status",
+        "state": {
+          "making": "Making ice",
+          "full": "Ice full",
+          "no_water": "Out of water",
+          "bin_removed": "Ice bin removed",
+          "defrosting": "Defrosting",
+          "standby": "Standby"
+        },
+        "state_attributes": {
+          "off_reasons": {
+            "name": "Off reasons"
+          }
+        }
       }
     },
     "binary_sensor": {
@@ -558,6 +587,15 @@
       },
       "kettle_on_base": {
         "name": "On base"
+      },
+      "ice_maker_ice_full": {
+        "name": "Ice full"
+      },
+      "ice_maker_water_shortage": {
+        "name": "Water shortage"
+      },
+      "ice_maker_bin_removed": {
+        "name": "Ice bin removed"
       }
     },
     "fan": {
@@ -627,6 +665,17 @@
           "event_type": {
             "state": {
               "pressed": "Pressed"
+            }
+          }
+        }
+      },
+      "ice_maker_event": {
+        "name": "Ice maker event",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "cleaning_completed": "Cleaning completed",
+              "run_interrupted": "Run interrupted"
             }
           }
         }

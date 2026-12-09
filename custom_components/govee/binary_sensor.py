@@ -38,6 +38,7 @@ from .const import (
 )
 from .coordinator import GoveeConfigEntry, GoveeCoordinator
 from .entity import GoveeEntity
+from .ice_maker import ice_maker_binary_sensors
 from .kettle.entities import kettle_binary_sensors
 from .models import TransportKind
 from .models.transport import TRANSPORT_KINDS
@@ -128,6 +129,7 @@ async def async_setup_entry(
         _LOGGER.debug("Transport connectivity entities disabled via options; skipping")
 
     entities.extend(kettle_binary_sensors(coordinator))
+    entities.extend(ice_maker_binary_sensors(coordinator))
 
     # Leak sensor entities — always exposed when leak sensors are discovered.
     # Register hub devices first so leak sensors' `via_device` link resolves

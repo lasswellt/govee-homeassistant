@@ -69,6 +69,7 @@ custom_components/govee/
 ├── ble_passthrough.py   # BLE frames tunnelled over AWS IoT
 ├── brightness.py        # HA <-> device brightness scaling (lights and segments)
 ├── status_burst.py      # Repeated AWS IoT status queries (govee.request_status)
+├── ice_maker.py         # Ice maker entities (H8120, #329); status decoder in models/ice_maker.py
 ├── kettle/              # H7175 kettle: frames.py decoder, manager.py coordinator helper,
 │                        #   modes.py brew modes, entities.py kettle entities, labels.py slot labels
 ├── const.py             # Constants

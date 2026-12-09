@@ -219,6 +219,16 @@
           "black_tea_boil": "Te negre / bullir",
           "manual": "Manual"
         }
+      },
+      "ice_maker_size": {
+        "name": "Mida del gel"
+      },
+      "ice_maker_mode": {
+        "name": "Mode",
+        "state": {
+          "ice_making": "Fer gel",
+          "cleaning": "Neteja"
+        }
       }
     },
     "switch": {
@@ -287,6 +297,9 @@
       },
       "govee_base_light": {
         "name": "Llum de base"
+      },
+      "ice_maker_precool": {
+        "name": "Prerefrigeració"
       }
     },
     "sensor": {
@@ -365,6 +378,22 @@
       },
       "kettle_keep_warm_remaining": {
         "name": "Temps restant de mantenir calent"
+      },
+      "ice_maker_run_state": {
+        "name": "Estat",
+        "state": {
+          "making": "Fent gel",
+          "full": "Gel ple",
+          "no_water": "Sense aigua",
+          "bin_removed": "Cubeta de gel retirada",
+          "defrosting": "Descongelant",
+          "standby": "En espera"
+        },
+        "state_attributes": {
+          "off_reasons": {
+            "name": "Motius d'aturada"
+          }
+        }
       }
     },
     "binary_sensor": {
@@ -403,6 +432,15 @@
       },
       "kettle_on_base": {
         "name": "A la base"
+      },
+      "ice_maker_ice_full": {
+        "name": "Gel ple"
+      },
+      "ice_maker_water_shortage": {
+        "name": "Falta d'aigua"
+      },
+      "ice_maker_bin_removed": {
+        "name": "Cubeta de gel retirada"
       }
     },
     "fan": {
@@ -466,6 +504,17 @@
           "event_type": {
             "state": {
               "pressed": "Premut"
+            }
+          }
+        }
+      },
+      "ice_maker_event": {
+        "name": "Esdeveniment de la màquina de gel",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "cleaning_completed": "Neteja completada",
+              "run_interrupted": "Funcionament interromput"
             }
           }
         }

@@ -46,6 +46,7 @@ from .const import (
 )
 from .coordinator import GoveeConfigEntry, GoveeCoordinator
 from .entity import GoveeEntity
+from .ice_maker import ice_maker_switches
 from .models import (
     GoveeDevice,
     MusicModeCommand,
@@ -166,7 +167,7 @@ async def async_setup_entry(
         if (
             device.supports_power
             and not device.is_group
-            and (device.is_heater or device.is_kettle or device.is_aroma_diffuser)
+            and (device.is_heater or device.is_kettle or device.is_aroma_diffuser or device.is_ice_maker)
         ):
             entities.append(GoveeAppliancePowerSwitchEntity(coordinator, device))
 
@@ -232,6 +233,9 @@ async def async_setup_entry(
                 translation_key, suffix = spec
                 entities.append(GoveeNamedLightSwitchEntity(coordinator, device, instance, translation_key, suffix))
                 _LOGGER.debug("Created named light switch %s for %s", instance, device.name)
+
+    # Ice makers: pre-cool (#329).
+    entities.extend(ice_maker_switches(coordinator))
 
     async_add_entities(entities)
     _LOGGER.debug("Set up %d Govee switch entities", len(entities))

@@ -16,6 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import GoveeConfigEntry, GoveeCoordinator
+from .ice_maker import ice_maker_events
 from .kettle.entities import kettle_events
 from .models.device import GoveeLeakSensor, leak_sensor_device_info
 from .registry import hub_link_info
@@ -43,10 +44,12 @@ async def async_setup_entry(
         entities.append(GoveeLeakButtonEvent(coordinator, sensor))
     # H7175 kettles: the kettle's own button.
     entities.extend(kettle_events(coordinator))
+    # Ice makers: cleaning completed, run interrupted (#329).
+    entities.extend(ice_maker_events(coordinator))
 
     if entities:
         async_add_entities(entities)
-        _LOGGER.debug("Set up %d Govee leak button event entities", len(entities))
+        _LOGGER.debug("Set up %d Govee event entities", len(entities))
 
 
 class GoveeLeakButtonEvent(EventEntity):

@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from typing import Any, Protocol
 
 from .energy_counter import answers_other_client, uptime_from_sta
+from .ice_maker import decode_ice_maker_status
 
 # Candidate keys a thermometer/hygrometer reading may hide behind. The Govee
 # state shape varies by SKU and transport: REST returns either a plain number
@@ -301,6 +302,16 @@ class GoveeDeviceState:
     # Live/level flag, not edge-latched like water_full: it clears on its own
     # once the app's pump-fault alert clears.
     pump_state: bool | None = None
+
+    # Ice maker (H8120, #329). The run state and bin-out flag come only from
+    # the AWS IoT ``sta.stc`` status; full bin and water shortage also from
+    # the OpenAPI event pushes. All are push-only, so the Developer poll
+    # carries them over.
+    ice_maker_run_state: str | None = None
+    ice_full: bool | None = None
+    water_shortage: bool | None = None
+    ice_bin_removed: bool | None = None
+    ice_maker_off_reasons: tuple[str, ...] | None = None
 
     # Hose-connection mode for pump-model dehumidifiers (H7152 "Max"),
     # decoded from byte offset 9 of the AWS IoT ``aa 19`` status frame.
@@ -1124,6 +1135,19 @@ class GoveeDeviceState:
             self.active_scene_name = None
             self.active_scene_param_id = None
             self.active_diy_scene = None
+
+    def update_ice_maker_from_status(self, sta: object) -> bool:
+        """Apply an ice maker's ``sta.stc`` status (#329); True if it decoded."""
+        status = decode_ice_maker_status(sta)
+        if status is None:
+            return False
+        self.ice_maker_run_state = status.run_state
+        if status.ice_full is not None:
+            self.ice_full = status.ice_full
+        self.water_shortage = status.water_shortage
+        self.ice_bin_removed = status.bin_removed
+        self.ice_maker_off_reasons = status.off_reasons
+        return True
 
     def update_pump_state_from_frames(self, frames: Iterable[bytes]) -> bool:
         """Apply the pump-fault flag an H7152 carries in its AWS IoT push.

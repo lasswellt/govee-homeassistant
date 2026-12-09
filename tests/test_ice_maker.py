@@ -1,0 +1,433 @@
+"""Ice maker support (H8120 Nugget Ice Maker Pro, issue #329).
+
+The capabilities are those of the H8120 diagnostics attached to #329; the
+``stc`` strings are the status pushes posted there.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from homeassistant.core import State
+from homeassistant.exceptions import ServiceValidationError
+
+from custom_components.govee import binary_sensor, event, light, select, sensor, switch
+from custom_components.govee.coordinator import GoveeCoordinator
+from custom_components.govee.ice_maker import (
+    GoveeIceMakerBinRemovedSensor,
+    GoveeIceMakerEvent,
+    GoveeIceMakerIceFullSensor,
+    GoveeIceMakerModeSelect,
+    GoveeIceMakerPrecoolSwitch,
+    GoveeIceMakerRunStateSensor,
+    GoveeIceMakerSizeSelect,
+    GoveeIceMakerWaterShortageSensor,
+)
+from custom_components.govee.models import GoveeDeviceState, ToggleCommand, WorkModeCommand
+from custom_components.govee.models.device import (
+    CAPABILITY_COLOR_SETTING,
+    CAPABILITY_EVENT,
+    CAPABILITY_MODE,
+    CAPABILITY_ON_OFF,
+    CAPABILITY_RANGE,
+    CAPABILITY_TOGGLE,
+    CAPABILITY_WORK_MODE,
+    DEVICE_TYPE_ICE_MAKER,
+    GoveeDevice,
+)
+from custom_components.govee.models.ice_maker import decode_ice_maker_status
+from custom_components.govee.switch import GoveeAppliancePowerSwitchEntity
+from custom_components.govee.transport_health import TransportHealthTracker
+from tests.test_cov_coordinator_control import _add, _coordinator
+from tests.test_cov_switch import _cap, _device
+
+DEV = "AA:BB:CC:DD:EE:FF:81:20"
+
+H8120_WORK_MODE = {
+    "dataType": "STRUCT",
+    "fields": [
+        {"fieldName": "workMode", "dataType": "ENUM", "options": [{"name": "IceMakingMode", "value": 1}]},
+        {
+            "fieldName": "modeValue",
+            "dataType": "ENUM",
+            "options": [
+                {
+                    "name": "IceMakingMode",
+                    "options": [
+                        {"name": "Small Nugget", "value": 1},
+                        {"name": "Medium Nugget", "value": 2},
+                        {"name": "Large Nugget", "value": 3},
+                    ],
+                }
+            ],
+        },
+    ],
+}
+H7172_WORK_MODE = {
+    "dataType": "STRUCT",
+    "fields": [
+        {
+            "fieldName": "workMode",
+            "options": [
+                {"name": "LargeIce", "value": 1},
+                {"name": "MediumIce", "value": 2},
+                {"name": "SmallIce", "value": 3},
+            ],
+        }
+    ],
+}
+
+# Status pushes from #329.
+STC_FULL = (
+    "11_3_59_40261 0_1_1_0 0_0_0_0 1_0_0_0.00_1 2_0_0_1_758 0_704_0_1934_100_8_75_0 "
+    "49_120_0_1_94_0_0_0_0_0_0_0_10700_0_0_0_0.85_399"
+)
+STC_APP_OFF = (
+    "01_4_48_20363 0_1_1_0 0_0_0_0 1_0_0_0.01_1 0_0_0_0_1260 0_896_0_1652_8_13_2_0 "
+    "23_112_0_1_120_0_0_0_0_0_0_0_10700_4_0_0_0.85_52"
+)
+STC_MAKING = "01_4_48_20363 1_127_0_0 6_1_2_0 1_0_0_0.01_1 1_0_0_0_300"
+STC_NO_WATER = "01_4_48_20363 0_2_2_0 0_0_0_0 1_0_0_0 3_0_0_0_0 0 1_0_0_0_0_0_0_0_0_0_0_0_0_32"
+STC_BIN_OUT = "01_4_48_20363 0_3_8_0 0_0_0_0 1_0_0_0 0_0_0_0_0 0 1_0_0_0_0_0_0_0_0_0_0_0_0_64"
+STC_DEFROST = "01_4_48_20363 4_18_0_32 0_0_0_0"
+STC_IDLE = "01_4_48_20363 0_0_0_0"
+
+
+def _h8120(sku: str = "H8120", work_mode: dict[str, Any] | None = None) -> GoveeDevice:
+    return _device(
+        DEV,
+        sku,
+        "Ice maker",
+        DEVICE_TYPE_ICE_MAKER,
+        _cap(CAPABILITY_ON_OFF, "powerSwitch"),
+        _cap(CAPABILITY_TOGGLE, "iceMakingToggle"),
+        _cap(CAPABILITY_WORK_MODE, "workMode", work_mode or H8120_WORK_MODE),
+        _cap(CAPABILITY_TOGGLE, "precoolToggle"),
+        _cap(CAPABILITY_TOGGLE, "nightlightToggle"),
+        _cap(CAPABILITY_RANGE, "brightness", {"range": {"min": 1, "max": 100}}),
+        _cap(CAPABILITY_COLOR_SETTING, "colorRgb"),
+        _cap(CAPABILITY_MODE, "nightlightScene", {"options": [{"name": "Party", "value": 1}]}),
+        _cap(CAPABILITY_EVENT, "lackWaterEvent"),
+        _cap(CAPABILITY_EVENT, "iceFull" if sku == "H8120" else "iceFullEvent"),
+        _cap(CAPABILITY_EVENT, "cleaningCompletedEvent"),
+        _cap(CAPABILITY_EVENT, "runInterruptEvent"),
+    )
+
+
+def _platform_coordinator(device: GoveeDevice, state: GoveeDeviceState | None = None) -> MagicMock:
+    coordinator = MagicMock()
+    coordinator.devices = {device.device_id: device}
+    coordinator.get_state = MagicMock(return_value=state or GoveeDeviceState.create_empty(device.device_id))
+    coordinator.async_get_scenes = AsyncMock(return_value=[])
+    coordinator.async_get_diy_scenes = AsyncMock(return_value=[])
+    coordinator.leak_sensors = {}
+    coordinator.async_control_device = AsyncMock(return_value=True)
+    return coordinator
+
+
+async def _setup(module: Any, coordinator: MagicMock) -> list[Any]:
+    entry = MagicMock()
+    entry.runtime_data = coordinator
+    entry.options = {}
+    added: list[Any] = []
+    await module.async_setup_entry(MagicMock(), entry, added.extend)
+    return added
+
+
+class TestDecoder:
+    @pytest.mark.parametrize(
+        ("stc", "run_state", "ice_full", "water", "bin_out", "reasons"),
+        [
+            (STC_FULL, "full", True, False, False, ()),
+            (STC_APP_OFF, "full", False, False, False, ("app",)),
+            (STC_MAKING, "making", False, False, False, ()),
+            (STC_NO_WATER, "no_water", False, True, False, ("no_water",)),
+            (STC_BIN_OUT, "bin_removed", False, False, True, ("bin_removed",)),
+            (STC_DEFROST, "defrosting", None, False, False, ()),
+            (STC_IDLE, "standby", None, False, False, ()),
+        ],
+    )
+    def test_posted_statuses(self, stc, run_state, ice_full, water, bin_out, reasons) -> None:
+        status = decode_ice_maker_status({"stc": stc})
+        assert status is not None
+        assert status.run_state == run_state
+        assert status.ice_full is ice_full
+        assert status.water_shortage is water
+        assert status.bin_removed is bin_out
+        assert status.off_reasons == reasons
+
+    def test_off_code_bits_combine(self) -> None:
+        status = decode_ice_maker_status({"stc": "0 0_128_0_0 0 0 0 0 1_0_0_0_0_0_0_0_0_0_0_0_0_10"})
+        assert status is not None
+        assert status.off_reasons == ("button", "schedule")
+
+    def test_water_shortage_from_the_off_code_alone(self) -> None:
+        status = decode_ice_maker_status({"stc": "0 0_128_0_0 0 0 0 0 1_0_0_0_0_0_0_0_0_0_0_0_0_32"})
+        assert status is not None and status.water_shortage is True
+
+    @pytest.mark.parametrize(
+        "sta",
+        [None, "stc", {}, {"stc": 5}, {"stc": ""}, {"stc": "1_2_3"}, {"stc": "1 0_1"}, {"stc": "1 a_b_c_d"}],
+    )
+    def test_unusable_status_is_none(self, sta) -> None:
+        assert decode_ice_maker_status(sta) is None
+
+
+class TestDevice:
+    def test_is_not_a_light(self) -> None:
+        device = _h8120()
+        assert device.is_ice_maker
+        assert not device.is_light_device
+        assert device.has_nightlight_light
+        assert device.decodes_ice_maker_status
+
+    def test_h8120_sizes_are_mode_values(self) -> None:
+        assert _h8120().get_ice_maker_size_options() == [
+            {"name": "Small Nugget", "work_mode": 1, "mode_value": 1},
+            {"name": "Medium Nugget", "work_mode": 1, "mode_value": 2},
+            {"name": "Large Nugget", "work_mode": 1, "mode_value": 3},
+        ]
+
+    def test_h7172_sizes_are_work_modes(self) -> None:
+        device = _h8120("H7172", H7172_WORK_MODE)
+        assert [o["name"] for o in device.get_ice_maker_size_options()] == ["LargeIce", "MediumIce", "SmallIce"]
+        assert device.get_ice_maker_size_options()[0] == {"name": "LargeIce", "work_mode": 1, "mode_value": 0}
+        assert device.supports_ice_full_event
+        assert not device.decodes_ice_maker_status
+
+    def test_other_devices_have_no_sizes(self) -> None:
+        light_device = _device(DEV, "H6072", "Lamp", "devices.types.light", _cap(CAPABILITY_ON_OFF, "powerSwitch"))
+        assert light_device.get_ice_maker_size_options() == []
+        no_work_mode = _device(DEV, "H8120", "Ice", DEVICE_TYPE_ICE_MAKER, _cap(CAPABILITY_ON_OFF, "powerSwitch"))
+        assert no_work_mode.get_ice_maker_size_options() == []
+        assert not no_work_mode.supports_precool
+        assert not no_work_mode.supports_ice_maker_run_events
+
+
+class TestPlatforms:
+    @pytest.mark.asyncio
+    async def test_entities(self) -> None:
+        coordinator = _platform_coordinator(_h8120())
+        assert not [e for e in await _setup(light, coordinator) if type(e).__name__ == "GoveeLightEntity"]
+        switches = await _setup(switch, coordinator)
+        assert {type(e) for e in switches} >= {GoveeAppliancePowerSwitchEntity, GoveeIceMakerPrecoolSwitch}
+        selects = {type(e) for e in await _setup(select, coordinator)}
+        assert {GoveeIceMakerSizeSelect, GoveeIceMakerModeSelect} <= selects
+        binary = {type(e) for e in await _setup(binary_sensor, coordinator)}
+        assert {
+            GoveeIceMakerIceFullSensor,
+            GoveeIceMakerWaterShortageSensor,
+            GoveeIceMakerBinRemovedSensor,
+        } <= binary
+        assert GoveeIceMakerRunStateSensor in {type(e) for e in await _setup(sensor, coordinator)}
+        assert GoveeIceMakerEvent in {type(e) for e in await _setup(event, coordinator)}
+
+    @pytest.mark.asyncio
+    async def test_undecoded_ice_maker_gets_only_its_event_sensors(self) -> None:
+        coordinator = _platform_coordinator(_h8120("H7172", H7172_WORK_MODE))
+        binary = {type(e) for e in await _setup(binary_sensor, coordinator)}
+        assert GoveeIceMakerBinRemovedSensor not in binary
+        assert GoveeIceMakerIceFullSensor in binary
+        assert GoveeIceMakerRunStateSensor not in {type(e) for e in await _setup(sensor, coordinator)}
+
+
+def _entity(cls: type, state: GoveeDeviceState | None = None, last: State | None = None) -> Any:
+    device = _h8120()
+    coordinator = _platform_coordinator(device, state)
+    entity = cls(coordinator, device)
+    entity.hass = MagicMock()
+    entity.async_write_ha_state = MagicMock()
+    entity.async_get_last_state = AsyncMock(return_value=last)
+    return entity
+
+
+class TestEntities:
+    @pytest.mark.asyncio
+    async def test_size_select(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        entity = _entity(GoveeIceMakerSizeSelect, state, State("select.x", "Large Nugget"))
+        assert entity.current_option is None
+        await entity.async_added_to_hass()
+        assert entity.current_option == "Large Nugget"
+
+        await entity.async_select_option("Small Nugget")
+        cmd = entity.coordinator.async_control_device.await_args.args[1]
+        assert cmd == WorkModeCommand(work_mode=1, mode_value=1)
+        with pytest.raises(ServiceValidationError):
+            await entity.async_select_option("Huge")
+
+    @pytest.mark.asyncio
+    async def test_size_restore_skips_a_known_or_unknown_value(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        state.work_mode, state.mode_value = 1, 2
+        entity = _entity(GoveeIceMakerSizeSelect, state, State("select.x", "Large Nugget"))
+        await entity.async_added_to_hass()
+        assert entity.current_option == "Medium Nugget"
+        entity = _entity(GoveeIceMakerSizeSelect, GoveeDeviceState.create_empty(DEV), State("select.x", "?"))
+        await entity.async_added_to_hass()
+        assert entity.current_option is None
+        entity.coordinator.get_state.return_value = None
+        assert entity.current_option is None
+
+    @pytest.mark.asyncio
+    async def test_mode_select(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        entity = _entity(GoveeIceMakerModeSelect, state, State("select.x", "cleaning"))
+        assert entity.current_option is None
+        await entity.async_added_to_hass()
+        assert entity.current_option == "cleaning"
+        state.toggles["iceMakingToggle"] = False
+        assert entity.current_option == "ice_making"
+
+        await entity.async_select_option("cleaning")
+        cmd = entity.coordinator.async_control_device.await_args.args[1]
+        assert cmd == ToggleCommand(toggle_instance="iceMakingToggle", enabled=True)
+        with pytest.raises(ServiceValidationError):
+            await entity.async_select_option("melting")
+
+    @pytest.mark.asyncio
+    async def test_toggle_restore_ignores_unknown_and_known_values(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        entity = _entity(GoveeIceMakerPrecoolSwitch, state, State("switch.x", "unavailable"))
+        await entity.async_added_to_hass()
+        assert entity.is_on is None
+        state.toggles["precoolToggle"] = False
+        entity = _entity(GoveeIceMakerPrecoolSwitch, state, State("switch.x", "on"))
+        await entity.async_added_to_hass()
+        assert entity.is_on is False
+
+    @pytest.mark.asyncio
+    async def test_precool_switch(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        entity = _entity(GoveeIceMakerPrecoolSwitch, state, State("switch.x", "on"))
+        await entity.async_added_to_hass()
+        assert entity.is_on is True
+        await entity.async_turn_off()
+        assert entity.coordinator.async_control_device.await_args.args[1] == ToggleCommand(
+            toggle_instance="precoolToggle", enabled=False
+        )
+        await entity.async_turn_on()
+        assert entity.coordinator.async_control_device.await_args.args[1].enabled is True
+
+    @pytest.mark.asyncio
+    async def test_flag_sensors_restore_until_pushed(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        water = _entity(GoveeIceMakerWaterShortageSensor, state, State("binary_sensor.x", "on"))
+        await water.async_added_to_hass()
+        assert water.is_on is True
+
+        state.ice_full = False
+        full = _entity(GoveeIceMakerIceFullSensor, state, State("binary_sensor.x", "on"))
+        await full.async_added_to_hass()
+        assert full.is_on is False
+
+        bin_out = _entity(GoveeIceMakerBinRemovedSensor, state, State("binary_sensor.x", "unknown"))
+        await bin_out.async_added_to_hass()
+        assert bin_out.is_on is None
+
+    def test_run_state_sensor(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        entity = _entity(GoveeIceMakerRunStateSensor, state)
+        assert entity.native_value is None
+        assert entity.extra_state_attributes == {"off_reasons": None}
+        state.update_ice_maker_from_status({"stc": STC_APP_OFF})
+        assert entity.native_value == "full"
+        assert entity.extra_state_attributes == {"off_reasons": ["app"]}
+
+    @pytest.mark.asyncio
+    async def test_event_entity_fires(self) -> None:
+        coord = _coordinator()
+        device = _h8120()
+        _add(coord, device)
+        entity = GoveeIceMakerEvent(coord, device)
+        entity.hass = MagicMock()
+        entity.async_write_ha_state = MagicMock()
+        entity._trigger_event = MagicMock()
+        await entity.async_added_to_hass()
+
+        coord._on_openapi_event(DEV, "H8120", "cleaningCompletedEvent", [{"value": 1}])
+        entity._trigger_event.assert_called_once_with("cleaning_completed")
+        entity.async_write_ha_state.assert_called_once()
+
+
+class TestCoordinator:
+    def test_status_push_is_decoded(self) -> None:
+        coord = _coordinator()
+        state = _add(coord, _h8120())
+        coord.async_set_updated_data = MagicMock()  # type: ignore[method-assign]
+
+        coord._on_mqtt_state_update(DEV, {"onOff": 0, "sta": {"stc": STC_NO_WATER}})
+
+        assert state.ice_maker_run_state == "no_water"
+        assert state.water_shortage is True
+        assert state.power_state is False
+
+    def test_other_models_ignore_the_status(self) -> None:
+        coord = _coordinator()
+        state = _add(coord, _h8120("H7172", H7172_WORK_MODE))
+        coord._on_mqtt_state_update(DEV, {"onOff": 1, "sta": {"stc": STC_NO_WATER}})
+        assert state.ice_maker_run_state is None
+
+    @pytest.mark.parametrize(
+        ("instance", "field"),
+        [("lackWaterEvent", "water_shortage"), ("iceFull", "ice_full"), ("iceFullEvent", "ice_full")],
+    )
+    def test_flag_events(self, instance: str, field: str) -> None:
+        coord = _coordinator()
+        state = _add(coord, _h8120())
+        coord.async_set_updated_data = MagicMock()  # type: ignore[method-assign]
+
+        coord._on_openapi_event(DEV, "H8120", instance, [{"value": 1}])
+        assert getattr(state, field) is True
+        coord._on_openapi_event(DEV, "H8120", instance, [{"value": 0}])
+        assert getattr(state, field) is False
+        assert coord.async_set_updated_data.call_count == 2
+
+    def test_run_events_reach_listeners_until_removed(self) -> None:
+        coord = _coordinator()
+        _add(coord, _h8120())
+        seen: list[str] = []
+        remove = coord.add_ice_maker_event_listener(DEV, seen.append)
+
+        coord._on_openapi_event(DEV, "H8120", "runInterruptEvent", [{"value": 1}])
+        remove()
+        coord._on_openapi_event(DEV, "H8120", "cleaningCompletedEvent", [{"value": 1}])
+
+        assert seen == ["run_interrupted"]
+
+    def test_unknown_event_falls_through(self) -> None:
+        coord = _coordinator()
+        state = _add(coord, _h8120())
+        coord.async_set_updated_data = MagicMock()  # type: ignore[method-assign]
+        coord._on_openapi_event(DEV, "H8120", "somethingElse", [{"value": 1}])
+        coord.async_set_updated_data.assert_not_called()
+        assert state.ice_full is None
+
+
+class TestPollKeepsPushedState:
+    @pytest.mark.asyncio
+    async def test_status_and_work_mode_survive_a_poll(self) -> None:
+        existing = GoveeDeviceState.create_empty(DEV)
+        existing.update_ice_maker_from_status({"stc": STC_FULL})
+        existing.work_mode, existing.mode_value = 1, 3
+        fresh = GoveeDeviceState.create_empty(DEV)  # the poll returns "" for all of it
+        fresh.power_state = True
+
+        coordinator = GoveeCoordinator.__new__(GoveeCoordinator)
+        coordinator._devices = {DEV: _h8120()}
+        coordinator._states = {DEV: existing}
+        coordinator._transport = TransportHealthTracker()
+        coordinator._bff_thermometer_ids = set()
+        coordinator._sensor_reading_changed_at = {}
+        coordinator.update_interval = None
+        coordinator._api_client = MagicMock()
+        coordinator._api_client.get_device_state = AsyncMock(return_value=fresh)
+
+        assert await coordinator._fetch_device_state(DEV, coordinator._devices[DEV]) is fresh
+        assert fresh.ice_maker_run_state == "full"
+        assert fresh.ice_full is True
+        assert fresh.water_shortage is False
+        assert fresh.ice_maker_off_reasons == ()
+        assert (fresh.work_mode, fresh.mode_value) == (1, 3)

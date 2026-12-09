@@ -133,6 +133,7 @@ DEVICE_TYPE_PURIFIER = "devices.types.air_purifier"
 DEVICE_TYPE_KETTLE = "devices.types.kettle"
 DEVICE_TYPE_AROMA_DIFFUSER = "devices.types.aroma_diffuser"
 DEVICE_TYPE_AIR_QUALITY_MONITOR = "devices.types.air_quality_monitor"
+DEVICE_TYPE_ICE_MAKER = "devices.types.ice_maker"
 
 # Device types that are always mains-powered. Some of them still report a
 # bogus, constant ``battery`` in the BFF ``deviceSettings`` (e.g. the H5106
@@ -151,6 +152,7 @@ MAINS_POWERED_DEVICE_TYPES = frozenset(
         DEVICE_TYPE_KETTLE,
         DEVICE_TYPE_AROMA_DIFFUSER,
         DEVICE_TYPE_AIR_QUALITY_MONITOR,
+        DEVICE_TYPE_ICE_MAKER,
     }
 )
 
@@ -216,6 +218,17 @@ INSTANCE_WATER_FULL_EVENT = "waterFullEvent"
 # sensor (hub/BFF path), the H5054 appears directly in the developer device
 # list and is processed as a regular device.
 INSTANCE_BODY_APPEARED_EVENT = "bodyAppearedEvent"
+
+# Ice makers (#329): the H8120 reports ``iceFull``, the H7172 ``iceFullEvent``
+# (docs/govee-protocol-reference.md).
+INSTANCE_ICE_MAKING_TOGGLE = "iceMakingToggle"
+INSTANCE_PRECOOL_TOGGLE = "precoolToggle"
+INSTANCE_LACK_WATER_EVENT = "lackWaterEvent"
+INSTANCE_ICE_FULL_EVENTS = frozenset({"iceFull", "iceFullEvent"})
+INSTANCE_CLEANING_COMPLETED_EVENT = "cleaningCompletedEvent"
+INSTANCE_RUN_INTERRUPT_EVENT = "runInterruptEvent"
+# Ice makers whose AWS IoT ``sta.stc`` status is decoded (models/ice_maker.py).
+ICE_MAKER_STATUS_SKUS: Final = frozenset({"H8120"})
 
 # Read-only sensor property instances (devices.capabilities.property).
 # These appear on stand-alone sensors like H5179 (WiFi Thermometer) and
@@ -709,6 +722,84 @@ class GoveeDevice:
     def decodes_kettle_frames(self) -> bool:
         """Whether this kettle's AWS IoT push is decoded (KETTLE_FRAME_SKUS)."""
         return self.is_kettle and self.sku.upper() in KETTLE_FRAME_SKUS
+
+    @property
+    def is_ice_maker(self) -> bool:
+        """Check if device is an ice maker (e.g. H8120, #329)."""
+        return self.device_type == DEVICE_TYPE_ICE_MAKER
+
+    @property
+    def decodes_ice_maker_status(self) -> bool:
+        """Whether this ice maker's AWS IoT status push is decoded (ICE_MAKER_STATUS_SKUS)."""
+        return self.is_ice_maker and self.sku.upper() in ICE_MAKER_STATUS_SKUS
+
+    def _has_capability(self, cap_type: str, instance: str) -> bool:
+        return any(cap.type == cap_type and cap.instance == instance for cap in self.capabilities)
+
+    def _has_event(self, instances: frozenset[str]) -> bool:
+        return any(cap.type == CAPABILITY_EVENT and cap.instance in instances for cap in self.capabilities)
+
+    @property
+    def supports_ice_making_toggle(self) -> bool:
+        """Ice maker with the ice making / cleaning toggle (``iceMakingToggle``)."""
+        return self.is_ice_maker and self._has_capability(CAPABILITY_TOGGLE, INSTANCE_ICE_MAKING_TOGGLE)
+
+    @property
+    def supports_precool(self) -> bool:
+        """Ice maker with the pre-cool toggle (``precoolToggle``)."""
+        return self.is_ice_maker and self._has_capability(CAPABILITY_TOGGLE, INSTANCE_PRECOOL_TOGGLE)
+
+    @property
+    def supports_ice_full_event(self) -> bool:
+        """Ice maker that reports a full bin (event capability or status push)."""
+        return self.is_ice_maker and self._has_event(INSTANCE_ICE_FULL_EVENTS)
+
+    @property
+    def supports_lack_water_event(self) -> bool:
+        """Ice maker that reports running out of water."""
+        return self.is_ice_maker and self._has_event(frozenset({INSTANCE_LACK_WATER_EVENT}))
+
+    @property
+    def supports_ice_maker_run_events(self) -> bool:
+        """Ice maker with the cleaning-completed or run-interrupted events."""
+        return self.is_ice_maker and self._has_event(
+            frozenset({INSTANCE_CLEANING_COMPLETED_EVENT, INSTANCE_RUN_INTERRUPT_EVENT})
+        )
+
+    def get_ice_maker_size_options(self) -> list[dict[str, Any]]:
+        """Ice size options of an ice maker's ``workMode`` capability (#329).
+
+        Two shapes are known. The H8120 has one work mode (IceMakingMode = 1)
+        whose ``modeValue`` options are the sizes; the H7172 lists the sizes as
+        the ``workMode`` options themselves. Each returned dict carries
+        ``name``, ``work_mode`` and ``mode_value``.
+        """
+        if not self.is_ice_maker:
+            return []
+        for cap in self.capabilities:
+            if cap.type != CAPABILITY_WORK_MODE or cap.instance != "workMode":
+                continue
+            fields = {f.get("fieldName"): f for f in cap.parameters.get("fields", []) if isinstance(f, dict)}
+            work_modes = [o for o in fields.get("workMode", {}).get("options", []) if isinstance(o, dict)]
+            nested = [o for o in fields.get("modeValue", {}).get("options", []) if isinstance(o, dict)]
+            result: list[dict[str, Any]] = []
+            for mode in work_modes:
+                group = next((o for o in nested if o.get("name") == mode.get("name")), None)
+                sizes = group.get("options", []) if group else []
+                for size in sizes:
+                    if isinstance(size, dict) and size.get("name") and isinstance(size.get("value"), int):
+                        result.append(
+                            {"name": size["name"], "work_mode": mode.get("value"), "mode_value": size["value"]}
+                        )
+            if result:
+                return result
+            # H7172 shape: the work modes are the sizes, with no mode value.
+            return [
+                {"name": mode["name"], "work_mode": mode["value"], "mode_value": 0}
+                for mode in work_modes
+                if mode.get("name") and isinstance(mode.get("value"), int)
+            ]
+        return []
 
     @property
     def is_aroma_diffuser(self) -> bool:
@@ -1354,6 +1445,7 @@ class GoveeDevice:
             or self.is_humidifier
             or self.is_kettle
             or self.is_aroma_diffuser
+            or self.is_ice_maker
         ):
             return False
         # An outlet extender whose colour belongs to a nightlight (it also

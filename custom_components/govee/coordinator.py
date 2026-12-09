@@ -225,8 +225,12 @@ from .models.device import (
     INSTANCE_FAN_SPEED_MODE,
     INSTANCE_FAN_TOGGLE,
     INSTANCE_HDMI_SOURCE,
+    INSTANCE_CLEANING_COMPLETED_EVENT,
     INSTANCE_HUMIDITY,
+    INSTANCE_ICE_FULL_EVENTS,
+    INSTANCE_LACK_WATER_EVENT,
     INSTANCE_MAIN_LIGHT_TOGGLE,
+    INSTANCE_RUN_INTERRUPT_EVENT,
     INSTANCE_REVERSE_AIRFLOW,
     INSTANCE_THERMOSTAT_TOGGLE,
     MAINS_POWERED_BATTERY_SKUS,
@@ -701,6 +705,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # clear) — backs the sensor's changed_at attribute and restart
         # restore (#118).
         self._water_full_changed_at: dict[str, datetime] = {}
+        # Ice maker one-shot events (cleaning completed, run interrupted, #329).
+        self._ice_maker_event_listeners: dict[str, list[Callable[[str], None]]] = {}
         # Monotonic stamp of the last account re-login attempt, throttling
         # recovery from an expired token (#132).
         self._last_iot_relogin: float = -IOT_RELOGIN_MIN_INTERVAL
@@ -2195,6 +2201,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             self.async_set_updated_data(self._states)
             return
 
+        if device.is_ice_maker and self._apply_ice_maker_event(device_id, instance, value):
+            return
+
         # bodyAppearedEvent fires for BOTH transitions on presence sensors:
         # value 1 = Presence, 2 = Absence (Govee Subscribe Device Event docs,
         # issue #124). SKU-locked to presence sensors — the H5054 water
@@ -2226,6 +2235,39 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 "wet" if value == 1 else "dry",
             )
             self.async_set_updated_data(self._states)
+
+    def _apply_ice_maker_event(self, device_id: str, instance: str, value: int) -> bool:
+        """Apply an ice maker event push (#329); True if the instance was one of them.
+
+        Full bin and water shortage set the flags the binary sensors show; the
+        next status push (H8120) replaces them. Cleaning completed and run
+        interrupted fire the ice maker's event entity.
+        """
+        if instance in INSTANCE_ICE_FULL_EVENTS or instance == INSTANCE_LACK_WATER_EVENT:
+            state = self._get_or_create_state(device_id)
+            if instance == INSTANCE_LACK_WATER_EVENT:
+                state.water_shortage = bool(value)
+            else:
+                state.ice_full = bool(value)
+            _LOGGER.debug("Ice maker event %s for %s: %s", instance, device_id, value)
+            self.async_set_updated_data(self._states)
+            return True
+        event_type = {
+            INSTANCE_CLEANING_COMPLETED_EVENT: "cleaning_completed",
+            INSTANCE_RUN_INTERRUPT_EVENT: "run_interrupted",
+        }.get(instance)
+        if event_type is None:
+            return False
+        _LOGGER.debug("Ice maker event %s for %s", event_type, device_id)
+        for listener in list(self._ice_maker_event_listeners.get(device_id, ())):
+            listener(event_type)
+        return True
+
+    def add_ice_maker_event_listener(self, device_id: str, listener: Callable[[str], None]) -> Callable[[], None]:
+        """Call ``listener`` with each ice maker event type; returns the remover."""
+        listeners = self._ice_maker_event_listeners.setdefault(device_id, [])
+        listeners.append(listener)
+        return lambda: listeners.remove(listener)
 
     def _get_or_create_state(self, device_id: str) -> GoveeDeviceState:
         """Return the device's state object, creating an empty one if needed."""
@@ -4267,6 +4309,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # heating status and keep warm in frames.
         if device is not None and device.decodes_kettle_frames:
             self.kettles.on_push(device_id, state, state_data, self._op_frames_from(state_data))
+        # H8120 ice makers carry their run state in ``sta.stc`` (#329).
+        if device is not None and device.decodes_ice_maker_status:
+            state.update_ice_maker_from_status(state_data.get("sta"))
 
         if was_offline:
             device = self._devices.get(device_id)
@@ -5428,6 +5473,20 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 # reset to "unknown" on every poll (issue #124).
                 if existing_state.presence is not None and state.presence is None:
                     state.presence = existing_state.presence
+                # Ice maker status (#329) comes only from pushes, and the poll
+                # returns "" for the work mode, so keep the last known values.
+                if device.is_ice_maker:
+                    for ice_field in (
+                        "ice_maker_run_state",
+                        "ice_full",
+                        "water_shortage",
+                        "ice_bin_removed",
+                        "ice_maker_off_reasons",
+                        "work_mode",
+                        "mode_value",
+                    ):
+                        if getattr(state, ice_field) is None:
+                            setattr(state, ice_field, getattr(existing_state, ice_field))
 
                 # Integrated ceiling fan and named light toggles (H1310/H1370):
                 # the Developer poll returns "" for every one of them, so the

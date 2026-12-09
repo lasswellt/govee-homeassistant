@@ -219,6 +219,16 @@
           "black_tea_boil": "Té negro / hervir",
           "manual": "Manual"
         }
+      },
+      "ice_maker_size": {
+        "name": "Tamaño del hielo"
+      },
+      "ice_maker_mode": {
+        "name": "Modo",
+        "state": {
+          "ice_making": "Hacer hielo",
+          "cleaning": "Limpieza"
+        }
       }
     },
     "switch": {
@@ -287,6 +297,9 @@
       },
       "govee_base_light": {
         "name": "Luz de base"
+      },
+      "ice_maker_precool": {
+        "name": "Preenfriado"
       }
     },
     "sensor": {
@@ -365,6 +378,22 @@
       },
       "kettle_keep_warm_remaining": {
         "name": "Tiempo restante de mantener caliente"
+      },
+      "ice_maker_run_state": {
+        "name": "Estado",
+        "state": {
+          "making": "Haciendo hielo",
+          "full": "Hielo lleno",
+          "no_water": "Sin agua",
+          "bin_removed": "Cubeta de hielo retirada",
+          "defrosting": "Descongelando",
+          "standby": "En espera"
+        },
+        "state_attributes": {
+          "off_reasons": {
+            "name": "Motivos de apagado"
+          }
+        }
       }
     },
     "binary_sensor": {
@@ -403,6 +432,15 @@
       },
       "kettle_on_base": {
         "name": "En la base"
+      },
+      "ice_maker_ice_full": {
+        "name": "Hielo lleno"
+      },
+      "ice_maker_water_shortage": {
+        "name": "Falta de agua"
+      },
+      "ice_maker_bin_removed": {
+        "name": "Cubeta de hielo retirada"
       }
     },
     "fan": {
@@ -466,6 +504,17 @@
           "event_type": {
             "state": {
               "pressed": "Pulsado"
+            }
+          }
+        }
+      },
+      "ice_maker_event": {
+        "name": "Evento de la máquina de hielo",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "cleaning_completed": "Limpieza completada",
+              "run_interrupted": "Funcionamiento interrumpido"
             }
           }
         }
