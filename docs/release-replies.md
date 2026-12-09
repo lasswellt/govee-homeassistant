@@ -11,3 +11,18 @@ Add one `##` section per thread:
 
 
 
+## #329
+close: no
+brief: This release (cite the version) adds ice maker support built from the captures in this thread. The H8120 is no longer a light: its power is a switch and its nightlight its own light. New entities: Ice size select (Small/Medium/Large Nugget), Mode select (ice making or cleaning), Pre-cool switch, Ice full / Water shortage / Ice bin removed binary sensors, a Status sensor (making ice, ice full, out of water, ice bin removed, defrosting, standby) with the reported off reasons as an attribute (button, app, schedule, no_water, bin_removed), and an event entity for cleaning completed and run interrupted. Ice full and water shortage also follow the OpenAPI events. The status entities need the Govee account sign-in (AWS IoT). Mention that the old light entity of the machine goes away and automations that used it should switch to the new power switch. Ask bradleytech25, neiltaylor07 and oakbot-com to update, run a cycle, and say whether each entity matches the machine; a UI diagnostics download (Settings → Devices & services → Govee → ⋮ → Download diagnostics) helps if anything is off.
+
+## #314
+close: no
+brief: This release (cite the version) lists the DIYs that only the Govee app has in the DIY scene dropdown, after the ones the Developer API returns; it needs the Govee account email/password sign-in. Starting one is not confirmed on hardware yet, so the integration tries three ways in turn: the app's own effect data sent over the cloud link, Govee's official DIY command with the app's id, and a short DIY mode command. Ask them to update, restart, pick each of the missing DIYs, say whether the strip shows it, and attach a fresh UI diagnostics download (Settings → Devices & services → Govee → ⋮ → Download diagnostics); its app_diy_activation value shows which way was used.
+
+## #298
+close: no
+brief: Same as #314 for the H7087: this release (cite the version) adds the 9 app-only DIYs to a DIY scene dropdown (the tree had none before, because the Developer API returned no DIYs). It needs the Govee account sign-in. Ask them to update, restart, try a few DIYs, say whether the tree shows them, and attach a fresh UI diagnostics download (Settings → Devices & services → Govee → ⋮ → Download diagnostics), whose app_diy_activation value shows which way of starting them was used.
+
+## #324
+close: no
+brief: Same gap as #314 and #298. This release (cite the version) adds the DIYs that only the Govee app lists to the DIY dropdown when the Govee account email/password sign-in is set up. Ask them to update, restart, try one, say whether the light shows it, and attach a fresh UI diagnostics download (Settings → Devices & services → Govee → ⋮ → Download diagnostics).
