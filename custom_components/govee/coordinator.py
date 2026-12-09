@@ -8396,9 +8396,14 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
     def _lan_ptreal_ip(self, device_id: str, device: GoveeDevice) -> str | None:
         """Return the LAN IP to carry a raw ptReal write, or None to use AWS IoT.
 
-        Same gates as a LAN control write: LAN client up, a correlated
-        non-group device, read-proven LAN health (or a write-only override)
-        and no active write suppression. SKUs in ``LAN_PTREAL_EXCLUDED_SKUS``
+        Same gates as a LAN control write (LAN client up, a correlated
+        non-group device, read-proven LAN health or a write-only override),
+        except write suppression. Suppression (#57) skips the confirm-read
+        wait after unconfirmed control writes; a ptReal write never waits for
+        a confirm, and an animation's frames legitimately differ from what a
+        confirm read expects. Honoring it sent every frame to AWS IoT for the
+        whole 300 s cooldown, where an account without device topics drops
+        them ("No device topic available"). SKUs in ``LAN_PTREAL_EXCLUDED_SKUS``
         always use AWS IoT (#346).
         """
         if self._lan_client is None or device.is_group or looks_like_group_id(device_id):
@@ -8412,8 +8417,6 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             health = self._transport.get(device_id, "lan")
             if health is None or not health.is_available:
                 return None
-        if self._lan_writes_suppressed(device_id):
-            return None
         return info.ip
 
     @staticmethod

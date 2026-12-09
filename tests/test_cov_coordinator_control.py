@@ -1506,7 +1506,7 @@ class TestRawPtreal:
         lan = coord._transport.get(DEV, "lan")
         assert lan is not None and lan.last_failure_reason == "send_failed"
 
-    @pytest.mark.parametrize("gate", ["unhealthy", "suppressed", "not_correlated"])
+    @pytest.mark.parametrize("gate", ["unhealthy", "not_correlated"])
     @pytest.mark.asyncio
     async def test_lan_gates_route_to_aws_iot(self, gate):
         coord = _coordinator()
@@ -1517,8 +1517,6 @@ class TestRawPtreal:
         _lan_ready(coord, client)
         if gate == "unhealthy":
             coord._record_transport_failure(DEV, "lan", "stale")
-        elif gate == "suppressed":
-            coord._lan_writes_suppressed = MagicMock(return_value=True)
         else:
             coord._lan_devices.clear()
 
@@ -1526,6 +1524,22 @@ class TestRawPtreal:
         assert await coord.async_send_raw_ptreal(DEV, bytes([0x33])) is True
         client.async_send_command.assert_not_awaited()
         coord._ble_manager.async_send_ble_packet.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_write_suppression_does_not_block_lan_ptreal(self):
+        """ptReal never waits for a confirm, so the #57 cooldown must not reroute it."""
+        coord = _coordinator()
+        _add(coord, _device())
+        coord._ble_manager = _ble_manager()
+        client = MagicMock()
+        client.async_send_command = AsyncMock(return_value=True)
+        _lan_ready(coord, client)
+        coord._lan_writes_suppressed = MagicMock(return_value=True)
+
+        assert coord._lan_ptreal_ip(DEV, coord._devices[DEV]) == IP
+        assert await coord.async_send_raw_ptreal(DEV, bytes([0x33])) is True
+        client.async_send_command.assert_awaited_once()
+        coord._ble_manager.async_send_ble_packet.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_write_only_lan_override_skips_the_health_gate(self):
