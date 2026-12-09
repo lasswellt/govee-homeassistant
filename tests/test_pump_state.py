@@ -212,6 +212,8 @@ class TestCoordinatorAppliesBothFieldsFromAnMqttPush:
         coordinator._states = {other_id: GoveeDeviceState.create_empty(other_id)}
         coordinator._transport = TransportHealthTracker()
         coordinator.async_set_updated_data = MagicMock()
+        # The H7150 reads its own bucket flag from the same aa 17 frame (byte 5).
+        coordinator._water_full_changed_at = {}
 
         coordinator._on_mqtt_state_update(
             other_id,

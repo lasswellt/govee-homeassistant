@@ -163,6 +163,13 @@ class GoveeWaterFullBinarySensor(GoveeEntity, BinarySensorEntity, RestoreEntity)
     across HA restarts instead of silently clearing it to unknown. The
     ``changed_at`` attribute carries the time of the last event or manual
     clear for custom automations.
+
+    The H7150 also reports its bucket switch as a live flag in every AWS IoT
+    status push (``aa 17`` byte 5, see
+    :meth:`GoveeDeviceState.update_water_full_from_frames`), so on that model
+    the sensor turns off by itself once the bucket is back in place and turns
+    on even when the event push never arrives. ``changed_at`` then also marks
+    each flag change.
     """
 
     _attr_device_class = BinarySensorDeviceClass.PROBLEM

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import Any, Final, cast
 
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -44,11 +45,25 @@ PRESENCE_SENSOR_SKUS = frozenset({"H5127"})
 # therefore SKU-locked, issue #114 follow-up.
 PUMP_DEHUMIDIFIER_SKUS = frozenset({"H7152"})
 
-# Dehumidifiers whose ``aa 10 81`` status frames carry a packed temperature and
-# humidity reading (no capability exists for either). The H7152 first, then the
-# tank-only H7151 with the same layout (#283). Separate from
-# PUMP_DEHUMIDIFIER_SKUS because the H7151 has no pump or hose. H7150: no data.
-FRAME_CLIMATE_DEHUMIDIFIER_SKUS = frozenset({"H7152", "H7151"})
+# Dehumidifiers whose ``aa 10`` status frames carry a packed temperature and
+# humidity reading (no capability exists for either), mapped to the frame's
+# sub-type byte. The H7152 first, then the tank-only H7151 with the same layout
+# (#283), both ``aa 10 81``. The H7150 sends the same packing as ``aa 10 01``
+# (captured live: 21.5 degC / 56.6 % against a room sensor at 22.7 degC / 55-57 %).
+# Separate from PUMP_DEHUMIDIFIER_SKUS because the H7150/H7151 have no pump or hose.
+FRAME_CLIMATE_DEHUMIDIFIER_SUBTYPES: Final[MappingProxyType[str, int]] = MappingProxyType(
+    {"H7152": 0x81, "H7151": 0x81, "H7150": 0x01}
+)
+FRAME_CLIMATE_DEHUMIDIFIER_SKUS = frozenset(FRAME_CLIMATE_DEHUMIDIFIER_SUBTYPES)
+
+# Dehumidifiers whose ``aa 17`` status frame carries the bucket switch as a live
+# flag at byte 5: ``0x01`` while the bucket is full or pulled out, ``0x00`` once
+# it is back in place. Captured live on an H7150 with status queries every 10 s:
+# byte 5 was the only byte that changed in any frame while the bucket was out.
+# Unlike the OpenAPI ``waterFullEvent`` push it clears itself, and it arrives
+# with every status push. Not seen on the H7151/H7152 (the H7152 keeps its pump
+# fault at byte 12 of the same frame).
+TANK_FRAME_DEHUMIDIFIER_SKUS = frozenset({"H7150"})
 
 # Kettles whose AWS IoT push (``sta`` temperatures and BLE-format status
 # frames, see kettle/frames.py) is decoded. Verified on the H7175 and the
@@ -819,6 +834,27 @@ class GoveeDevice:
         )
 
     @property
+    def supports_tank_frame(self) -> bool:
+        """Check if device reports its bucket switch in AWS IoT status frames (H7150).
+
+        The ``aa 17`` frame's byte 5 is a live level flag (full or pulled out),
+        so the water-tank sensor follows the bucket on every status push instead
+        of relying on the edge-only OpenAPI ``waterFullEvent``, which can go
+        silent for days. SKU-locked (``TANK_FRAME_DEHUMIDIFIER_SKUS``).
+        """
+        return self.sku.upper() in TANK_FRAME_DEHUMIDIFIER_SKUS
+
+    @property
+    def frame_climate_subtype(self) -> int | None:
+        """Sub-type byte of the ``aa 10`` temperature/humidity frame, or None.
+
+        ``0x81`` on the H7151/H7152, ``0x01`` on the H7150; None for devices
+        whose frames carry no climate reading
+        (``FRAME_CLIMATE_DEHUMIDIFIER_SUBTYPES``).
+        """
+        return FRAME_CLIMATE_DEHUMIDIFIER_SUBTYPES.get(self.sku.upper())
+
+    @property
     def supports_pump_state(self) -> bool:
         """Check if device can report a pump-fault flag (H7152 "Max").
 
@@ -877,9 +913,9 @@ class GoveeDevice:
     @property
     def supports_temperature_sensor(self) -> bool:
         """Check if device exposes a sensorTemperature property (e.g. H5109,
-        H5179), or is a pump-model dehumidifier (H7152) whose AWS IoT push
+        H5179), or is a dehumidifier (H7150/H7151/H7152) whose AWS IoT push
         frames carry a reverse-engineered live temperature reading — no
-        capability exists for that one at all, see
+        capability exists for those at all, see
         GoveeDeviceState.update_temperature_from_frames. The capability path
         is read-only — surfaced as an HA sensor either way."""
         if self.sku.upper() in FRAME_CLIMATE_DEHUMIDIFIER_SKUS:
@@ -892,9 +928,9 @@ class GoveeDevice:
     @property
     def supports_humidity_sensor(self) -> bool:
         """Check if device exposes a sensorHumidity property, or is a
-        pump-model dehumidifier (H7152) whose AWS IoT push frames carry a
+        dehumidifier (H7150/H7151/H7152) whose AWS IoT push frames carry a
         reverse-engineered live humidity reading alongside temperature — no
-        capability exists for that one at all, see
+        capability exists for those at all, see
         GoveeDeviceState.update_temperature_from_frames."""
         if self.sku.upper() in FRAME_CLIMATE_DEHUMIDIFIER_SKUS:
             return True
