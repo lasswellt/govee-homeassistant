@@ -24,6 +24,7 @@ from homeassistant.components.light import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
@@ -51,6 +52,7 @@ from .const import (
 from .brightness import device_to_ha_brightness, ha_to_device_brightness
 from .coordinator import GoveeConfigEntry, GoveeCoordinator
 from .entity import GoveeEntity
+from .repairs import async_create_ice_maker_light_issue, async_delete_ice_maker_light_issue
 from .models import (
     BrightnessCommand,
     ColorCommand,
@@ -124,6 +126,11 @@ async def async_setup_entry(
                 # (issue #223).
                 entities.append(GoveeRingLight(coordinator, device))
 
+        if device.is_ice_maker and device.supports_power and not device.is_group:
+            legacy = _legacy_ice_maker_light(hass, entry, device)
+            if legacy is not None:
+                entities.append(legacy)
+
         # Appliances whose only light is the nightlight (e.g. H5089 outlet
         # extender, H7124 purifier) get a dedicated nightlight light entity —
         # on/off via nightlightToggle, brightness + colour from the shared
@@ -176,6 +183,28 @@ async def async_setup_entry(
 
     async_add_entities(entities)
     _LOGGER.debug("Set up %d Govee light entities", len(entities))
+
+
+def _legacy_ice_maker_light(
+    hass: HomeAssistant, entry: GoveeConfigEntry, device: GoveeDevice
+) -> GoveeLightEntity | None:
+    """Keep an ice maker's old light entity where an install already has it (#329).
+
+    Before #329 an ice maker was set up as a light whose on/off powered the
+    machine. New installs get the power switch only. An install whose registry
+    still has the enabled light keeps it, so automations using it go on
+    working, and gets a repair asking to move to the power switch; once the
+    owner disables the light it is no longer created and the repair clears.
+    """
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id("light", DOMAIN, device.device_id)
+    reg_entry = registry.async_get(entity_id) if entity_id else None
+    if reg_entry is None or reg_entry.config_entry_id != entry.entry_id or reg_entry.disabled_by is not None:
+        async_delete_ice_maker_light_issue(hass, device.device_id)
+        return None
+    async_create_ice_maker_light_issue(hass, device.device_id, device.name, reg_entry.entity_id)
+    _LOGGER.debug("Keeping the old light entity of ice maker %s for existing automations", device.name)
+    return GoveeLightEntity(entry.runtime_data, device, False, False)
 
 
 class GoveeLightEntity(GoveeEntity, LightEntity, RestoreEntity):

@@ -620,6 +620,10 @@
     "mqtt_token_expired": {
       "title": "La sessió del compte de Govee ha caducat",
       "description": "La sessió desada del compte de Govee per a {entry_title} ha caducat, i l'intent de tornar a iniciar la sessió s'ha rebutjat, normalment perquè la contrasenya del compte ha canviat.\n\nMentre estigui caducada, els nivells de bateria i les lectures dels sensors que arriben a Govee a través d'una passarel·la (per exemple, un H5310 o un H5112 darrere d'un H5044) deixen d'actualitzar-se. Els llums i tot allò que fa servir la clau d'API no es veuen afectats.\n\nVés a la pàgina de la integració i selecciona **Reconfigurar** per introduir la contrasenya actual del compte."
+    },
+    "ice_maker_light_deprecated": {
+      "title": "{name}: l'entitat de llum de la màquina de gel es retira",
+      "description": "Les màquines de gel de Govee es configuraven abans com una llum, {entity_id}, que en encendre's i apagar-se alimenta tota la màquina. Ara la màquina té el seu propi interruptor d'encesa, selectors de mida del gel i de mode, i sensors d'estat, i la seva llum nocturna és una llum a part.\n\nLa llum antiga es manté perquè les automatitzacions, els scripts i els taulers que la fan servir continuïn funcionant. Passa'ls a l'interruptor d'encesa de la màquina de gel i després desactiva {entity_id} (obre-la, selecciona la icona de configuració i desactiva **Habilitada**). Un cop desactivada, la integració deixa de crear-la i aquesta reparació desapareix; després la pots eliminar."
     }
   }
 }

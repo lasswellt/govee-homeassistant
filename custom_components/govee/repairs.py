@@ -47,6 +47,7 @@ _LOGGER = logging.getLogger(__name__)
 ISSUE_RATE_LIMITED = "rate_limited"
 ISSUE_MQTT_DISCONNECTED = "mqtt_disconnected"
 ISSUE_MQTT_SILENT = "mqtt_silent"
+ISSUE_ICE_MAKER_LIGHT = "ice_maker_light_deprecated"
 
 # Issue-id prefixes retired when the rate-limit repair was consolidated into
 # ISSUE_RATE_LIMITED. An install that hit either one before the rename carries
@@ -160,6 +161,33 @@ def async_create_mqtt_silent_issue(hass: HomeAssistant, entry: ConfigEntry, minu
         translation_placeholders={"entry_title": entry.title, "minutes": str(minutes)},
     )
     _LOGGER.debug("Created mqtt_silent repair issue for entry %s", entry.entry_id)
+
+
+@callback
+def async_create_ice_maker_light_issue(hass: HomeAssistant, device_id: str, name: str, entity_id: str) -> None:
+    """Warn that an ice maker's old light entity is kept only for existing automations (#329).
+
+    Before #329 an ice maker was set up as a light whose on/off powered the
+    machine. Existing installs keep that light so nothing breaks; this repair
+    asks the owner to move to the power switch and then disable the light,
+    after which the light is no longer created and the repair clears.
+    """
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"{ISSUE_ICE_MAKER_LIGHT}_{device_id}",
+        is_fixable=False,
+        is_persistent=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_ICE_MAKER_LIGHT,
+        translation_placeholders={"name": name, "entity_id": entity_id},
+    )
+
+
+@callback
+def async_delete_ice_maker_light_issue(hass: HomeAssistant, device_id: str) -> None:
+    """Delete the ice maker light repair once the old light is disabled or gone."""
+    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_ICE_MAKER_LIGHT}_{device_id}")
 
 
 @callback

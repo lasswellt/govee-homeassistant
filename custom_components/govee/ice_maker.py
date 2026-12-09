@@ -6,8 +6,9 @@ switch, the full bin / water shortage / ice bin binary sensors, the run state
 sensor and the cleaning-completed / run-interrupted event entity.
 
 Before #329 an ice maker was set up as a light whose on/off powered the whole
-machine. That light entity is no longer provided; automations that switched the
-machine with it need the power switch instead.
+machine. New installs no longer get that light; an install that already has it
+keeps it, with a repair asking to move to the power switch (light.py,
+``_legacy_ice_maker_light``).
 
 The Developer API returns "" for the toggles and the work mode on poll, so the
 selects and the switch show what was last sent and restore it across restarts.

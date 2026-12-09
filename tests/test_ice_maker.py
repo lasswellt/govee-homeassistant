@@ -7,7 +7,7 @@ The capabilities are those of the H8120 diagnostics attached to #329; the
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
 from homeassistant.core import State
@@ -208,7 +208,8 @@ class TestDevice:
 
 class TestPlatforms:
     @pytest.mark.asyncio
-    async def test_entities(self) -> None:
+    async def test_entities(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(light.er, "async_get", lambda hass: _Registry())
         coordinator = _platform_coordinator(_h8120())
         assert not [e for e in await _setup(light, coordinator) if type(e).__name__ == "GoveeLightEntity"]
         switches = await _setup(switch, coordinator)
@@ -431,3 +432,74 @@ class TestPollKeepsPushedState:
         assert fresh.water_shortage is False
         assert fresh.ice_maker_off_reasons == ()
         assert (fresh.work_mode, fresh.mode_value) == (1, 3)
+
+
+class _Registry:
+    """The bits of the entity registry the legacy-light check reads."""
+
+    def __init__(self, entry: Any = None) -> None:
+        self.entry = entry
+
+    def async_get_entity_id(self, domain: str, platform: str, unique_id: str) -> str | None:
+        assert (domain, platform, unique_id) == ("light", "govee", DEV)
+        return self.entry.entity_id if self.entry else None
+
+    def async_get(self, entity_id: str) -> Any:
+        return self.entry
+
+
+class TestLegacyLight:
+    """Installs that already had the ice maker as a light keep it, with a repair (#329)."""
+
+    async def _lights(self, monkeypatch: pytest.MonkeyPatch, reg_entry: Any) -> tuple[list[Any], MagicMock, MagicMock]:
+        monkeypatch.setattr(light.er, "async_get", lambda hass: _Registry(reg_entry))
+        create, delete = MagicMock(), MagicMock()
+        monkeypatch.setattr(light, "async_create_ice_maker_light_issue", create)
+        monkeypatch.setattr(light, "async_delete_ice_maker_light_issue", delete)
+        coordinator = _platform_coordinator(_h8120())
+        entry = MagicMock()
+        entry.runtime_data = coordinator
+        entry.entry_id = "e1"
+        entry.options = {}
+        added: list[Any] = []
+        await light.async_setup_entry(MagicMock(), entry, added.extend)
+        return [e for e in added if type(e).__name__ == "GoveeLightEntity"], create, delete
+
+    @pytest.mark.asyncio
+    async def test_existing_enabled_light_is_kept_with_a_repair(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        reg = MagicMock(entity_id="light.ice_maker", config_entry_id="e1", disabled_by=None)
+        lights, create, delete = await self._lights(monkeypatch, reg)
+        assert len(lights) == 1 and lights[0].unique_id == DEV
+        create.assert_called_once_with(ANY, DEV, "Ice maker", "light.ice_maker")
+        delete.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "reg",
+        [
+            None,
+            MagicMock(entity_id="light.ice_maker", config_entry_id="e1", disabled_by="user"),
+            MagicMock(entity_id="light.ice_maker", config_entry_id="other", disabled_by=None),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_new_disabled_or_foreign_light_is_not_created(self, monkeypatch: pytest.MonkeyPatch, reg) -> None:
+        lights, create, delete = await self._lights(monkeypatch, reg)
+        assert lights == []
+        create.assert_not_called()
+        delete.assert_called_once_with(ANY, DEV)
+
+    def test_repair_issue(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from custom_components.govee import repairs
+
+        create, delete = MagicMock(), MagicMock()
+        monkeypatch.setattr(repairs.ir, "async_create_issue", create)
+        monkeypatch.setattr(repairs.ir, "async_delete_issue", delete)
+        hass = MagicMock()
+        repairs.async_create_ice_maker_light_issue(hass, DEV, "Ice maker", "light.ice_maker")
+        assert create.call_args.args[2] == f"ice_maker_light_deprecated_{DEV}"
+        assert create.call_args.kwargs["translation_placeholders"] == {
+            "name": "Ice maker",
+            "entity_id": "light.ice_maker",
+        }
+        repairs.async_delete_ice_maker_light_issue(hass, DEV)
+        delete.assert_called_once_with(hass, "govee", f"ice_maker_light_deprecated_{DEV}")

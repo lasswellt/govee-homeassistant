@@ -866,6 +866,10 @@
     "mqtt_token_expired": {
       "title": "Govee account sign-in expired",
       "description": "The saved Govee account sign-in for {entry_title} has expired, and signing in again was rejected, usually because the account password changed.\n\nWhile it is expired, battery levels and readings for sensors that reach Govee through a gateway (for example an H5310 or H5112 behind an H5044) stop updating. Lights and everything using the API key are unaffected.\n\nGo to the integration page and select **Reconfigure** to enter the current account password."
+    },
+    "ice_maker_light_deprecated": {
+      "title": "{name}: the ice maker's light entity is being retired",
+      "description": "Govee ice makers used to be set up as a light, {entity_id}, whose on/off powers the whole machine. The machine now has its own power switch, ice size and mode selects, and status sensors, and its night light is a separate light.\n\nThe old light is kept so automations, scripts and dashboards that use it keep working. Move them to the ice maker's power switch, then disable {entity_id} (open it, select the settings icon, and turn off **Enabled**). Once it is disabled the integration stops creating it and this repair clears; you can then delete it."
     }
   }
 }
