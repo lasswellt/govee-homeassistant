@@ -1,4 +1,4 @@
-"""Account (groups-diys) DIY probe: diagnostics only, once per load, never blocks the Developer fetch."""
+"""Account (groups-diys) DIYs: the ones the Developer list misses join the DIY list (#314, #298)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import custom_components.govee.coordinator as coord_mod
 from custom_components.govee.api.auth import GoveeIotCredentials
 from custom_components.govee.api.exceptions import GoveeApiError
 from custom_components.govee.coordinator import GoveeCoordinator
+from custom_components.govee.models.account_diy import AccountDiy
 from custom_components.govee.models.device import GoveeCapability, GoveeDevice
 from custom_components.govee.scene_cache import SceneCacheManager
 
@@ -30,106 +31,83 @@ def _device(*, diy: bool = True, group: bool = False, device_id: str = DEV_ID) -
     )
 
 
-class _Runner:
-    """Collects scheduled probe coroutines so tests run them deterministically."""
-
-    def __init__(self) -> None:
-        self.pending: list[Any] = []
-
-    def __call__(self, coro: Any) -> None:
-        self.pending.append(coro)
-
-    async def run(self) -> None:
-        while self.pending:
-            await self.pending.pop(0)
+def _diy(code: int, name: str = "", effect: str | None = None) -> AccountDiy:
+    return AccountDiy(code=code, name=name or f"App {code}", effect=effect)
 
 
-def _manager(probe: Any, scenes: Any = SCENES) -> tuple[SceneCacheManager, AsyncMock, _Runner]:
+def _manager(probe: Any, scenes: Any = SCENES) -> tuple[SceneCacheManager, AsyncMock]:
     api = AsyncMock()
     api.get_diy_scenes = (
         AsyncMock(side_effect=scenes) if isinstance(scenes, BaseException) else AsyncMock(return_value=scenes)
     )
-    runner = _Runner()
-    return SceneCacheManager(api, diy_probe=probe, schedule=runner), api, runner
+    return SceneCacheManager(api, diy_probe=probe), api
 
 
-class TestProbeResult:
-    async def test_overlap_with_numeric_string_coercion(self) -> None:
-        probe = AsyncMock(return_value=[1, 2, 9, 10])
-        mgr, _, runner = _manager(probe)
+class TestMerge:
+    async def test_app_only_diys_are_added_after_the_developer_list(self) -> None:
+        probe = AsyncMock(return_value=[_diy(1), _diy(2), _diy(9, "Nine", "AQID"), _diy(10)])
+        mgr, _ = _manager(probe)
+        scenes = await mgr.async_get_diy_scenes(DEV_ID, _device())
+        assert scenes == SCENES + [{"name": "Nine", "value": 9}, {"name": "App 10", "value": 10}]
+        assert mgr.diy_fetch_result(DEV_ID) == {
+            "count": 3,
+            "account_count": 4,
+            "overlap_with_developer": 2,
+            "account_added": 2,
+            "with_effect": 1,
+        }
+        assert mgr.account_diy(DEV_ID, 9) == _diy(9, "Nine", "AQID")
+        assert mgr.account_diy(DEV_ID, 1) is None  # the Developer list has it
+
+    async def test_empty_developer_list_still_gets_the_app_diys(self) -> None:
+        mgr, _ = _manager(AsyncMock(return_value=[_diy(5)]), scenes=[])
+        assert await mgr.async_get_diy_scenes(DEV_ID, _device()) == [{"name": "App 5", "value": 5}]
+
+    async def test_failed_account_read_keeps_the_last_good_list(self) -> None:
+        probe = AsyncMock(return_value=[_diy(9)])
+        mgr, _ = _manager(probe)
         await mgr.async_get_diy_scenes(DEV_ID, _device())
-        assert mgr.diy_fetch_result(DEV_ID) == {"count": 3}  # probe not awaited by the fetch
-        await runner.run()
-        assert mgr.diy_fetch_result(DEV_ID) == {"count": 3, "account_count": 4, "overlap_with_developer": 2}
-
-    async def test_error_recorded_by_class_name(self) -> None:
-        mgr, _, runner = _manager(AsyncMock(side_effect=GoveeApiError("boom")))
-        await mgr.async_get_diy_scenes(DEV_ID, _device())
-        await runner.run()
+        probe.side_effect = GoveeApiError("boom")
+        scenes = await mgr.async_get_diy_scenes(DEV_ID, _device(), refresh=True)
+        assert scenes[-1] == {"name": "App 9", "value": 9}
         assert mgr.diy_fetch_result(DEV_ID) == {"count": 3, "account_error": "GoveeApiError"}
 
-    async def test_skipped_probe_records_nothing(self) -> None:
-        mgr, _, runner = _manager(AsyncMock(return_value=None))
-        await mgr.async_get_diy_scenes(DEV_ID, _device())
-        await runner.run()
+    async def test_unavailable_account_list_adds_nothing(self) -> None:
+        mgr, _ = _manager(AsyncMock(return_value=None))
+        assert await mgr.async_get_diy_scenes(DEV_ID, _device()) == SCENES
         assert mgr.diy_fetch_result(DEV_ID) == {"count": 3}
 
-    async def test_results_survive_developer_refetch(self) -> None:
-        mgr, _, runner = _manager(AsyncMock(return_value=[1]))
-        await mgr.async_get_diy_scenes(DEV_ID, _device())
-        await runner.run()
-        await mgr.async_get_diy_scenes(DEV_ID, _device(), refresh=True)
-        assert mgr.diy_fetch_result(DEV_ID) == {"count": 3, "account_count": 1, "overlap_with_developer": 1}
+    async def test_no_probe_keeps_the_developer_list(self) -> None:
+        mgr, _ = _manager(None)
+        assert await mgr.async_get_diy_scenes(DEV_ID, _device()) == SCENES
 
-    async def test_cleanup_drops_results_but_not_probed_ids(self) -> None:
-        probe = AsyncMock(return_value=[1])
-        mgr, _, runner = _manager(probe)
+    async def test_cleanup_drops_the_account_diys(self) -> None:
+        mgr, _ = _manager(AsyncMock(return_value=[_diy(9)]))
         await mgr.async_get_diy_scenes(DEV_ID, _device())
-        await runner.run()
         mgr.cleanup_stale(set())
         assert mgr.diy_fetch_result(DEV_ID) is None
-        await mgr.async_get_diy_scenes(DEV_ID, _device())
-        await runner.run()
-        assert probe.await_count == 1
+        assert mgr.account_diy(DEV_ID, 9) is None
 
-    async def test_select_options_identical_with_and_without_probe(self) -> None:
-        with_probe, _, runner = _manager(AsyncMock(return_value=[7]))
-        without, _, _ = _manager(None)
-        a = await with_probe.async_get_diy_scenes(DEV_ID, _device())
-        await runner.run()
-        b = await without.async_get_diy_scenes(DEV_ID, _device())
-        assert a == b == SCENES
-
-
-class TestFrequencyCap:
-    @pytest.mark.parametrize("failing", [False, True])
-    async def test_once_per_load(self, failing: bool) -> None:
-        probe = AsyncMock(side_effect=GoveeApiError("x")) if failing else AsyncMock(return_value=[1])
-        mgr, _, runner = _manager(probe)
-        device = _device()
-        await mgr.async_get_diy_scenes(DEV_ID, device)
-        await runner.run()
-        mgr._diy_scene_cache.clear()  # TTL refetch
-        await mgr.async_get_diy_scenes(DEV_ID, device)
-        await mgr.async_get_diy_scenes(DEV_ID, device, refresh=True)
-        await runner.run()
-        assert probe.await_count == 1
-
-    async def test_non_diy_and_group_never_probed(self) -> None:
-        probe = AsyncMock(return_value=[1])
-        mgr, _, runner = _manager(probe)
+    async def test_non_diy_and_group_never_asked(self) -> None:
+        probe = AsyncMock(return_value=[_diy(1)])
+        mgr, _ = _manager(probe)
         await mgr.async_get_diy_scenes("n", _device(diy=False, device_id="n"))
         await mgr.async_get_diy_scenes("g", _device(group=True, device_id="g"))
-        await runner.run()
         probe.assert_not_awaited()
 
-    async def test_developer_error_does_not_probe(self) -> None:
-        probe = AsyncMock(return_value=[1])
-        mgr, _, runner = _manager(probe, scenes=GoveeApiError("down"))
-        await mgr.async_get_diy_scenes(DEV_ID, _device())
-        await runner.run()
+    async def test_developer_error_does_not_ask(self) -> None:
+        probe = AsyncMock(return_value=[_diy(1)])
+        mgr, _ = _manager(probe, scenes=GoveeApiError("down"))
+        assert await mgr.async_get_diy_scenes(DEV_ID, _device()) == []
         probe.assert_not_awaited()
         assert mgr.diy_fetch_result(DEV_ID) == {"error": "GoveeApiError"}
+
+    async def test_cached_list_is_not_reread(self) -> None:
+        probe = AsyncMock(return_value=[_diy(9)])
+        mgr, _ = _manager(probe)
+        await mgr.async_get_diy_scenes(DEV_ID, _device())
+        await mgr.async_get_diy_scenes(DEV_ID, _device())
+        assert probe.await_count == 1
 
 
 CREDS = GoveeIotCredentials(
@@ -164,9 +142,9 @@ class _FakeAuth:
     def goods_types(self) -> dict[str, int]:
         return dict(self.goods)
 
-    async def fetch_diy_groups(self, token: str, sku: str, goods_type: int, device: str) -> list[int]:
+    async def fetch_diy_groups(self, token: str, sku: str, goods_type: int, device: str) -> list[AccountDiy]:
         self.group_calls.append((sku, goods_type, device))
-        return [1, 5]
+        return [_diy(1), _diy(5)]
 
 
 def _coordinator(iot: GoveeIotCredentials | None) -> tuple[GoveeCoordinator, AsyncMock, list[Any]]:
@@ -216,9 +194,11 @@ class TestCoordinatorWiring:
             "count": 3,
             "account_count": 2,
             "overlap_with_developer": 1,
+            "account_added": 1,
+            "with_effect": 0,
         }
         await coord.async_get_diy_scenes(DEV_ID, refresh=True)
-        assert len(fake.group_calls) == 1
+        assert len(fake.group_calls) == 2
 
     async def test_missing_goods_type_no_call(self, monkeypatch: pytest.MonkeyPatch) -> None:
         coord, fake = await self._run(monkeypatch, CREDS, {})
@@ -232,14 +212,4 @@ class TestCoordinatorWiring:
         coord._goods_types = {DEV_ID: 42}
         await coord.async_get_diy_scenes(DEV_ID)
         await _drain(pending)
-        assert fake.group_calls == []
-
-    async def test_shutdown_drops_probe(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        fake = _FakeAuth({DEV_ID: 42})
-        monkeypatch.setattr(coord_mod, "GoveeAuthClient", lambda **kw: fake)
-        coord, _, pending = _coordinator(CREDS)
-        coord._goods_types = {DEV_ID: 42}
-        coord._shut_down = True
-        await coord.async_get_diy_scenes(DEV_ID)
-        assert pending == []
         assert fake.group_calls == []

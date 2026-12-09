@@ -239,6 +239,7 @@ from .models.device import (
     FRAME_CLIMATE_DEHUMIDIFIER_SKUS,
     looks_like_group_id,
 )
+from .models.account_diy import AccountDiy
 from .models.device import GoveeLeakSensor, GoveeLeakSensorState
 from .scene_cache import SceneCacheManager, scenes_refreshed_signal
 from .repairs import (
@@ -546,8 +547,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self._scene_cache = SceneCacheManager(
             api_client,
             diy_probe=self._probe_account_diys,
-            schedule=self._schedule_diy_probe,
         )
+        # How the last app-only DIY started, per device (#314, #298), for diagnostics.
+        self._app_diy_activation: dict[str, str] = {}
 
         # Observers for state changes
 
@@ -7147,6 +7149,55 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
 
         return success
 
+    def app_diy_activation(self, device_id: str) -> str | None:
+        """How the last app-only DIY started on a device: effect, rest or packet (#314, #298)."""
+        return self._app_diy_activation.get(device_id)
+
+    async def _async_send_app_diy(self, device: GoveeDevice, diy: AccountDiy) -> bool:
+        """Start a DIY that only the Govee app's list has (#314, #298).
+
+        None of these ways is confirmed on hardware yet, so each is tried in
+        turn and the first one accepted is recorded for diagnostics:
+
+        1. The app's own effect frames over AWS IoT (what the app sends; needs
+           the MQTT link and effect data).
+        2. The Developer API's DIY command with the app's code.
+        3. The short DIY mode frame with the code over AWS IoT.
+        """
+        device_id = device.device_id
+        mqtt = self._ble_manager.available
+        attempts: list[tuple[str, Callable[[], Awaitable[bool]]]] = []
+        if mqtt and diy.effect:
+            effect = diy.effect
+            attempts.append(
+                ("effect", lambda: self._ble_manager.async_send_diy_effect(device_id, device.sku, diy.code, effect))
+            )
+        attempts.append(("rest", lambda: self._async_try_rest_diy(device_id, diy)))
+        if mqtt:
+            attempts.append(
+                ("packet", lambda: self._ble_manager.async_send_diy_scene(device_id, device.sku, diy.code))
+            )
+        for path, attempt in attempts:
+            if await attempt():
+                self._app_diy_activation[device_id] = path
+                state = self._states.get(device_id)
+                if state:
+                    state.apply_optimistic_diy_scene(str(diy.code))
+                _LOGGER.debug("Started app DIY '%s' on %s (%s)", diy.name, device.name, path)
+                return True
+            _LOGGER.debug("App DIY '%s' on %s: %s not accepted", diy.name, device.name, path)
+        return False
+
+    async def _async_try_rest_diy(self, device_id: str, diy: AccountDiy) -> bool:
+        """Send the Developer API DIY command with an app DIY's code; False on any failure."""
+        try:
+            return await self.async_control_device(device_id, DIYSceneCommand(scene_id=diy.code, scene_name=diy.name))
+        except ConfigEntryAuthFailed:
+            raise
+        except Exception as err:  # noqa: BLE001 - the next way is tried
+            _LOGGER.debug("REST DIY command for app DIY failed on %s: %s", device_id, err)
+            return False
+
     async def async_send_diy_scene(
         self,
         device_id: str,
@@ -7167,6 +7218,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if not device:
             _LOGGER.error("Unknown device for DIY scene: %s", device_id)
             return False
+
+        account_diy = self._scene_cache.account_diy(device_id, scene_id)
+        if account_diy is not None:
+            return await self._async_send_app_diy(device, account_diy)
 
         # Try REST API first
         try:
@@ -7492,15 +7547,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         diy_scenes = await self.async_get_diy_scenes(device_id, refresh=True) if device.supports_diy_scenes else []
         async_dispatcher_send(self.hass, scenes_refreshed_signal(device_id), scenes, diy_scenes)
 
-    def _schedule_diy_probe(self, coro: Coroutine[Any, Any, None]) -> None:
-        """Run the account DIY probe as a tracked background task, dropped after shutdown."""
-        if self._shut_down:
-            coro.close()
-            return
-        self._config_entry.async_create_background_task(self.hass, coro, "govee_diy_probe")
-
-    async def _probe_account_diys(self, device_id: str, device: GoveeDevice) -> list[int] | None:
-        """List the account's DIY codes for a device; None when it cannot be asked.
+    async def _probe_account_diys(self, device_id: str, device: GoveeDevice) -> list[AccountDiy] | None:
+        """List the account's DIY scenes for a device; None when it cannot be asked.
 
         Returns None without IoT credentials, without a known goodsType, or when
         the account login is unavailable after a token refresh.
@@ -7508,7 +7556,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         goods_type = self._goods_types.get(device_id)
         if not self._iot_credentials or goods_type is None:
             return None
-        result: list[int] | None = await self._async_bff_call(
+        result: list[AccountDiy] | None = await self._async_bff_call(
             lambda client, token: client.fetch_diy_groups(token, device.sku, goods_type, device_id),
             "account DIY list",
         )

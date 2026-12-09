@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from ..models.account_diy import AccountDiy
 from ..models.device import (
     LEAK_HUB_SKUS,
     LEAK_SENSOR_SKUS,
@@ -445,12 +446,13 @@ def _as_code(value: Any) -> int | None:
     return None
 
 
-def _parse_diy_group_codes(data: Any) -> list[int]:
-    """DIY codes from a ``groups-diys`` body, de-duplicated, order preserved.
+def _parse_account_diys(data: Any) -> list[AccountDiy]:
+    """DIY scenes from a ``groups-diys`` body, de-duplicated by code, order preserved.
 
     ``data.diys`` is a list of groups (each with ``diys``), a dict with
     ``diyGroups``, or a flat list of diys. Each diy carries ``code`` or
-    ``diyCode``. Malformed entries are skipped; this never raises on shape.
+    ``diyCode``, ``name`` or ``diyName``, and ``diyOpCodeBase64`` or
+    ``effectStr``. Malformed entries are skipped; this never raises on shape.
     """
     inner = data.get("data") if isinstance(data, dict) else None
     diys = inner.get("diys") if isinstance(inner, dict) else None
@@ -469,16 +471,33 @@ def _parse_diy_group_codes(data: Any) -> list[int]:
         else:
             entries.append(item)
 
-    codes: list[int] = []
+    result: list[AccountDiy] = []
+    seen: set[int] = set()
     for entry in entries:
         if not isinstance(entry, dict):
             continue
         code = _as_code(entry.get("code"))
         if code is None:
             code = _as_code(entry.get("diyCode"))
-        if code is not None and code not in codes:
-            codes.append(code)
-    return codes
+        if code is None or code in seen:
+            continue
+        seen.add(code)
+        name = entry.get("name") or entry.get("diyName")
+        effect = entry.get("diyOpCodeBase64") or entry.get("effectStr")
+        result.append(
+            AccountDiy(
+                code=code,
+                name=name.strip() if isinstance(name, str) and name.strip() else f"DIY {code}",
+                effect=effect if isinstance(effect, str) and effect else None,
+                effect_type=_as_code(entry.get("effectType")),
+            )
+        )
+    return result
+
+
+def _parse_diy_group_codes(data: Any) -> list[int]:
+    """DIY codes from a ``groups-diys`` body (see ``_parse_account_diys``)."""
+    return [diy.code for diy in _parse_account_diys(data)]
 
 
 def _derive_client_id(email: str) -> str:
@@ -881,8 +900,8 @@ class GoveeAuthClient:
         goods_type: int,
         device: str,
         client_id: str | None = None,
-    ) -> list[int]:
-        """Fetch a device's account DIY codes from ``appsku/v1/diys/groups-diys``.
+    ) -> list[AccountDiy]:
+        """Fetch a device's account DIY scenes from ``appsku/v1/diys/groups-diys``.
 
         Args:
             token: Authentication token from login response.
@@ -892,7 +911,7 @@ class GoveeAuthClient:
             client_id: Client ID for the headers. Defaults to the login's.
 
         Returns:
-            DIY codes, de-duplicated, in response order.
+            DIY scenes, de-duplicated by code, in response order.
 
         Raises:
             GoveeAuthError: HTTP 401 or an in-body 401 envelope.
@@ -910,9 +929,9 @@ class GoveeAuthClient:
             if data is None:
                 raise GoveeApiError("DIY groups returned invalid JSON", code=response.status)
             _raise_for_bff_status(data, "DIY groups")
-        codes = _parse_diy_group_codes(data)
-        _LOGGER.debug("DIY groups: %d code(s)", len(codes))
-        return codes
+        diys = _parse_account_diys(data)
+        _LOGGER.debug("DIY groups: %d scene(s)", len(diys))
+        return diys
 
     async def fetch_device_topics(
         self,

@@ -13,6 +13,7 @@ from typing import Any
 
 from .api.ble_packet import (
     FAN_OSC_MULTISYNC_PREFIX,
+    build_diy_effect_packets,
     build_diy_scene_packet,
     build_dreamview_packet,
     build_fan_oscillation_packet,
@@ -228,3 +229,20 @@ class BlePassthroughManager:
         packet = build_diy_scene_packet(scene_id)
         encoded = encode_packet_base64(packet)
         return await self.async_send_ble_packet(device_id, sku, encoded)
+
+    async def async_send_diy_effect(self, device_id: str, sku: str, code: int, effect_b64: str) -> bool:
+        """Send a Govee app DIY's effect frames and start it, in one ptReal message.
+
+        Args:
+            device_id: Device identifier.
+            sku: Device SKU.
+            code: The DIY's code.
+            effect_b64: The app's effect data, base64.
+
+        Returns:
+            True if the frames were sent; False when the effect data is unusable.
+        """
+        frames = build_diy_effect_packets(code, effect_b64)
+        if not frames:
+            return False
+        return await self.async_send_ble_packet(device_id, sku, [encode_packet_base64(f) for f in frames])

@@ -246,6 +246,9 @@ def _device_diag(
         # Last DIY scene fetch: {"count": n} or {"error": ClassName}; None if never fetched.
         # Tells an upstream empty list from a setup-time fetch error (#314).
         "diy_scenes": coordinator.diy_fetch_result(device_id),
+        # How the last DIY that only the Govee app lists was started: effect,
+        # rest or packet; None if none was (#314, #298).
+        "app_diy_activation": coordinator.app_diy_activation(device_id),
     }
     # H7175 kettles: recent distinct pushed frames, command echoes included.
     ble_client = coordinator._ble_devices.get(device_id)

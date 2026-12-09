@@ -417,6 +417,47 @@ def build_diy_scene_packet(scene_id: int) -> bytes:
     return build_packet(data)
 
 
+# A DIY effect goes out as ``a3`` frames carrying the effect data, then the
+# DIY mode frame with the code, then a mode report request. Layout from the
+# govee-ultimate / ultimate-govee clients (DiyModeState._rebuild_diy_commands,
+# op-code.ts), not yet confirmed on hardware (#314, #298): the first byte of
+# the app's effect data is replaced by ``01 02 04``, the result is cut into
+# 17-byte chunks, and each chunk's frame carries its index (``ff`` on the last).
+DIY_EFFECT_FRAME = 0xA3
+DIY_EFFECT_PREFIX = (0x01, 0x02, 0x04)
+DIY_EFFECT_CHUNK = 17
+DIY_EFFECT_LAST = 0xFF
+MODE_REPORT_REQUEST = (0xAA, 0x05, 0x01)
+
+
+def build_diy_effect_packets(code: int, effect_b64: str) -> list[bytes]:
+    """Build the frames that send a Govee app DIY's effect and start it.
+
+    Args:
+        code: The DIY's code.
+        effect_b64: The app's effect data (``diyOpCodeBase64`` / ``effectStr``).
+
+    Returns:
+        The 20-byte frames in send order, or an empty list when the effect
+        data is not base64 or is empty.
+    """
+    try:
+        decoded = base64.b64decode(effect_b64, validate=True)
+    except (ValueError, TypeError):
+        return []
+    if not decoded:
+        return []
+    payload = [*DIY_EFFECT_PREFIX, *decoded[1:]]
+    chunks = [payload[i : i + DIY_EFFECT_CHUNK] for i in range(0, len(payload), DIY_EFFECT_CHUNK)]
+    frames = [
+        build_packet([DIY_EFFECT_FRAME, DIY_EFFECT_LAST if index == len(chunks) - 1 else index, *chunk])
+        for index, chunk in enumerate(chunks)
+    ]
+    frames.append(build_diy_scene_packet(code))
+    frames.append(build_packet(list(MODE_REPORT_REQUEST)))
+    return frames
+
+
 # Tower Fan oscillation (H7105/H7107 "Tower Fan 2" family). Reverse-engineered
 # from homebridge-govee lib/device/fan-H7107.js (2026-08, hardware-confirmed).
 # The dev-API oscillationToggle is a no-op for this family; only these raw
