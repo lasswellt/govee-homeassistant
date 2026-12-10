@@ -587,8 +587,15 @@ LAN_WRITE_SUPPRESS_THRESHOLD: Final = 3
 LAN_WRITE_SUPPRESS_SECONDS: Final = 300
 # Age (seconds) past which a device's last successful LAN exchange is treated as
 # stale, marking its 'lan' transport health unavailable. Set just above the 60s
-# default poll so a single missed poll is tolerated.
+# default poll so a single missed poll is tolerated. This is the floor: the
+# coordinator scales the threshold with the current poll interval (see
+# LAN_STALE_POLL_FACTOR), since budget pacing, the idle cadence and rate-limit
+# back-off all stretch the poll past 60s.
 LAN_STALE_SECONDS: Final = 90
+# LAN reads happen once per coordinator poll, so staleness is judged in polls:
+# a device is stale once its last read is older than this many current poll
+# intervals (1.5 tolerates one missed read, as 90s does at the 60s default).
+LAN_STALE_POLL_FACTOR: Final = 1.5
 # Time-to-live (seconds) for a scan MAC↔IP correlation. A devStatus read is only
 # applied for an IP whose correlation is fresher than this, guarding against
 # DHCP IP reassignment mis-routing a read to the wrong device. Kept at or above
