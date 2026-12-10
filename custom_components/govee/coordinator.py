@@ -940,6 +940,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """Return health for (device, transport), or None if untracked."""
         return self._transport.get(device_id, transport)
 
+    @property
+    def lan_write_only(self) -> set[str]:
+        """Device IDs pinned as write-only LAN targets (``ip!``, #164)."""
+        return self._lan_write_only
+
     def device_reachable(self, device_id: str) -> bool:
         """Whether any transport says the device is there (#242).
 
