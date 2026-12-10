@@ -40,6 +40,7 @@ from .const import (
     MAIN_LIGHT_TOGGLE_SKUS,
     PTREAL_LIGHT_ZONE_SKUS,
     PTREAL_MAIN_PANEL_BIT,
+    PTREAL_ONLY_SEGMENT_SKUS,
     PTREAL_ZONE_MAX_KELVIN,
     PTREAL_ZONE_MIN_KELVIN,
     SEGMENT_MODE_BOTH,
@@ -65,7 +66,7 @@ from .models import (
 )
 from .models.device import INSTANCE_BACKGROUND_LIGHT_TOGGLE, INSTANCE_MAIN_LIGHT_TOGGLE, INSTANCE_NIGHT_LIGHT
 from .platforms.grouped_segment import GoveeGroupedSegmentEntity
-from .platforms.segment import GoveeSegmentEntity
+from .platforms.segment import GoveeProjectorLightEntity, GoveeSegmentEntity
 from .scene_cache import scenes_refreshed_signal
 
 _LOGGER = logging.getLogger(__name__)
@@ -172,9 +173,12 @@ async def async_setup_entry(
                     device.segment_count,
                     device.name,
                 )
+                segment_class = (
+                    GoveeProjectorLightEntity if device.sku.upper() in PTREAL_ONLY_SEGMENT_SKUS else GoveeSegmentEntity
+                )
                 for segment_index in range(device.segment_count):
                     entities.append(
-                        GoveeSegmentEntity(
+                        segment_class(
                             coordinator=coordinator,
                             device=device,
                             segment_index=segment_index,

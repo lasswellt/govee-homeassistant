@@ -117,6 +117,9 @@
       }
     },
     "number": {
+      "govee_bubble_flow": {
+        "default": "mdi:chart-bubble"
+      },
       "govee_ripple_flow": {
         "default": "mdi:waves-arrow-right"
       },
@@ -128,6 +131,13 @@
       }
     },
     "select": {
+      "govee_bubble_direction": {
+        "default": "mdi:swap-vertical",
+        "state": {
+          "rising": "mdi:arrow-up",
+          "sinking": "mdi:arrow-down"
+        }
+      },
       "govee_scene_select": {
         "default": "mdi:palette"
       },

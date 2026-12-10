@@ -272,6 +272,26 @@ BFF_SEGMENT_COUNT_SKUS: Final = frozenset({"H3A53"})
 # (``FF 7F 00 00`` / ``00 80 FF 00`` / ``00 00 00 3F``) reaches bulbs 1-30.
 PTREAL_SEGMENT_SKUS: Final = frozenset({"H1232", "H1252", "H1A42", "H7038"})
 
+# SKUs whose lights the app sets one by one but the Platform API lists no
+# segment capability for (a direct ``segmentedColorRgb`` call answers "devices
+# not support this instance"). SKU -> light count. With IoT credentials the
+# segment capabilities are synthesised, and colour and brightness go ONLY over
+# AWS IoT ptReal, with no REST fallback. Every write uploads all the lights
+# and the bubble flow rate together (api/projector.py).
+# H1811 projector (#326): indices 0-4 are the ambient lights and 5 the bubble
+# light. The masked ``33 05 15`` and ``33 05 0b`` frames do nothing on it.
+PTREAL_ONLY_SEGMENT_SKUS: Final = {"H1811": 6}
+# The index in those fixtures that is the bubble light rather than a segment.
+BUBBLE_LIGHT_SEGMENT_INDEX: Final = {"H1811": 5}
+# Bubble direction select options -> the upload's direction byte (the app calls
+# rising counterclockwise and sinking clockwise). Firmware 1.00.07 added it.
+BUBBLE_DIRECTIONS: Final = {"rising": 1, "sinking": 0}
+# The bubble light has a separate white emitter that only exactly 255, 255, 255
+# lights: 254 on any channel switches to mixed RGB (verified on hardware, #326).
+# HA's colour picker produces near-whites (255, 254, 250), so a bubble light
+# colour with every channel at or above this is sent as pure white.
+BUBBLE_LIGHT_WHITE_MIN_CHANNEL: Final = 250
+
 # SKUs whose 17th internal segment is a separate main panel, not a ring
 # segment, addressed by this bit in the same little-endian ptReal
 # segment mask (bit i = internal segment i+1). Reporter-verified on the
@@ -751,6 +771,8 @@ SUFFIX_PILLAR_LIGHT: Final = "_pillar_light"
 SUFFIX_BASE_LIGHT: Final = "_base_light"
 SUFFIX_MUSIC_MODE: Final = "_music_mode"
 SUFFIX_MUSIC_SENSITIVITY: Final = "_music_sensitivity"
+SUFFIX_BUBBLE_FLOW: Final = "_bubble_flow"
+SUFFIX_BUBBLE_DIRECTION: Final = "_bubble_direction"
 SUFFIX_RIPPLE_FLOW: Final = "_ripple_flow"
 SUFFIX_DREAMVIEW: Final = "_dreamview"
 SUFFIX_HEATER_TEMPERATURE: Final = "_heater_temperature"

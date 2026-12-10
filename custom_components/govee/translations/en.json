@@ -197,6 +197,9 @@
       "govee_segment": {
         "name": "Segment {segment_index}"
       },
+      "govee_bubble_light": {
+        "name": "Bubble light"
+      },
       "govee_grouped_segment": {
         "name": "Segments"
       },
@@ -220,6 +223,9 @@
       "probe_ambient_min": {
         "name": "Probe {probe} ambient min"
       },
+      "govee_bubble_flow": {
+        "name": "Bubble flow"
+      },
       "govee_ripple_flow": {
         "name": "Ripple flow"
       },
@@ -234,6 +240,13 @@
       }
     },
     "select": {
+      "govee_bubble_direction": {
+        "name": "Bubble direction",
+        "state": {
+          "rising": "Rising",
+          "sinking": "Sinking"
+        }
+      },
       "govee_scene_select": {
         "name": "Scene"
       },
@@ -803,6 +816,12 @@
     },
     "too_many_ptreal_frames": {
       "message": "{count} frames were given, but at most {max} can be sent in one message."
+    },
+    "projector_state_unknown": {
+      "message": "The current colors of {device} are not known yet, and setting one light sends them all. It has been asked for its status; try again in a few seconds."
+    },
+    "segment_passthrough_required": {
+      "message": "The individual lights of {device} can only be set over the AWS IoT passthrough, which is not connected or did not accept the command. Check the Govee account login and MQTT connection, then try again."
     },
     "segment_passthrough_failed": {
       "message": "Segment 4 of {device} can only be set over the AWS IoT passthrough, which is not connected or did not accept the command. Check the Govee account login and MQTT connection, then try again. Other requested segments may already have changed."

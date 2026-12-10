@@ -91,6 +91,7 @@ custom_components/govee/
     ├── ble*.py          # Direct BLE transport, packets, crypto
     ├── mqtt_control.py  # Native MQTT command mapping
     ├── probe_thermometer.py # Probe thermometer frames
+    ├── projector.py     # H1811 projector light upload and status frames
     └── exceptions.py    # Exception hierarchy
 ```
 

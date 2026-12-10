@@ -1606,6 +1606,35 @@ class GoveeDevice:
         )
         return replace(self, capabilities=(*self.capabilities, cap))
 
+    def with_synthetic_segments(self, count: int) -> GoveeDevice:
+        """Return a copy with segment colour and brightness capabilities added (#326).
+
+        Args:
+            count: Number of individually addressable lights.
+
+        Returns:
+            This device unchanged when it already advertises segments, else a
+            copy with synthesised segmentedColorRgb and segmentedBrightness
+            capabilities.
+        """
+        if self.supports_segments:
+            return self
+        segment_field = {"fieldName": "segment", "elementRange": {"min": 0, "max": count - 1}}
+        color = GoveeCapability(
+            type=CAPABILITY_SEGMENT_COLOR,
+            instance=INSTANCE_SEGMENT_COLOR,
+            parameters={"dataType": "STRUCT", "fields": [segment_field]},
+        )
+        brightness = GoveeCapability(
+            type=CAPABILITY_SEGMENT_COLOR,
+            instance=INSTANCE_SEGMENT_BRIGHTNESS,
+            parameters={
+                "dataType": "STRUCT",
+                "fields": [segment_field, {"fieldName": "brightness", "range": {"min": 0, "max": 100}}],
+            },
+        )
+        return replace(self, capabilities=(*self.capabilities, color, brightness))
+
     @classmethod
     def from_api_response(cls, data: dict[str, Any]) -> GoveeDevice:
         """Create GoveeDevice from API response data.
