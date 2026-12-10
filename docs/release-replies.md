@@ -26,3 +26,35 @@ brief: Same as #314 for the H7087: this release (cite the version) adds the 9 ap
 ## #324
 close: no
 brief: Same gap as #314 and #298. This release (cite the version) adds the DIYs that only the Govee app lists to the DIY dropdown when the Govee account email/password sign-in is set up. Ask them to update, restart, try one, say whether the light shows it, and attach a fresh UI diagnostics download (Settings → Devices & services → Govee → ⋮ → Download diagnostics).
+
+## #261
+close: yes
+brief: Thank cbaum0407 for confirming on v2026.11.1 that all five H1A42 segments are exposed and each controls exactly its own part of the strip. Closing; reopen if it comes back.
+
+## #305
+close: yes
+brief: Thank WaldenL for confirming the via_device change works. On the follow-up: the leak sensor code builds its DeviceInfo as a normal dictionary before handing it to Home Assistant, which is how HA expects DeviceInfo to be built, so it isn't the deprecated pattern. If Home Assistant logs an actual deprecation warning that names this integration, open a new issue with the log line and we'll fix it. Closing this one.
+
+## #315
+close: yes
+brief: Glad the H6022 is working for alauver; closing as asked. Reopen or open a new issue if it acts up again.
+
+## #316
+close: yes
+brief: Thank emerybarnes for confirming the false mqtt_silent repair no longer appears when every MQTT device is off. Closing; reopen if it comes back.
+
+## #328
+close: yes
+brief: Thank aholzer58 for confirming on v2026.12.0 that every Tap-to-Run now gets its own scene. Closing; reopen if any go missing again.
+
+## #288
+close: yes
+brief: Tap-to-Run scenes run from Home Assistant since v2026.11.3 (miller79 confirmed), and v2026.12.0 fixed only one of several Tap-to-Runs showing up (brain169 confirmed all four appear, and #328 confirmed the same). Thank miller79 for the govee2mqtt analysis and the endpoint testing that made this possible. Closing the feature request; problems with specific Tap-to-Runs can go in a new issue.
+
+## #296
+close: no
+brief: Thanks for the diagnostics, Pauli29. This release (cite the version) adds the DIYs that only the Govee app lists to the DIY dropdown when the Govee account email/password sign-in is set up, which covers the H60B3 (same gap as #314). Ask them to update, restart, try one, say whether the lamp shows it, and attach a fresh UI diagnostics download (Settings → Devices & services → Govee → ⋮ → Download diagnostics).
+
+## #241
+close: no
+brief: Thank Migz93 for testing all four Part/All × Movie/Game combinations on the H6099. On the H6046 light bars not resuming: those bars join DreamView only through the Govee app's Smart-tab shortcut, which the H6099's own DreamView command doesn't start. That's a separate feature, so ask them to open a new issue for it, with a UI diagnostics download (Settings → Devices & services → Govee → ⋮ → Download diagnostics). This thread stays open until Jan-Niklas703 confirms the sync mode select works for them.
