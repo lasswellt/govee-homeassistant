@@ -48,6 +48,8 @@ ISSUE_RATE_LIMITED = "rate_limited"
 ISSUE_MQTT_DISCONNECTED = "mqtt_disconnected"
 ISSUE_MQTT_SILENT = "mqtt_silent"
 ISSUE_ICE_MAKER_LIGHT = "ice_maker_light_deprecated"
+ISSUE_LAN_PORT_IN_USE = "lan_port_in_use"
+ISSUE_POWER_MONITORING_NEEDS_ACCOUNT = "power_monitoring_needs_account"
 
 # Issue-id prefixes retired when the rate-limit repair was consolidated into
 # ISSUE_RATE_LIMITED. An install that hit either one before the rename carries
@@ -188,6 +190,58 @@ def async_create_ice_maker_light_issue(hass: HomeAssistant, device_id: str, name
 def async_delete_ice_maker_light_issue(hass: HomeAssistant, device_id: str) -> None:
     """Delete the ice maker light repair once the old light is disabled or gone."""
     ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_ICE_MAKER_LIGHT}_{device_id}")
+
+
+@callback
+def async_create_lan_port_in_use_issue(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Warn that another program holds UDP port 4002, so LAN control is off (#289).
+
+    Not fixable here: the user has to stop the other program, or set the LAN
+    targets option to ``off``, which also clears this repair.
+    """
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"{ISSUE_LAN_PORT_IN_USE}_{entry.entry_id}",
+        is_fixable=False,
+        is_persistent=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_LAN_PORT_IN_USE,
+        translation_placeholders={"entry_title": entry.title},
+    )
+
+
+@callback
+def async_delete_lan_port_in_use_issue(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the LAN port repair once the port binds or LAN is turned off."""
+    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_LAN_PORT_IN_USE}_{entry.entry_id}")
+
+
+@callback
+def async_create_power_monitoring_issue(hass: HomeAssistant, entry: ConfigEntry, devices: str) -> None:
+    """Explain that smart plug power readings need the Govee account sign-in (#325).
+
+    The Developer API reports only on/off for power-monitoring plugs (H5086);
+    their readings come over AWS IoT, which needs the account email and
+    password. Not fixable here: signing in needs the password and possibly a
+    verification code, so the text points to Reconfigure.
+    """
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"{ISSUE_POWER_MONITORING_NEEDS_ACCOUNT}_{entry.entry_id}",
+        is_fixable=False,
+        is_persistent=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_POWER_MONITORING_NEEDS_ACCOUNT,
+        translation_placeholders={"entry_title": entry.title, "devices": devices},
+    )
+
+
+@callback
+def async_delete_power_monitoring_issue(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the power monitoring repair once an account is configured."""
+    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_POWER_MONITORING_NEEDS_ACCOUNT}_{entry.entry_id}")
 
 
 @callback

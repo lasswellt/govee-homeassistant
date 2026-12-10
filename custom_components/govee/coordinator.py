@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import dataclasses
+import errno
 import logging
 import time
 import zlib
@@ -249,6 +250,10 @@ from .repairs import (
     async_create_mqtt_silent_issue,
     async_delete_mqtt_silent_issue,
     async_delete_rate_limit_issue,
+    async_create_lan_port_in_use_issue,
+    async_delete_lan_port_in_use_issue,
+    async_create_power_monitoring_issue,
+    async_delete_power_monitoring_issue,
 )
 
 # Ceiling of the re-login back-off after repeated rejections (6 hours).
@@ -1481,6 +1486,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """
         # Discover devices
         await self._discover_devices()
+        self._async_update_power_monitoring_issue()
 
         # Start MQTT client if credentials available
         if self._iot_credentials:
@@ -1528,6 +1534,21 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # client is never opened, and any failure inside _async_setup_lan after
         # the socket opens stops the client before propagating (#57, blocking #5).
         await self._async_setup_lan()
+
+    @callback
+    def _async_update_power_monitoring_issue(self) -> None:
+        """Raise or clear the repair for plug power readings without an account (#325).
+
+        Power-monitoring plugs (H5086) report only on/off over the Developer
+        API; their readings need the account sign-in. Only raised when no
+        account email is configured at all: a configured account whose sign-in
+        fails already has its own repair.
+        """
+        plugs = sorted(device.name for device in self._devices.values() if device.supports_power_monitoring)
+        if plugs and not self._config_entry.data.get(CONF_EMAIL):
+            async_create_power_monitoring_issue(self.hass, self._config_entry, ", ".join(plugs))
+        else:
+            async_delete_power_monitoring_issue(self.hass, self._config_entry)
 
     def _resolve_lan_overrides(self) -> dict[str, LanDeviceInfo]:
         """Manual ``device_id=ip[!]`` overrides from ``CONF_LAN_TARGETS`` (#164).
@@ -1601,6 +1622,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # work, so a user can opt out of the auto-enabled transport entirely.
         if isinstance(raw_targets, str) and raw_targets.strip().lower() == "off":
             _LOGGER.debug("Govee LAN transport disabled via %s='off'", CONF_LAN_TARGETS)
+            async_delete_lan_port_in_use_issue(self.hass, self._config_entry)
             return
         # Every attempt (setup or the poll's retry) starts the rescan throttle,
         # so a failed attempt is retried after LAN_RESCAN_INTERVAL, not per poll.
@@ -1640,7 +1662,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 "Govee LAN discovery scan could not bind, LAN disabled: %s",
                 err,
             )
+            # Another program holds :4002 without sharing it (#289): LAN stays
+            # off until it is stopped, so tell the user rather than only logging.
+            if err.errno == errno.EADDRINUSE:
+                async_create_lan_port_in_use_issue(self.hass, self._config_entry)
             return
+        async_delete_lan_port_in_use_issue(self.hass, self._config_entry)
 
         # A poll's setup retry can still be scanning when the entry unloads.
         if self._lan_closed:

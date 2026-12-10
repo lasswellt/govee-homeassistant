@@ -624,6 +624,14 @@
     "ice_maker_light_deprecated": {
       "title": "{name}: la entidad de luz de la máquina de hielo se retira",
       "description": "Las máquinas de hielo de Govee se configuraban antes como una luz, {entity_id}, cuyo encendido y apagado alimenta toda la máquina. Ahora la máquina tiene su propio interruptor de encendido, selectores de tamaño del hielo y de modo, y sensores de estado, y su luz nocturna es una luz aparte.\n\nLa luz antigua se mantiene para que las automatizaciones, los scripts y los paneles que la usan sigan funcionando. Pásalos al interruptor de encendido de la máquina de hielo y después desactiva {entity_id} (ábrela, selecciona el icono de ajustes y desactiva **Habilitada**). Una vez desactivada, la integración deja de crearla y esta reparación desaparece; después puedes eliminarla."
+    },
+    "lan_port_in_use": {
+      "title": "El control LAN de Govee está desactivado: el puerto 4002 está en uso",
+      "description": "Otro programa de este equipo de Home Assistant ya usa el puerto UDP 4002 y no lo comparte, así que {entry_title} no puede usar el control LAN. Los dispositivos Govee siempre envían sus respuestas LAN al puerto 4002. Todo sigue funcionando a través de la nube.\n\nLas causas habituales son el complemento govee2mqtt u otra herramienta LAN de Govee que se ejecuta con la red del host. Detenlo y recarga la integración Govee para activar el control LAN. Si no quieres control LAN, pon **Direcciones IP o subredes LAN de dispositivos** en `off` en **Configurar**; eso también elimina esta reparación."
+    },
+    "power_monitoring_needs_account": {
+      "title": "Las lecturas de consumo de los enchufes Govee necesitan tu cuenta Govee",
+      "description": "La clave de API de Govee solo informa de encendido y apagado para {devices}. Sus lecturas de tensión, corriente, potencia y energía solo llegan por el canal en tiempo real de Govee, que necesita el correo y la contraseña de tu cuenta Govee, así que esos sensores siguen como desconocidos.\n\nPara obtener las lecturas, ve a la página de la integración {entry_title}, selecciona **Reconfigurar** e introduce el correo y la contraseña de tu cuenta Govee y luego el código de verificación que Govee te envía por correo. Esta reparación desaparece cuando hay una cuenta configurada."
     }
   }
 }

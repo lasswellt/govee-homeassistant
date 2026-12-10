@@ -870,6 +870,14 @@
     "ice_maker_light_deprecated": {
       "title": "{name}: the ice maker's light entity is being retired",
       "description": "Govee ice makers used to be set up as a light, {entity_id}, whose on/off powers the whole machine. The machine now has its own power switch, ice size and mode selects, and status sensors, and its night light is a separate light.\n\nThe old light is kept so automations, scripts and dashboards that use it keep working. Move them to the ice maker's power switch, then disable {entity_id} (open it, select the settings icon, and turn off **Enabled**). Once it is disabled the integration stops creating it and this repair clears; you can then delete it."
+    },
+    "lan_port_in_use": {
+      "title": "Govee LAN control is off: port 4002 is in use",
+      "description": "Another program on this Home Assistant host already uses UDP port 4002 and does not share it, so {entry_title} cannot use LAN control. Govee devices always send their LAN replies to port 4002. Everything keeps working through the cloud.\n\nCommon causes are the govee2mqtt add-on or another Govee LAN tool running with host networking. Stop it and reload the Govee integration to turn LAN control on. If you do not want LAN control, set **LAN device addresses and subnets** to `off` under **Configure**; that also clears this repair."
+    },
+    "power_monitoring_needs_account": {
+      "title": "Govee plug power readings need your Govee account",
+      "description": "Govee's API key reports only on and off for {devices}. Their voltage, current, power and energy readings arrive only through Govee's real-time channel, which needs your Govee account email and password, so those sensors stay unknown.\n\nTo get the readings, go to the {entry_title} integration page, select **Reconfigure**, and enter your Govee account email and password, then the verification code Govee emails you. This repair clears once an account is set up."
     }
   }
 }

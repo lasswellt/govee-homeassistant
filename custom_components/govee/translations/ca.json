@@ -624,6 +624,14 @@
     "ice_maker_light_deprecated": {
       "title": "{name}: l'entitat de llum de la màquina de gel es retira",
       "description": "Les màquines de gel de Govee es configuraven abans com una llum, {entity_id}, que en encendre's i apagar-se alimenta tota la màquina. Ara la màquina té el seu propi interruptor d'encesa, selectors de mida del gel i de mode, i sensors d'estat, i la seva llum nocturna és una llum a part.\n\nLa llum antiga es manté perquè les automatitzacions, els scripts i els taulers que la fan servir continuïn funcionant. Passa'ls a l'interruptor d'encesa de la màquina de gel i després desactiva {entity_id} (obre-la, selecciona la icona de configuració i desactiva **Habilitada**). Un cop desactivada, la integració deixa de crear-la i aquesta reparació desapareix; després la pots eliminar."
+    },
+    "lan_port_in_use": {
+      "title": "El control LAN de Govee està desactivat: el port 4002 està en ús",
+      "description": "Un altre programa d'aquest equip de Home Assistant ja fa servir el port UDP 4002 i no el comparteix, de manera que {entry_title} no pot fer servir el control LAN. Els dispositius Govee sempre envien les respostes LAN al port 4002. Tot continua funcionant a través del núvol.\n\nLes causes habituals són el complement govee2mqtt o una altra eina LAN de Govee que s'executa amb la xarxa de l'amfitrió. Atura'l i torna a carregar la integració Govee per activar el control LAN. Si no vols control LAN, posa **Adreces IP o subxarxes LAN dels dispositius** a `off` a **Configura**; això també elimina aquesta reparació."
+    },
+    "power_monitoring_needs_account": {
+      "title": "Les lectures de consum dels endolls Govee necessiten el teu compte Govee",
+      "description": "La clau d'API de Govee només informa d'encès i apagat per a {devices}. Les lectures de tensió, corrent, potència i energia només arriben pel canal en temps real de Govee, que necessita el correu i la contrasenya del teu compte Govee, així que aquests sensors continuen com a desconeguts.\n\nPer obtenir les lectures, ves a la pàgina de la integració {entry_title}, selecciona **Reconfigura** i introdueix el correu i la contrasenya del teu compte Govee i després el codi de verificació que Govee t'envia per correu. Aquesta reparació desapareix quan hi ha un compte configurat."
     }
   }
 }
