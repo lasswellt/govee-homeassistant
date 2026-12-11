@@ -63,6 +63,9 @@ except ImportError:  # pragma: no cover — HA installs without Bluetooth
     GoveeBLEDevice = None  # type: ignore[assignment,misc]
 
 from .ble_advertisement import BleAdvertisementHandler
+from .ble_advertisement import ble_address_from_device_id as _ble_address_from_device_id
+from .ble_advertisement import ble_address_present as _ble_address_present
+from .ble_advertisement import parse_ble_only_devices
 from .ble_advertisement import sku_from_ble_name as _sku_from_ble_name  # noqa: F401
 from .api.mqtt_control import color_legacy_followup, command_to_mqtt
 from .api.lan import (
@@ -82,6 +85,10 @@ from .api.lan_client import (
 from .api.lan_control import command_to_lan, lan_brightness_to_device
 from .brightness import normalize_reported_brightness
 from .const import (
+    BLE_ONLY_SKU,
+    BLE_STATIC_ADVERT_SKUS,
+    BLE_COLOR_VIDEO_ONLY_SKUS,
+    CONF_BLE_ONLY_DEVICES,
     CONF_ENABLE_ONE_CLICKS,
     DEFAULT_ENABLE_ONE_CLICKS,
     ACCOUNT_LOGIN_RETRY_INTERVAL,
@@ -686,6 +693,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # owned by the BFF poll, not /device/state. Tracked here so
         # _fetch_device_state skips the (futile) developer poll for them.
         self._bff_thermometer_ids: set[str] = set()
+        # Devices added from CONF_BLE_ONLY_DEVICES: absent from the Developer
+        # API, controlled over Bluetooth only, never polled over the cloud.
+        self._ble_only_ids: set[str] = set()
         # Developer-API devices the BFF also lists but has no reading for yet
         # (issue #151). They stay on the Developer poll — claiming them would
         # leave the sensor permanently unknown — and are promoted into
@@ -951,6 +961,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         state = self._states.get(device_id)
         if state is None:
             return False
+        if device_id in self._ble_only_ids:
+            # No cloud polls ever reset a Bluetooth-only device's optimistic
+            # online flag. Its availability must follow current BLE health.
+            health = self._transport.get(device_id, "ble")
+            return health is not None and health.is_available
         if state.online:
             return True
         for kind in ("lan", "ble"):
@@ -1066,8 +1081,28 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             client_configured=self._mqtt_client is not None,
         )
 
+    def _ble_address_present(self, device_id: str) -> bool:
+        """Return True if HA's Bluetooth manager still sees this device's address.
+
+        Home Assistant only dispatches advertisement callbacks when the data
+        changes. A device whose advertisement never changes (H6604) is still
+        heard by the scanners, but would look stale to a callback timestamp.
+        """
+        client = self._ble_devices.get(device_id)
+        if client is None:
+            return False
+        device = self._devices.get(device_id)
+        if device is None or device.sku not in BLE_STATIC_ADVERT_SKUS:
+            return False
+        return _ble_address_present(self.hass, client.address)
+
     def _refresh_ble_staleness(self) -> None:
-        """Mark BLE unavailable for devices whose last advertisement is stale."""
+        """Mark BLE unavailable for devices whose last advertisement is stale.
+
+        Devices still present in HA's Bluetooth manager are treated like a live
+        GATT link: never aged out merely because their unchanged adverts did not
+        reach our change-only callback.
+        """
         self._transport.refresh_ble_staleness(
             self._devices,
             set(self._ble_devices.keys()),
@@ -1075,6 +1110,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 did
                 for did, client in self._ble_devices.items()
                 if client.supports_readback is True and client.is_connected is True
+            },
+            presence_available={
+                did: self._ble_write_eligible(did)
+                for did in self._ble_devices
+                if did in self._devices and self._devices[did].sku in BLE_STATIC_ADVERT_SKUS
             },
         )
 
@@ -2086,6 +2126,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 self._enable_groups,
             )
 
+            self._add_ble_only_devices()
+
             # Clean up scene caches for devices no longer discovered
             self._scene_cache.cleanup_stale(set(self._devices))
 
@@ -2097,6 +2139,33 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             raise ConfigEntryAuthFailed("Invalid API key") from err
         except GoveeApiError as err:
             raise UpdateFailed(f"Failed to discover devices: {err}") from err
+
+    def _add_ble_only_devices(self) -> None:
+        """Add the Bluetooth-only devices configured in the options.
+
+        A device the cloud already lists (same BLE MAC) is left to the cloud
+        entry, so configuring it here never creates a duplicate.
+        """
+        raw = self._config_entry.options.get(CONF_BLE_ONLY_DEVICES, "")
+        try:
+            device_ids = parse_ble_only_devices(raw)
+        except ValueError as err:
+            _LOGGER.warning("Ignoring Bluetooth-only devices option: %s", err)
+            return
+        cloud_macs = {_ble_address_from_device_id(did) for did in self._devices}
+        sku = BLE_ONLY_SKU
+        for device_id in device_ids:
+            mac = _ble_address_from_device_id(device_id)
+            if mac in cloud_macs:
+                _LOGGER.debug("Bluetooth-only device %s is listed by the cloud; using the cloud device", device_id)
+                continue
+            suffix = (mac or device_id).replace(":", "")[-4:]
+            self._devices[device_id] = GoveeDevice.synthetic_ble_only(device_id, sku, f"Govee {sku} {suffix}")
+            # Reachability comes from BLE advertisements, not the cloud flag.
+            self._states[device_id] = dataclasses.replace(GoveeDeviceState.create_empty(device_id), online=False)
+            self._ensure_transport_health(device_id)
+            self._ble_only_ids.add(device_id)
+            _LOGGER.debug("Added Bluetooth-only %s device %s", sku, device_id)
 
     async def _async_maybe_rediscover_devices(self) -> None:
         """Re-check the account device list and reload when new devices appear.
@@ -5348,6 +5417,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             self._mark_cached_result(device_id)
             return self._states.get(device_id) or GoveeDeviceState.create_empty(device_id)
 
+        # Bluetooth-only devices are not on the Developer API; a poll would only fail.
+        if device_id in self._ble_only_ids:
+            self._mark_cached_result(device_id)
+            return self._states.get(device_id) or GoveeDeviceState.create_empty(device_id)
+
         await self._async_refresh_h6104_ble_status(device_id)
         try:
             state = await self._api_client.get_device_state(device_id, device.sku)
@@ -6027,6 +6101,15 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                             name=f"govee_h6104_readback_{device_id}",
                         )
                     return True
+                if (
+                    device.sku == "H6604"
+                    and isinstance(command, ToggleCommand)
+                    and command.toggle_instance == INSTANCE_DREAMVIEW
+                    and command.enabled
+                ):
+                    # An attempted video write needs an ack. Do not hide its
+                    # failure behind a REST toggle that can be a no-op.
+                    return False
                 # BLE failed — fall through to LAN/MQTT/REST
 
             if (
@@ -6041,6 +6124,14 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 raise HomeAssistantError(
                     translation_domain=DOMAIN,
                     translation_key="h6104_bluetooth_required",
+                )
+
+            if device_id in self._ble_only_ids:
+                # These IDs are absent from the cloud account; no REST/LAN/MQTT
+                # fallback can deliver an unsupported or unavailable BLE write.
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="bluetooth_only_unavailable",
                 )
 
             # LAN (UDP) control tier — sits between BLE and MQTT so precedence
@@ -6724,9 +6815,17 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         health = self._transport.get(device_id, "ble")
         if self._h6104_idle_reconnect_eligible(device_id):
             return True
+        # Presence is authoritative for static-advert SKUs in both directions:
+        # it permits retry after backoff and rejects a recently unplugged box.
+        device = self._devices.get(device_id)
+        if device is not None and device.sku in BLE_STATIC_ADVERT_SKUS:
+            client = self._ble_devices.get(device_id)
+            return client is not None and (client.is_connected is True or self._ble_address_present(device_id))
         if health is not None and health.last_failure_reason == "stale_advertisement":
             client = self._ble_devices.get(device_id)
             if client is not None and client.supports_readback is True and client.is_connected is True:
+                return True
+            if self._ble_address_present(device_id):
                 return True
         return health is not None and health.is_available
 
@@ -6769,6 +6868,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         device = self._devices.get(device_id)
         ble_sku = device.sku if device is not None else "unknown"
         detail = None
+        if ble_sku in BLE_COLOR_VIDEO_ONLY_SKUS and isinstance(command, (PowerCommand, BrightnessCommand)):
+            return False
 
         try:
             if isinstance(command, PowerCommand):
@@ -6787,6 +6888,13 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     command.color.g,
                     command.color.b,
                 )
+            elif (
+                isinstance(command, ToggleCommand)
+                and command.toggle_instance == INSTANCE_DREAMVIEW
+                and command.enabled
+                and ble_sku == "H6604"
+            ):
+                await ble_device.set_video_mode()
             elif isinstance(command, MusicModeCommand) and ble_sku == "H6104":
                 if command.auto_color != 1 or command.music_mode not in (3, 4, 5, 6):
                     return False
@@ -7099,17 +7207,33 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             _LOGGER.error("Unknown device for DreamView: %s", device_id)
             return False
 
+        if device_id in self._ble_only_ids and not self._ble_write_eligible(device_id):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="bluetooth_only_unavailable",
+            )
+
         if (
             device.sku == "H6104"
             and self._config_entry.options.get(CONF_ENABLE_H6104_BLE, DEFAULT_ENABLE_H6104_BLE) is True
         ):
             return await self.async_control_device(device_id, create_dreamview_command(enabled))
 
+        if (
+            enabled
+            and device.sku == "H6604"
+            and device_id in self._ble_devices
+            and self._ble_write_eligible(device_id)
+        ):
+            return await self.async_control_device(device_id, create_dreamview_command(True))
+
         # Try REST API first (works for HTTP-capable devices like H6097), except
         # on SKUs that accept the toggle and ignore it (issue #213), and except
         # for OFF on SKUs that accept OFF but stay in video mode (issue #220).
-        skip_rest = device.sku.upper() in PTREAL_DREAMVIEW_SKUS or (
-            not enabled and device.sku.upper() in DREAMVIEW_OFF_VIA_COLOUR_SKUS
+        skip_rest = (
+            device_id in self._ble_only_ids
+            or device.sku.upper() in PTREAL_DREAMVIEW_SKUS
+            or (not enabled and device.sku.upper() in DREAMVIEW_OFF_VIA_COLOUR_SKUS)
         )
         if not skip_rest:
             try:
@@ -7630,10 +7754,16 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # HDMI sync boxes (e.g., H6604 AI Sync Box) have no meaningful "static
         # color" to restore — their default mode is video sync of the live HDMI
         # feed. Sending ColorCommand(white) here would lock the device into
-        # manual color mode and lose the sync (issue #48: "Setting DIY scene
-        # to none just leaves a flat white image"). Re-selecting the HDMI
-        # source forces the device back into Video Sync.
+        # manual color mode and lose the sync (issue #48). Prefer H6604's
+        # verified video opcode when BLE is eligible; otherwise preserve the
+        # historical HDMI-source fallback for cloud-connected boxes.
         if device.supports_hdmi_source:
+            if device.sku == "H6604" and device_id in self._ble_devices and self._ble_write_eligible(device_id):
+                success = await self.async_send_dreamview(device_id, True)
+                if success:
+                    self.clear_scene(device_id)
+                    self.clear_diy_scene(device_id)
+                return success
             source = state.hdmi_source
             if source is None:
                 options = device.get_hdmi_source_options()

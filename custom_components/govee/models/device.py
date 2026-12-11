@@ -1691,6 +1691,43 @@ class GoveeDevice:
         return device
 
     @classmethod
+    def synthetic_ble_only(cls, device_id: str, sku: str, name: str) -> GoveeDevice:
+        """Build a GoveeDevice for a device controlled over Bluetooth only.
+
+        Used for devices the Developer API does not list (an H6604 paired to
+        Matter disappears from it). Carries only DreamView, the one control
+        its BLE transport sends that no other integration can: there is no
+        state readback, so a power or light entity could not show the truth,
+        and a Matter-paired box already gets those from Matter.
+
+        Args:
+            device_id: Govee device ID or BLE MAC the user entered.
+            sku: Model to build the device as.
+            name: Default device name.
+
+        Returns:
+            A light-type device with a DreamView toggle capability.
+        """
+        return cls.from_api_response(
+            {
+                "device": device_id,
+                "sku": sku,
+                "deviceName": name,
+                "type": DEVICE_TYPE_LIGHT,
+                "capabilities": [
+                    {
+                        "type": CAPABILITY_TOGGLE,
+                        "instance": INSTANCE_DREAMVIEW,
+                        "parameters": {
+                            "dataType": "ENUM",
+                            "options": [{"name": "on", "value": 1}, {"name": "off", "value": 0}],
+                        },
+                    },
+                ],
+            }
+        )
+
+    @classmethod
     def synthetic_probe_thermometer(cls, device_id: str, sku: str, name: str) -> GoveeDevice:
         """Build a GoveeDevice for a BFF-discovered probe thermometer.
 

@@ -24,6 +24,7 @@ def _bare_coordinator() -> GoveeCoordinator:
     coord._ble_connect_backoff_until = {}
     coord._ble_connect_failures = {}
     coord._devices = {}
+    coord._ble_only_ids = set()
     coord._states = {}
     coord._ble_devices = {}
     coord._transport = TransportHealthTracker()

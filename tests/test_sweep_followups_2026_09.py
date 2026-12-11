@@ -191,6 +191,7 @@ class TestDreamviewOffOnPassthrough:
         device.name = "TV backlight"
         device.sku = "H605C"
         coordinator._devices = {DEV: device}
+        coordinator._ble_only_ids = set()
         coordinator._states = {DEV: state}
         coordinator._dreamview_sync_modes = {}
         coordinator._ble_manager = MagicMock()

@@ -2170,6 +2170,20 @@ Key observations:
 - Has `devices.capabilities.mode` / `hdmiSource` — a unique capability for HDMI input selection
 - Exposed as `select` entity in HA (implemented in v2026.1.52)
 - 4 HDMI inputs
+- Neither a cloud `dreamViewToggle` write nor re-selecting `hdmiSource` returns the box to video sync after a scene or colour (#48). The BLE video frame does.
+
+Direct BLE (`api/ble_crypto_v1.py`, ported from the MIT-licensed govee-ble-local 1.10.0):
+- No `2b12` version characteristic, and an encrypted advertisement does not tell v1 from v2, so the v1 transport is selected by SKU.
+- Each 20-byte frame: AES-ECB on bytes 0–15, RC4 on bytes 16–19 restarted per frame.
+- Session setup: `e7 01` encrypted with the fixed PSK returns the device-chosen key in reply bytes 2–17; `e7 02` (also PSK) confirms it. Later frames and notifications use that key. Nothing comes from the cloud.
+- Every command waits up to 6 s for a matching, checksum-valid `33 <cmd> 00` ack; a refusal, timeout or cancellation drops the link rather than resending.
+- Video mode: the H6099 layout `33 05 00 01 08 50 00 02` (`330500010850000200000000000000000000006d`): Part sync, saturation 80% (`0x50`), as `api/ble_packet.py` sends it. The earlier short frame `33 05 00 01 64` entered video mode with neither Part nor All selected and saturation near zero.
+- Whole-device RGB: segmented `33 05 15 01 RR GG BB …` with a 14-piece `FF 3F` mask.
+- Only colour and video have been hardware-verified on H6604. Power and brightness remain on non-BLE paths; their direct-BLE frames and brightness scale are unverified and disabled.
+- `DREAMVIEW_FRAME_OVERRIDES` is shared with AWS IoT passthrough, so the H6604 override changes that frame even without direct Bluetooth. Hardware validation covers direct BLE only, not cloud passthrough.
+- An ineligible BLE link retains legacy cloud fallbacks for cloud-listed boxes. A failed attempted BLE video write is returned as failure and does not clear scene state. Bluetooth-only IDs never go to REST/AWS IoT.
+- A disconnect fails the pending command ack immediately, rather than waiting for its 6-second deadline.
+- The advertisement never changes, and Home Assistant only calls back on a change, so reachability uses `bluetooth.async_address_present` instead of the callback age (`BLE_STATIC_ADVERT_SKUS`).
 
 #### H66A0 — TV Backlight 3 Pro (`devices.types.light`)
 
