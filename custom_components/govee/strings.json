@@ -396,6 +396,16 @@
       "probe_ambient": {
         "name": "Probe {probe} ambient"
       },
+      "ice_maker_nightlight_style": {
+        "name": "Nightlight style",
+        "state": {
+          "cadence": "Cadence",
+          "cyberpunk": "Cyberpunk",
+          "fire": "Fire",
+          "flow": "Flow",
+          "paloma": "Paloma"
+        }
+      },
       "rate_limit_remaining": {
         "name": "API rate limit remaining"
       },
@@ -521,6 +531,12 @@
       },
       "kettle_keep_warm_remaining": {
         "name": "Keep warm remaining"
+      },
+      "ice_maker_production_mass": {
+        "name": "Ice production today"
+      },
+      "ice_maker_cleaning_hours": {
+        "name": "Cleaning recommendation"
       },
       "ice_maker_run_state": {
         "name": "Status",

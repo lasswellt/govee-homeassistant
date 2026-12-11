@@ -17,6 +17,9 @@ from custom_components.govee import binary_sensor, event, light, select, sensor,
 from custom_components.govee.coordinator import GoveeCoordinator
 from custom_components.govee.ice_maker import (
     GoveeIceMakerBinRemovedSensor,
+    GoveeIceMakerProductionMass,
+    GoveeIceMakerCleaningHours,
+    GoveeIceMakerNightlightStyle,
     GoveeIceMakerEvent,
     GoveeIceMakerIceFullSensor,
     GoveeIceMakerModeSelect,
@@ -44,6 +47,23 @@ from tests.test_cov_coordinator_control import _add, _coordinator
 from tests.test_cov_switch import _cap, _device
 
 DEV = "AA:BB:CC:DD:EE:FF:81:20"
+
+# Captured H8120 reports, correlated with the app on firmware 1.01.03.
+MASS_2760 = "aac1020ac80000000000000000000000000000ab"
+MASS_0 = "aac1020000000000000000000000000000000069"
+MASS_120 = "aac1020078000000000000000000000000000011"
+CLEAN_87 = "aa270101645764640000000000000000000000be"
+CLEAN_86 = "aa270101645664640000000000000000000000bf"
+LIGHT_OFF_FRAME = "aa1b0100640000000000000000000000000000d4"
+LIGHT_65_FRAME = "aa1b0101410000000000000000000000000000f0"
+LIGHT_23_FRAME = "aa1b0101170000000000000000000000000000a6"
+LOCAL_STYLES = [
+    ("ac0004000d01b6040113010008020a1f6401007f", "flow"),
+    ("ac0004000d01b6040113060008020a1f64010078", "cyberpunk"),
+    ("ac0004000d01b6040113070008020a1f64010079", "cadence"),
+    ("ac0004000d01b6040113090008020a1f64010077", "fire"),
+    ("ac0004000d01b6040113180008020a1f64010066", "paloma"),
+]
 
 H8120_WORK_MODE = {
     "dataType": "STRUCT",
@@ -354,6 +374,42 @@ class TestEntities:
 
 
 class TestCoordinator:
+    def test_daily_mass_reset_and_cleaning_countdown(self) -> None:
+        coord = _coordinator()
+        device = _h8120()
+        _add(coord, device)
+        mass = GoveeIceMakerProductionMass(coord, device)
+        hours = GoveeIceMakerCleaningHours(coord, device)
+        assert mass.state_class == "total_increasing"
+        for frame, grams in ((MASS_2760, 2760), (MASS_0, 0), (MASS_120, 120)):
+            coord._on_mqtt_state_update(DEV, {"_op_frames": [frame]})
+            assert mass.native_value == grams
+        for frame, remaining in ((CLEAN_87, 87), (CLEAN_86, 86)):
+            coord._on_mqtt_state_update(DEV, {"_op_frames": [frame, MASS_0[:-2], MASS_0[:-2] + "ff"]})
+            assert hours.native_value == remaining
+            assert mass.native_value == 120
+        coord._on_mqtt_state_update(DEV, {"_op_frames": [MASS_0, MASS_120]})
+        assert mass.native_value is None
+
+    def test_physical_nightlight_buttons(self) -> None:
+        coord = _coordinator()
+        device = _h8120()
+        _add(coord, device)
+        lamp = light.GoveeNightLightEntity(coord, device)
+        style = GoveeIceMakerNightlightStyle(coord, device)
+        for frame, expected in LOCAL_STYLES:
+            coord._on_mqtt_state_update(DEV, {"_op_frames": [frame]})
+            assert style.native_value == expected
+        for frame, enabled, level in (
+            (LIGHT_OFF_FRAME, False, 100),
+            (LIGHT_65_FRAME, True, 65),
+            (LIGHT_23_FRAME, True, 23),
+        ):
+            coord._on_mqtt_state_update(DEV, {"_op_frames": [frame, LOCAL_STYLES[0][0][:-2]]})
+            assert lamp.is_on is enabled
+            assert lamp.brightness == lamp._device_to_ha_brightness(level)
+            assert style.native_value == "paloma"
+
     def test_status_push_is_decoded(self) -> None:
         coord = _coordinator()
         state = _add(coord, _h8120())
@@ -412,6 +468,8 @@ class TestPollKeepsPushedState:
     async def test_status_and_work_mode_survive_a_poll(self) -> None:
         existing = GoveeDeviceState.create_empty(DEV)
         existing.update_ice_maker_from_status({"stc": STC_FULL})
+        existing.update_ice_maker_from_frames([bytes.fromhex(MASS_120), bytes.fromhex(CLEAN_86)])
+        existing.update_ice_maker_from_frames([bytes.fromhex(LIGHT_23_FRAME), bytes.fromhex(LOCAL_STYLES[0][0])])
         existing.work_mode, existing.mode_value = 1, 3
         fresh = GoveeDeviceState.create_empty(DEV)  # the poll returns "" for all of it
         fresh.power_state = True
@@ -428,6 +486,8 @@ class TestPollKeepsPushedState:
 
         assert await coordinator._fetch_device_state(DEV, coordinator._devices[DEV]) is fresh
         assert fresh.ice_maker_run_state == "full"
+        assert (fresh.ice_production_grams, fresh.ice_cleaning_hours) == (120, 86)
+        assert (fresh.brightness, fresh.ice_nightlight_style) == (23, "flow")
         assert fresh.ice_full is True
         assert fresh.water_shortage is False
         assert fresh.ice_maker_off_reasons == ()

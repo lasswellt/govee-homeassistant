@@ -4341,6 +4341,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # H8120 ice makers carry their run state in ``sta.stc`` (#329).
         if device is not None and device.decodes_ice_maker_status:
             state.update_ice_maker_from_status(state_data.get("sta"))
+            state.update_ice_maker_from_frames(self._op_frames_from(state_data))
 
         if was_offline:
             device = self._devices.get(device_id)
@@ -5504,13 +5505,18 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     state.presence = existing_state.presence
                 # Ice maker status (#329) comes only from pushes, and the poll
                 # returns "" for the work mode, so keep the last known values.
+                if device.decodes_ice_maker_status and not self._poll_reported_brightness(device_id):
+                    state.brightness = existing_state.brightness
                 if device.is_ice_maker:
                     for ice_field in (
+                        "ice_production_grams",
+                        "ice_cleaning_hours",
                         "ice_maker_run_state",
                         "ice_full",
                         "water_shortage",
                         "ice_bin_removed",
                         "ice_maker_off_reasons",
+                        "ice_nightlight_style",
                         "work_mode",
                         "mode_value",
                     ):
