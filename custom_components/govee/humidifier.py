@@ -9,7 +9,9 @@ Mode mapping (H7150 dehumidifier reference device):
 - ``Dryer``    (workMode=8) — fixed-dry mode (modeValue ignored)
 
 The API does not expose a current-humidity reading for H7150, so this
-platform reports target humidity only.
+platform reports target humidity only. The unit's own reading arrives in its
+AWS IoT status push instead and is a separate Humidity sensor (account login,
+see GoveeDeviceState.update_temperature_from_frames).
 
 Target-humidity writes (issue #118):
 - H7150-style devices (Auto modeValue is a real 30-80 setpoint range) receive

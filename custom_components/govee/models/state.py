@@ -287,7 +287,7 @@ class GoveeDeviceState:
     # Target humidity (Auto mode) and manual speed are both carried in
     # ``mode_value`` above; the humidifier entity interprets it based on
     # ``work_mode``. Only the event flag needs its own field.
-    water_full: bool | None = None  # Dehumidifier water-tank-full event
+    water_full: bool | None = None  # Dehumidifier water tank full or bucket out (event, or H7150 aa 17 frame)
     # Configured humidity setpoint from the range::humidity capability (H7152,
     # issue #114). Distinct from the Auto-mode modeValue setpoint used by the
     # H7150 — see GoveeDevice.auto_mode_value_is_setpoint.
@@ -807,9 +807,9 @@ class GoveeDeviceState:
         self.toggles["backgroundLightToggle"] = background
         self.power_state = any_lit
 
-    def update_temperature_from_frames(self, frames: Iterable[bytes]) -> bool:
-        """Apply the live temperature and humidity readings a pump-model
-        dehumidifier (H7152) carries in its AWS IoT push.
+    def update_temperature_from_frames(self, frames: Iterable[bytes], subtype: int = 0x81) -> bool:
+        """Apply the live temperature and humidity readings a dehumidifier
+        (H7152, H7151, H7150) carries in its AWS IoT push.
 
         The H7152 has no ``sensorTemperature``/``sensorHumidity`` capability
         at all (confirmed: absent from the discovered capabilities list even
@@ -838,14 +838,19 @@ class GoveeDeviceState:
         zero residual error against the app's own displayed temperature and
         humidity alike.
 
+        The H7150 sends the same packed value with sub-type ``0x01``
+        (``aa 10 01``), so the caller passes the SKU's sub-type
+        (``FRAME_CLIMATE_DEHUMIDIFIER_SUBTYPES``).
+
         Args:
             frames: Decoded (not base64) frames from ``op.command``.
+            subtype: The frame's third byte for this SKU (``0x81`` or ``0x01``).
 
         Returns:
             True if the frame was recognised.
         """
         for raw in frames:
-            if len(raw) >= 6 and raw[0] == 0xAA and raw[1] == 0x10 and raw[2] == 0x81:
+            if len(raw) >= 6 and raw[0] == 0xAA and raw[1] == 0x10 and raw[2] == subtype:
                 packed = (raw[3] << 16) | (raw[4] << 8) | raw[5]
                 self.sensor_temperature = round((packed // 1000) / 10.0, 1)
                 self.sensor_humidity = round((packed % 1000) / 10.0, 1)
@@ -1172,6 +1177,36 @@ class GoveeDeviceState:
         for raw in frames:
             if len(raw) >= 13 and raw[0] == 0xAA and raw[1] == 0x17:
                 self.pump_state = raw[12] == 0x01
+                return True
+        return False
+
+    def update_water_full_from_frames(self, frames: Iterable[bytes]) -> bool:
+        """Apply the bucket switch an H7150 carries in its AWS IoT push.
+
+        Byte 5 of the ``aa 17`` status frame is ``0x01`` while the bucket is
+        full or pulled out and ``0x00`` once it is back in place. Captured live
+        with status queries every 10 s while the bucket was pulled for about
+        76 s: byte 5 was the only byte that changed in any frame, and the
+        checksum followed it. A real fill with the bucket in place kept it at
+        ``0x01`` across 16 status pushes until the bucket was emptied. A live
+        level flag, unlike the OpenAPI
+        ``waterFullEvent`` (edge-only, never cleared, and silent for days on
+        some accounts), so it both sets and clears the water-tank sensor.
+        Matched on the captured ``aa 17 01`` prefix: the H7152 sends its pump
+        fault as ``aa 17 00`` with a different layout. Any other byte-5 value
+        is skipped (not seen yet).
+
+        Args:
+            frames: Decoded (not base64) frames from ``op.command``.
+
+        Returns:
+            True if the frame was recognised and applied.
+        """
+        for raw in frames:
+            if len(raw) >= 6 and raw[0] == 0xAA and raw[1] == 0x17 and raw[2] == 0x01:
+                if raw[5] not in (0x00, 0x01):
+                    continue
+                self.water_full = raw[5] == 0x01
                 return True
         return False
 

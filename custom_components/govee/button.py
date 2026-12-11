@@ -2,7 +2,8 @@
 
 Provides button entities for:
 - Refresh scenes (per device)
-- Clear Water Alert (dehumidifiers with a waterFullEvent capability)
+- Clear Water Alert (dehumidifiers with a waterFullEvent capability, except an
+  H7150 with account login, whose status frames clear the alert themselves)
 - Clear leak alert (standalone water detectors, e.g. H5054)
 - Identify device (flash lights if supported)
 """
@@ -14,9 +15,10 @@ import logging
 from homeassistant.components.button import ButtonEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import SUFFIX_REFRESH_SCENES
+from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN, SUFFIX_REFRESH_SCENES
 from .coordinator import GoveeConfigEntry, GoveeCoordinator
 from .entity import GoveeEntity
 from .models import GoveeDevice
@@ -42,7 +44,7 @@ async def async_setup_entry(
             entities.append(GoveeRefreshScenesButton(coordinator, device))
         # Pairs with the Water Tank Full binary sensor — Govee never pushes a
         # cleared event, so the user acknowledges the alert manually (#118).
-        if not device.is_group and device.supports_water_full_event:
+        if _wants_clear_water_full_button(hass, entry, device):
             entities.append(GoveeClearWaterFullButton(coordinator, device))
         # Pairs with the standalone detector's leak sensor (H5054): its trip
         # latches until the alert is read, which this sends from HA. Same
@@ -56,6 +58,28 @@ async def async_setup_entry(
 
     async_add_entities(entities)
     _LOGGER.debug("Set up %d Govee button entities", len(entities))
+
+
+def _wants_clear_water_full_button(hass: HomeAssistant, entry: GoveeConfigEntry, device: GoveeDevice) -> bool:
+    """Whether a dehumidifier gets the Clear Water Alert button (#118).
+
+    The button ends the ``waterFullEvent`` latch, which Govee never clears.
+    An H7150 with account login reports its bucket switch in its AWS IoT
+    status frames, which set and clear the sensor themselves, so it no longer
+    gets the button. An install whose registry already has the button enabled
+    keeps it, so automations that press it go on working (as for the ice
+    maker's old light, #329); once the owner disables or deletes it, it is
+    no longer created. With an API key only there are no frames, and the
+    button stays.
+    """
+    if device.is_group or not device.supports_water_full_event:
+        return False
+    if not (device.supports_tank_frame and entry.data.get(CONF_EMAIL) and entry.data.get(CONF_PASSWORD)):
+        return True
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id("button", DOMAIN, f"{device.device_id}_clear_water_full")
+    reg_entry = registry.async_get(entity_id) if entity_id else None
+    return reg_entry is not None and reg_entry.config_entry_id == entry.entry_id and reg_entry.disabled_by is None
 
 
 class GoveeRefreshScenesButton(GoveeEntity, ButtonEntity):
