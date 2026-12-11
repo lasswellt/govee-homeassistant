@@ -157,7 +157,7 @@
         "name": "Segmento {segment_index}"
       },
       "govee_grouped_segment": {
-        "name": "Segmentos de {device_name}"
+        "name": "Segmentos"
       }
     },
     "number": {
@@ -233,7 +233,7 @@
     },
     "switch": {
       "govee_plug": {
-        "name": "{device_name}"
+        "name": "Enchufe"
       },
       "govee_night_light": {
         "name": "Luz nocturna"
@@ -445,7 +445,7 @@
     },
     "fan": {
       "govee_fan": {
-        "name": "{device_name}",
+        "name": "Ventilador",
         "state_attributes": {
           "preset_mode": {
             "state": {
@@ -465,7 +465,7 @@
     },
     "humidifier": {
       "govee_humidifier": {
-        "name": "{device_name}",
+        "name": "Humidificador",
         "state_attributes": {
           "mode": {
             "state": {
