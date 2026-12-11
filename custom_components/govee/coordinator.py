@@ -5900,6 +5900,17 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             and getattr(device, "music_mode_requires_rgb", False) is True
         ):
             command = dataclasses.replace(command, rgb_required=True)
+        if isinstance(command, ColorTempCommand) and device is not None:
+            # The Platform API rejects the whole command ("Parameter value out of
+            # range") for a Kelvin outside the device's own range, and Home
+            # Assistant passes light.turn_on's color_temp_kelvin through as given:
+            # a light group whose members have other ranges, or a voice
+            # assistant's 2200 K "warm white" on a 2700-6500 K light.
+            kelvin_range = device.color_temp_range
+            if kelvin_range is not None:
+                kelvin = max(kelvin_range.min_kelvin, min(kelvin_range.max_kelvin, command.kelvin))
+                if kelvin != command.kelvin:
+                    command = dataclasses.replace(command, kelvin=kelvin)
         confirmer = self._command_confirmer
         # Before dispatch: a newer command makes a pending confirm stale, and
         # the confirm compares against the value from before this one (#245).
