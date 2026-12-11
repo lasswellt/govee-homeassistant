@@ -23,9 +23,9 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.components.event import EventEntity
 from homeassistant.components.select import SelectEntity
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory
+from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory, UnitOfMass, UnitOfTime
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.restore_state import RestoreEntity
 
@@ -43,7 +43,7 @@ from .const import (
 from .entity import GoveeEntity
 from .models import ToggleCommand, WorkModeCommand
 from .models.device import INSTANCE_ICE_MAKING_TOGGLE, INSTANCE_PRECOOL_TOGGLE
-from .models.ice_maker import ICE_MAKER_RUN_STATES
+from .models.ice_maker import H8120_LIGHT_STYLES, ICE_MAKER_RUN_STATES
 
 if TYPE_CHECKING:
     from .coordinator import GoveeCoordinator
@@ -233,6 +233,39 @@ class GoveeIceMakerBinRemovedSensor(_IceMakerFlagSensor):
     _field = "ice_bin_removed"
 
 
+class GoveeIceMakerProductionMass(_IceMakerEntity, SensorEntity):
+    """Mass shown by the app's Today production display."""
+
+    _attr_translation_key = "ice_maker_production_mass"
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_device_class = SensorDeviceClass.WEIGHT
+    _attr_native_unit_of_measurement = UnitOfMass.GRAMS
+
+    _suffix = "_ice_maker_production_mass"
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the last reported value."""
+        state = self.device_state
+        return state.ice_production_grams if state else None
+
+
+class GoveeIceMakerCleaningHours(_IceMakerEntity, SensorEntity):
+    """Hours shown on the app's cleaning recommendation."""
+
+    _attr_translation_key = "ice_maker_cleaning_hours"
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.HOURS
+
+    _suffix = "_ice_maker_cleaning_hours"
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the last reported value."""
+        state = self.device_state
+        return state.ice_cleaning_hours if state else None
+
+
 class GoveeIceMakerRunStateSensor(_IceMakerEntity, SensorEntity):
     """What the machine is doing: making ice, full, out of water, ..."""
 
@@ -253,6 +286,22 @@ class GoveeIceMakerRunStateSensor(_IceMakerEntity, SensorEntity):
         state = self.device_state
         reasons = state.ice_maker_off_reasons if state else None
         return {ATTR_OFF_REASONS: list(reasons) if reasons is not None else None}
+
+
+class GoveeIceMakerNightlightStyle(_IceMakerEntity, SensorEntity):
+    """Report the current named style from the physical nightlight controls."""
+
+    _attr_translation_key = "ice_maker_nightlight_style"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = sorted(H8120_LIGHT_STYLES.values())
+
+    _suffix = "_ice_maker_nightlight_style"
+
+    @property
+    def native_value(self) -> str | None:
+        """Return the last reported value."""
+        state = self.device_state
+        return state.ice_nightlight_style if state else None
 
 
 class GoveeIceMakerEvent(_IceMakerEntity, EventEntity):
@@ -317,7 +366,15 @@ def ice_maker_binary_sensors(coordinator: GoveeCoordinator) -> list[BinarySensor
 def ice_maker_sensors(coordinator: GoveeCoordinator) -> list[SensorEntity]:
     """Run state sensor of every ice maker whose status push is decoded."""
     return [
-        GoveeIceMakerRunStateSensor(coordinator, d) for d in _ice_makers(coordinator) if d.decodes_ice_maker_status
+        cls(coordinator, d)
+        for d in _ice_makers(coordinator)
+        if d.decodes_ice_maker_status
+        for cls in (
+            GoveeIceMakerRunStateSensor,
+            GoveeIceMakerProductionMass,
+            GoveeIceMakerCleaningHours,
+            GoveeIceMakerNightlightStyle,
+        )
     ]
 
 
