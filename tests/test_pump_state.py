@@ -212,8 +212,6 @@ class TestCoordinatorAppliesBothFieldsFromAnMqttPush:
         coordinator._states = {other_id: GoveeDeviceState.create_empty(other_id)}
         coordinator._transport = TransportHealthTracker()
         coordinator.async_set_updated_data = MagicMock()
-        # The H7150 reads its own bucket flag from the same aa 17 frame (byte 5).
-        coordinator._water_full_changed_at = {}
 
         coordinator._on_mqtt_state_update(
             other_id,
@@ -223,6 +221,9 @@ class TestCoordinatorAppliesBothFieldsFromAnMqttPush:
         state = coordinator._states[other_id]
         assert state.pump_state is None
         assert state.dehumidifier_mode is None
+        # The H7150's own bucket flag sits in ``aa 17 01``; the H7152's
+        # ``aa 17 00`` pump frame must not be read as one.
+        assert state.water_full is None
 
 
 class TestPreservedAcrossDeveloperPoll:

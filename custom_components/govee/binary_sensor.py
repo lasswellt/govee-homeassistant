@@ -70,7 +70,10 @@ async def async_setup_entry(
     entities: list[BinarySensorEntity] = []
 
     # Water-tank-full sensor for dehumidifiers — always exposed since it
-    # maps to a real device event and there's one per device, not 3×N.
+    # maps to a real device event and there's one per device, not 3×N. The
+    # H7150's status-frame bucket flag (account login) drives the same sensor;
+    # it is still created on the event capability, which every H7150 seen so
+    # far lists, so an API-key-only setup never gets one nothing can write.
     for device in coordinator.devices.values():
         if device.is_group:
             continue
@@ -166,10 +169,11 @@ class GoveeWaterFullBinarySensor(GoveeEntity, BinarySensorEntity, RestoreEntity)
 
     The H7150 also reports its bucket switch as a live flag in every AWS IoT
     status push (``aa 17`` byte 5, see
-    :meth:`GoveeDeviceState.update_water_full_from_frames`), so on that model
-    the sensor turns off by itself once the bucket is back in place and turns
-    on even when the event push never arrives. ``changed_at`` then also marks
-    each flag change.
+    :meth:`GoveeDeviceState.update_water_full_from_frames`, account login
+    required), so on that model the sensor turns off by itself once the bucket
+    is back in place and turns on even when the event push never arrives.
+    ``changed_at`` then marks each flag change and survives restarts. The
+    sensor still needs the ``waterFullEvent`` capability to be created.
     """
 
     _attr_device_class = BinarySensorDeviceClass.PROBLEM

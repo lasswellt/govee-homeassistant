@@ -51,6 +51,8 @@ PUMP_DEHUMIDIFIER_SKUS = frozenset({"H7152"})
 # (#283), both ``aa 10 81``. The H7150 sends the same packing as ``aa 10 01``
 # (captured live: 21.5 degC / 56.6 % against a room sensor at 22.7 degC / 55-57 %).
 # Separate from PUMP_DEHUMIDIFIER_SKUS because the H7150/H7151 have no pump or hose.
+# The sensors are created by SKU for all three, as for the H7152 from the start:
+# they need account login (AWS IoT) and stay unknown with an API key only (README).
 FRAME_CLIMATE_DEHUMIDIFIER_SUBTYPES: Final[MappingProxyType[str, int]] = MappingProxyType(
     {"H7152": 0x81, "H7151": 0x81, "H7150": 0x01}
 )

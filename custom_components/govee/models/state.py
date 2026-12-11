@@ -1192,7 +1192,9 @@ class GoveeDeviceState:
         level flag, unlike the OpenAPI
         ``waterFullEvent`` (edge-only, never cleared, and silent for days on
         some accounts), so it both sets and clears the water-tank sensor.
-        Any other value is left alone (not seen yet).
+        Matched on the captured ``aa 17 01`` prefix: the H7152 sends its pump
+        fault as ``aa 17 00`` with a different layout. Any other byte-5 value
+        is skipped (not seen yet).
 
         Args:
             frames: Decoded (not base64) frames from ``op.command``.
@@ -1201,9 +1203,9 @@ class GoveeDeviceState:
             True if the frame was recognised and applied.
         """
         for raw in frames:
-            if len(raw) >= 6 and raw[0] == 0xAA and raw[1] == 0x17:
+            if len(raw) >= 6 and raw[0] == 0xAA and raw[1] == 0x17 and raw[2] == 0x01:
                 if raw[5] not in (0x00, 0x01):
-                    return False
+                    continue
                 self.water_full = raw[5] == 0x01
                 return True
         return False

@@ -139,6 +139,8 @@ class TestCoordinatorWaterFullEvent:
         coord._devices = {device.device_id: device}
         coord._states = {device.device_id: GoveeDeviceState.create_empty(device.device_id)}
         coord._water_full_changed_at = {}
+        coord._tank_frames_seen = set()
+        coord._tank_stamp_provisional = set()
         coord.async_set_updated_data = MagicMock()
         return coord, device
 
@@ -183,6 +185,8 @@ class TestCoordinatorBodyAppearedEvent:
         coord._devices = {device.device_id: device}
         coord._states = {device.device_id: GoveeDeviceState.create_empty(device.device_id)}
         coord._water_full_changed_at = {}
+        coord._tank_frames_seen = set()
+        coord._tank_stamp_provisional = set()
         coord.async_set_updated_data = MagicMock()
         return coord
 

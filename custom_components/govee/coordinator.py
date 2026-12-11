@@ -711,6 +711,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # clear) — backs the sensor's changed_at attribute and restart
         # restore (#118).
         self._water_full_changed_at: dict[str, datetime] = {}
+        # H7150s whose status frame reported the bucket since startup, and
+        # those whose changed_at is only that first frame's time, which
+        # restore_water_full replaces when the bucket did not move.
+        self._tank_frames_seen: set[str] = set()
+        self._tank_stamp_provisional: set[str] = set()
         # Ice maker one-shot events (cleaning completed, run interrupted, #329).
         self._ice_maker_event_listeners: dict[str, list[Callable[[str], None]]] = {}
         # Monotonic stamp of the last account re-login attempt, throttling
@@ -2204,6 +2209,14 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         across polls. This replaces the BFF deviceSettings ``waterFull``
         field, which turned out to be the app's "Full Bucket Alert"
         notification *setting*, not live tank state (issue #118).
+
+        On the H7150 the AWS IoT status frame reports the bucket switch as a
+        live level (``update_water_full_from_frames``), which also ends the
+        latch. Once a frame has been seen, an event that only repeats the
+        current value (it trails the unit's own push by seconds) changes
+        nothing, not even ``changed_at``. A late event that contradicts the
+        frame is still applied, and shows until the unit's next status push
+        (the status re-query interval, 5 min by default).
         """
         device = self._devices.get(device_id)
         if device is None:
@@ -2223,9 +2236,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
 
         if instance == "waterFullEvent":
             state = self._get_or_create_state(device_id)
-            state.water_full = bool(value)
-            self._water_full_changed_at[device_id] = dt_util.utcnow()
             _LOGGER.debug("Water tank full event for %s (%s): %s", device_id, sku, bool(value))
+            if device_id in self._tank_frames_seen and state.water_full == bool(value):
+                return
+            state.water_full = bool(value)
+            self._stamp_water_full(device_id)
             self.async_set_updated_data(self._states)
             return
 
@@ -2310,8 +2325,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
 
         Stamped on every ``waterFullEvent`` push and on every manual clear —
         exposed as the sensor's ``changed_at`` attribute so users can build
-        their own time-based automations. Returns None until an event or
-        clear has been seen.
+        their own time-based automations. On the H7150 a status frame stamps
+        it too, when the flag changes (``_note_tank_frame``). Returns None
+        until an event, a clear or a flag change has been seen.
 
         Args:
             device_id: Device identifier.
@@ -2320,6 +2336,36 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             UTC timestamp of the last event/clear, or None.
         """
         return self._water_full_changed_at.get(device_id)
+
+    def _stamp_water_full(self, device_id: str) -> None:
+        """Stamp ``changed_at`` now: an event, a clear or a frame changed the tank flag."""
+        self._water_full_changed_at[device_id] = dt_util.utcnow()
+        self._tank_stamp_provisional.discard(device_id)
+
+    def _note_tank_frame(self, device_id: str, was_full: bool | None, is_full: bool | None) -> None:
+        """Record an H7150 status frame that reported the bucket switch.
+
+        Stamps ``changed_at`` when the flag changes. The first value since
+        startup (``was_full`` None) gets only a provisional stamp, and only
+        when there is none yet: at a restart the connect-time status reply
+        usually lands before the sensor restores its last state, and
+        ``restore_water_full`` then puts back the restored time if the bucket
+        did not move. Without a restore (a new install) the first frame's
+        time stands.
+
+        Args:
+            device_id: Device identifier.
+            was_full: Tank flag before this frame.
+            is_full: Tank flag the frame reported.
+        """
+        self._tank_frames_seen.add(device_id)
+        if was_full is None:
+            if device_id not in self._water_full_changed_at:
+                self._water_full_changed_at[device_id] = dt_util.utcnow()
+                self._tank_stamp_provisional.add(device_id)
+        elif is_full != was_full:
+            self._stamp_water_full(device_id)
+            _LOGGER.debug("Water tank flag from status frame for %s: %s", device_id, is_full)
 
     @callback
     def clear_water_full(self, device_id: str) -> None:
@@ -2335,7 +2381,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """
         state = self._get_or_create_state(device_id)
         state.water_full = False
-        self._water_full_changed_at[device_id] = dt_util.utcnow()
+        self._stamp_water_full(device_id)
         _LOGGER.debug("Water-tank-full alert cleared for %s (user action, #118)", device_id)
         self.async_set_updated_data(self._states)
 
@@ -2348,12 +2394,25 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         NOT notify listeners: this runs during entity add and the entity
         writes its own first state.
 
+        On the H7150 the connect-time status frame usually lands first and
+        leaves a provisional ``changed_at`` (``_note_tank_frame``). If it
+        matches the restored value the bucket did not move, so the restored
+        time (or none, as before the restart) replaces the provisional one;
+        otherwise the frame's time stands.
+
         Args:
             device_id: Device identifier.
             is_full: Restored alert state (True = tank full/pulled).
             changed_at: Restored ``changed_at`` timestamp, if it survived.
         """
         state = self._get_or_create_state(device_id)
+        if device_id in self._tank_stamp_provisional:
+            self._tank_stamp_provisional.discard(device_id)
+            if state.water_full == is_full:
+                if changed_at is not None:
+                    self._water_full_changed_at[device_id] = changed_at
+                else:
+                    self._water_full_changed_at.pop(device_id, None)
         if state.water_full is not None:
             return
         state.water_full = is_full
@@ -4326,10 +4385,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # push, which both sets and clears the water-tank sensor; the OpenAPI
         # waterFullEvent stays as the instant path when it arrives.
         if device is not None and device.supports_tank_frame:
-            was_full = before.water_full
-            if state.update_water_full_from_frames(self._op_frames_from(state_data)) and state.water_full != was_full:
-                self._water_full_changed_at[device_id] = dt_util.utcnow()
-                _LOGGER.debug("Water tank flag from status frame for %s: %s", device_id, state.water_full)
+            if state.update_water_full_from_frames(self._op_frames_from(state_data)):
+                self._note_tank_frame(device_id, before.water_full, state.water_full)
         # Smart outlets (H5086) carry live voltage/current/power/energy the
         # same way — no capability exists for any of it (issue #200).
         if device is not None and device.supports_power_monitoring:

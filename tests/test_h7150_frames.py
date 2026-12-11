@@ -19,8 +19,8 @@ sensor next to the unit (unit 21.5 degC / 56.6 % while running; room 22.7 degC
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -62,6 +62,9 @@ FRAMES_REST = [
 # H7152 frames (verbatim from test_pump_state / test_h7152_temperature_humidity): its
 # aa 17 frame keeps the pump fault at byte 12 and must not drive the tank flag.
 FRAME_H7152_PUMP_FAULT = bytes.fromhex("aa170000000000000000000001000000000000bc")
+FRAME_H7152_PUMP_RECOVERED = bytes.fromhex("aa170000000000000000000000000000000000bd")
+# Same aa 17 00 shape with byte 5 set (synthetic): what a misread would take for "bucket out".
+FRAME_AA1700_BYTE5_SET = bytes.fromhex("aa170000000100000000000000000000000000bc")
 FRAME_H7152_CLIMATE = bytes.fromhex("aa1081036db000000000000000000000000000e5")
 
 
@@ -76,6 +79,15 @@ def _dehumidifier(device_id: str, sku: str) -> GoveeDevice:
             GoveeCapability(type=CAPABILITY_EVENT, instance="waterFullEvent"),
         ),
     )
+
+
+T0 = datetime(2026, 12, 11, 1, 10, tzinfo=timezone.utc)
+EVENT_FULL = [{"name": "waterFull", "value": 1, "message": "Water bucket is full or has been pulled out"}]
+
+
+def _at(when: datetime):
+    """Pin the coordinator's clock."""
+    return patch("custom_components.govee.coordinator.dt_util.utcnow", return_value=when)
 
 
 def _push(*frames: bytes) -> dict:
@@ -97,6 +109,8 @@ def _coordinator() -> GoveeCoordinator:
     coordinator._bff_thermometer_ids = set()
     coordinator._display_fahrenheit = {}
     coordinator._water_full_changed_at = {}
+    coordinator._tank_frames_seen = set()
+    coordinator._tank_stamp_provisional = set()
     return coordinator
 
 
@@ -152,6 +166,19 @@ class TestUpdateWaterFullFromFrames:
         assert state.update_water_full_from_frames([bytes.fromhex("aa1701000001")[:5]]) is False
         assert state.water_full is None
 
+    def test_aa1700_is_not_the_bucket_flag(self):
+        """Only the captured ``aa 17 01`` carries the flag; ``aa 17 00`` is the H7152 pump layout."""
+        state = GoveeDeviceState.create_empty(H7150_ID)
+        state.water_full = True
+        assert state.update_water_full_from_frames([FRAME_AA1700_BYTE5_SET, FRAME_H7152_PUMP_FAULT]) is False
+        assert state.water_full is True
+
+    def test_unknown_value_does_not_hide_a_later_frame(self):
+        state = GoveeDeviceState.create_empty(H7150_ID)
+        unknown = bytes.fromhex("aa170100000200000000000000000000000000be")  # synthetic: not seen yet
+        assert state.update_water_full_from_frames([unknown, FRAME_TANK_OUT]) is True
+        assert state.water_full is True
+
     def test_unknown_value_is_left_alone(self):
         state = GoveeDeviceState.create_empty(H7150_ID)
         state.water_full = False
@@ -198,13 +225,23 @@ class TestCoordinatorPush:
         assert coordinator.water_full_changed_at(H7150_ID) is not None
         coordinator.async_set_updated_data.assert_called_once()
 
+    def test_bucket_out_stamps_the_change(self):
+        coordinator = _coordinator()
+        coordinator._states[H7150_ID].water_full = False
+        with _at(T0):
+            coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_OUT))
+        assert coordinator._states[H7150_ID].water_full is True
+        assert coordinator.water_full_changed_at(H7150_ID) == T0
+
     def test_bucket_back_clears_the_sensor(self):
         coordinator = _coordinator()
-        coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_OUT))
-        out_at = coordinator.water_full_changed_at(H7150_ID)
-        coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_IN))
+        coordinator._states[H7150_ID].water_full = True
+        coordinator._water_full_changed_at[H7150_ID] = T0
+        back = T0 + timedelta(minutes=76)
+        with _at(back):
+            coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_IN))
         assert coordinator._states[H7150_ID].water_full is False
-        assert coordinator.water_full_changed_at(H7150_ID) >= out_at
+        assert coordinator.water_full_changed_at(H7150_ID) == back
 
     def test_unchanged_flag_does_not_restamp(self):
         coordinator = _coordinator()
@@ -248,9 +285,112 @@ class TestCoordinatorPush:
         assert state.pump_state is True
         assert state.sensor_temperature == 22.4
 
+    def test_aa1700_push_leaves_the_tank_alone(self):
+        """An ``aa 17 00`` report with byte 5 clear must not end a real full-bucket alert."""
+        coordinator = _coordinator()
+        coordinator._states[H7150_ID].water_full = True
+        coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_H7152_PUMP_RECOVERED))
+        assert coordinator._states[H7150_ID].water_full is True
+
     def test_h7151_aa1001_is_not_decoded(self):
         coordinator = _coordinator()
         coordinator._on_mqtt_state_update(H7151_ID, _push(FRAME_CLIMATE_RUNNING, FRAME_TANK_OUT))
         state = coordinator._states[H7151_ID]
         assert state.sensor_temperature is None
         assert state.water_full is None
+
+
+class TestRestartRace:
+    """At a restart the connect-time status reply usually lands before the sensor restores.
+
+    Seen live on 2026-12-11: ``changed_at`` moved to the restart time although
+    the bucket had not moved, which also defeats an automation that sends one
+    push per full bucket by comparing ``changed_at`` with its last run.
+    """
+
+    RESTORED = datetime(2026, 12, 10, 2, 15, tzinfo=timezone.utc)
+
+    def test_frame_first_same_value_keeps_restored_changed_at(self):
+        coordinator = _coordinator()
+        with _at(T0):
+            coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_OUT))
+            coordinator.restore_water_full(H7150_ID, True, self.RESTORED)
+        assert coordinator._states[H7150_ID].water_full is True
+        assert coordinator.water_full_changed_at(H7150_ID) == self.RESTORED
+
+    def test_frame_first_moved_bucket_keeps_the_frame_time(self):
+        """Bucket emptied while HA was down: the live value wins, stamped when the frame showed it."""
+        coordinator = _coordinator()
+        with _at(T0):
+            coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_IN))
+        coordinator.restore_water_full(H7150_ID, True, self.RESTORED)
+        assert coordinator._states[H7150_ID].water_full is False
+        assert coordinator.water_full_changed_at(H7150_ID) == T0
+
+    def test_restore_first_then_same_frame_keeps_restored_changed_at(self):
+        coordinator = _coordinator()
+        coordinator.restore_water_full(H7150_ID, True, self.RESTORED)
+        coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_OUT))
+        assert coordinator.water_full_changed_at(H7150_ID) == self.RESTORED
+
+    def test_no_restore_keeps_the_first_frame_time(self):
+        """A new install: changed_at is never empty while the sensor shows a value."""
+        coordinator = _coordinator()
+        with _at(T0):
+            coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_OUT))
+        with _at(T0 + timedelta(minutes=5)):
+            coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_OUT))
+        assert coordinator.water_full_changed_at(H7150_ID) == T0
+
+    def test_restore_without_changed_at_drops_the_provisional_stamp(self):
+        """No changed_at before the restart and the bucket did not move: none after it either."""
+        coordinator = _coordinator()
+        coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_IN))
+        coordinator.restore_water_full(H7150_ID, False, None)
+        assert coordinator.water_full_changed_at(H7150_ID) is None
+
+    def test_a_real_change_before_the_restore_stands(self):
+        coordinator = _coordinator()
+        coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_IN))
+        with _at(T0):
+            coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_OUT))
+        coordinator.restore_water_full(H7150_ID, True, self.RESTORED)
+        assert coordinator.water_full_changed_at(H7150_ID) == T0
+
+    def test_restore_does_not_notify(self):
+        coordinator = _coordinator()
+        coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_IN))
+        coordinator.async_set_updated_data.reset_mock()
+        coordinator.restore_water_full(H7150_ID, False, self.RESTORED)
+        coordinator.async_set_updated_data.assert_not_called()
+
+
+class TestEventWithFrames:
+    def test_event_repeating_the_frame_changes_nothing(self):
+        """The event trails the unit's own push by seconds: no restamp, no update."""
+        coordinator = _coordinator()
+        coordinator._states[H7150_ID].water_full = False
+        with _at(T0):
+            coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_OUT))
+        coordinator.async_set_updated_data.reset_mock()
+        with _at(T0 + timedelta(seconds=2)):
+            coordinator._on_openapi_event(H7150_ID, "H7150", "waterFullEvent", EVENT_FULL)
+        assert coordinator.water_full_changed_at(H7150_ID) == T0
+        coordinator.async_set_updated_data.assert_not_called()
+
+    def test_without_frames_a_repeated_event_restamps(self):
+        """API key only: the event is the only report and stamps as before (#118)."""
+        coordinator = _coordinator()
+        coordinator._states[H7150_ID].water_full = True
+        coordinator._water_full_changed_at[H7150_ID] = T0
+        coordinator._on_openapi_event(H7150_ID, "H7150", "waterFullEvent", EVENT_FULL)
+        assert coordinator.water_full_changed_at(H7150_ID) > T0
+
+    def test_late_event_shows_until_the_next_frame(self):
+        """A contradicting event still applies (it may be a real fill); the unit's next push settles it."""
+        coordinator = _coordinator()
+        coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_IN))
+        coordinator._on_openapi_event(H7150_ID, "H7150", "waterFullEvent", EVENT_FULL)
+        assert coordinator._states[H7150_ID].water_full is True
+        coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_IN))
+        assert coordinator._states[H7150_ID].water_full is False
