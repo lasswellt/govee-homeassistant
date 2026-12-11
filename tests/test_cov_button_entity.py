@@ -74,6 +74,7 @@ class TestButtonSetup:
         entry = MagicMock()
         entry.runtime_data = coordinator
         entry.options = {}
+        entry.data = {}  # API key only: an H7150 with account login gets no Clear button
         added: list = []
         await button_mod.async_setup_entry(MagicMock(), entry, added.extend)
         return added

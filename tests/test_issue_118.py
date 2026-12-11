@@ -322,6 +322,7 @@ class TestDeviceGating:
         coordinator.devices = {device.device_id: device}
         entry = MagicMock()
         entry.runtime_data = coordinator
+        entry.data = {}  # API key only: an H7150 with account login gets no Clear button
         added: list = []
         await button_mod.async_setup_entry(MagicMock(), entry, lambda ents: added.extend(ents))
         return [type(e).__name__ for e in added]

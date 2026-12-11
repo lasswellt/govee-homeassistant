@@ -394,3 +394,65 @@ class TestEventWithFrames:
         assert coordinator._states[H7150_ID].water_full is True
         coordinator._on_mqtt_state_update(H7150_ID, _push(*FRAMES_REST, FRAME_TANK_IN))
         assert coordinator._states[H7150_ID].water_full is False
+
+
+class _Registry:
+    """The bits of the entity registry the Clear Water Alert check reads."""
+
+    def __init__(self, entry=None) -> None:
+        self.entry = entry
+
+    def async_get_entity_id(self, domain: str, platform: str, unique_id: str):
+        assert (domain, platform, unique_id) == ("button", "govee", f"{H7150_ID}_clear_water_full")
+        return self.entry.entity_id if self.entry else None
+
+    def async_get(self, entity_id: str):
+        return self.entry
+
+
+class TestClearWaterAlertButton:
+    """An H7150 with account login clears its own alert from the status frames, so it gets no button."""
+
+    LOGIN = {"email": "owner@example.com", "password": "secret"}
+
+    async def _buttons(self, monkeypatch, device: GoveeDevice, data: dict, reg_entry=None) -> list[str]:
+        from custom_components.govee import button
+
+        monkeypatch.setattr(button.er, "async_get", lambda hass: _Registry(reg_entry))
+        coordinator = MagicMock()
+        coordinator.devices = {device.device_id: device}
+        entry = MagicMock(entry_id="e1", data=data)
+        entry.runtime_data = coordinator
+        added: list = []
+        await button.async_setup_entry(MagicMock(), entry, added.extend)
+        return [type(e).__name__ for e in added]
+
+    async def test_h7150_with_login_gets_none(self, monkeypatch):
+        names = await self._buttons(monkeypatch, _dehumidifier(H7150_ID, "H7150"), self.LOGIN)
+        assert "GoveeClearWaterFullButton" not in names
+
+    async def test_h7150_with_an_api_key_only_keeps_it(self, monkeypatch):
+        """No frames without account login: the button is the only way to end the latch."""
+        names = await self._buttons(monkeypatch, _dehumidifier(H7150_ID, "H7150"), {})
+        assert "GoveeClearWaterFullButton" in names
+
+    async def test_other_dehumidifiers_keep_it(self, monkeypatch):
+        names = await self._buttons(monkeypatch, _dehumidifier(H7151_ID, "H7151"), self.LOGIN)
+        assert "GoveeClearWaterFullButton" in names
+
+    async def test_an_existing_enabled_button_is_kept(self, monkeypatch):
+        """Automations that press it go on working, as for the ice maker's old light (#329)."""
+        reg = MagicMock(entity_id="button.dehumidifier_clear_water_alert", config_entry_id="e1", disabled_by=None)
+        names = await self._buttons(monkeypatch, _dehumidifier(H7150_ID, "H7150"), self.LOGIN, reg)
+        assert "GoveeClearWaterFullButton" in names
+
+    @pytest.mark.parametrize(
+        "reg",
+        [
+            MagicMock(entity_id="button.dehumidifier_clear_water_alert", config_entry_id="e1", disabled_by="user"),
+            MagicMock(entity_id="button.dehumidifier_clear_water_alert", config_entry_id="other", disabled_by=None),
+        ],
+    )
+    async def test_a_disabled_or_foreign_button_is_not_created(self, monkeypatch, reg):
+        names = await self._buttons(monkeypatch, _dehumidifier(H7150_ID, "H7150"), self.LOGIN, reg)
+        assert "GoveeClearWaterFullButton" not in names
