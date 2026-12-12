@@ -17,8 +17,10 @@ yield to the request budget. The cloud can answer with values older than a
 push or a command: a field a push or command set keeps that value through
 cloud reads until the cloud agrees or KETTLE_PROTECT_SECONDS pass.
 
-Only kettles in ``KETTLE_FRAME_SKUS`` are handled here; any other kettle's
-push, poll and commands are handled exactly as before.
+Pushes, follow-up reads and poll forcing are for kettles in
+``KETTLE_FRAME_SKUS`` only. Command protection and :meth:`merge_poll` also
+serve the other kettles with cloud controls (``has_kettle_controls``, the
+H717A), whose pushes are not decoded.
 """
 
 from __future__ import annotations
@@ -307,7 +309,14 @@ class KettleManager:
             return
         unit = UnitOfTemperature.FAHRENHEIT if command.unit.lower() == "fahrenheit" else UnitOfTemperature.CELSIUS
         target = to_kettle_unit(command.temperature, unit, self.reports_fahrenheit(device_id))
-        # Setting the target directly puts the kettle in workMode 6 (manual).
+        device = self._coordinator.devices.get(device_id)
+        if device is None or not device.decodes_kettle_frames:
+            # The H717A's mode after a direct target is not known (its poll
+            # reports workMode 1, outside its modes): leave the mode to the poll.
+            state.kettle_target_temperature = target
+            self._protect(device_id, state, ["kettle_target_temperature"])
+            return
+        # Setting the target directly puts the H7175 in workMode 6 (manual).
         state.apply_optimistic_work_mode(KETTLE_MANUAL_WORK_MODE, 0)
         state.kettle_target_temperature = target
         state.kettle_mode_value = None

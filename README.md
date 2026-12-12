@@ -86,7 +86,7 @@ Govee in Home Assistant has several integrations, and it's easy to pick one that
 | **Humidifiers & dehumidifiers** | H7140, H7141, H7150, H7151, H7152 | Modes + target‑humidity setpoint; dehumidifiers add a **Water Tank Full** sensor (real‑time event push, API key only) with a paired **Clear Water Alert** button. The pump model (H7152) also gets a **Pump State** problem sensor, a **Mode** (Pump / Water Tank) sensor and live **Temperature** / **Humidity**, decoded from the AWS IoT push — account login required, and they update when the device pushes |
 | **Aroma diffusers** | H7161 | Power switch + light/mist scene selector |
 | **Space heaters** | H7130, H7131, H713B, H721C | Power switch, target‑temperature number, auto‑stop switch; temperature unit follows what the device itself reports |
-| **Kettles** | H717A, H7170, H7175 | Power switch and a water‑temperature sensor (unit follows what the kettle declares); see [Kettles](#kettles) |
+| **Kettles** | H717A, H7170, H7175 | Water heater (target, brew modes, power), Brew mode selector, power switch and a water‑temperature sensor (unit follows what the kettle declares); see [Kettles](#kettles) |
 | **Thermometers / hygrometers** | H5053, H5075, H5103, H5107, H5109, H5110, H5111, H5112, H5179, H5220, H5301, H5310 | Temperature & humidity sensors, **Battery** (account login) + a "Last Changed" timestamp; gateway‑bridged models (H5301/H5310 via an H5044) nest under the hub; models that report °F without saying so are converted automatically |
 | **Probe (cooking) thermometers** | H5192 | Core and ambient temperature per probe, plus the four alarm limits as editable numbers. These are **pull** devices — they answer a read and otherwise stay silent — so a **Live polling** switch (off by default, to spare the battery) controls whether readings update |
 | **Air‑quality & CO₂ monitors** | H5106, H5140 | CO₂ (ppm), air‑quality (AQI), temperature & humidity sensors |
@@ -325,7 +325,7 @@ With account login the kettle's real‑time push updates the water temperature a
 
 **Custom slot labels.** Govee's API only calls the custom slots Custom 1–4. In ⚙️ Configure → *Kettle slot labels* you can give them labels (for example the names from the Govee app). Labels are display text only: the mode stays `custom_1`–`custom_4`, so automations keep working when a label changes, and the labels appear in the water heater's and Brew mode selector's `labels` attribute for dashboards.
 
-The H717A keeps its power switch and temperature sensor; its frames are unknown. The H7170 shares the H7175 frames (verified on hardware); its button events are not confirmed.
+**H717A.** Its cloud capabilities give it the same **water heater** and **Brew mode** selector, with the modes `m1`–`m4` and no `manual`: the kettle reports workMode 1 after a target is set, which is not one of its modes, so the mode shows as unknown until M1–M4 is chosen. It has no follow‑up re‑reads and no push‑based sensors: its frames use another layout than the H7175's and are not decoded. The H7170 shares the H7175 frames (verified on hardware); its button events are not confirmed.
 
 ---
 

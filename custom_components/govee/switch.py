@@ -1013,10 +1013,10 @@ class GoveeAppliancePowerSwitchEntity(GoveeEntity, SwitchEntity):
     ) -> None:
         """Initialize the appliance power switch entity."""
         super().__init__(coordinator, device)
-        # Use the device's own name as the switch name, except on an H7175
-        # kettle: its water heater takes the device name and this switch is
-        # "Power" (its translation). Other kettles are unchanged.
-        if not device.decodes_kettle_frames:
+        # Use the device's own name as the switch name, except on a kettle
+        # with a water heater: that takes the device name and this switch is
+        # "Power" (its translation).
+        if not device.has_kettle_controls:
             self._attr_name = None
 
     @property

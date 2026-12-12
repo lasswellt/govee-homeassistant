@@ -724,6 +724,16 @@ class GoveeDevice:
         return self.is_kettle and self.sku.upper() in KETTLE_FRAME_SKUS
 
     @property
+    def has_kettle_controls(self) -> bool:
+        """Whether this kettle gets the water heater and Brew mode over the cloud API.
+
+        Any kettle declaring ``sliderTemperature`` or ``workMode`` options
+        (the H717A as well as the frame-decoded H7170/H7175); the frame-based
+        status entities stay gated on :attr:`decodes_kettle_frames`.
+        """
+        return self.is_kettle and (self.supports_kettle_temperature or bool(self.get_kettle_mode_options()))
+
+    @property
     def is_ice_maker(self) -> bool:
         """Check if device is an ice maker (e.g. H8120, #329)."""
         return self.device_type == DEVICE_TYPE_ICE_MAKER

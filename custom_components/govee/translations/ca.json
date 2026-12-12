@@ -217,7 +217,11 @@
           "oolong_tea": "Te oolong",
           "coffee": "Cafè",
           "black_tea_boil": "Te negre / bullir",
-          "manual": "Manual"
+          "manual": "Manual",
+          "m1": "M1",
+          "m2": "M2",
+          "m3": "M3",
+          "m4": "M4"
         }
       },
       "ice_maker_size": {
@@ -531,7 +535,11 @@
           "oolong_tea": "Te oolong",
           "coffee": "Cafè",
           "black_tea_boil": "Te negre / bullir",
-          "manual": "Manual"
+          "manual": "Manual",
+          "m1": "M1",
+          "m2": "M2",
+          "m3": "M3",
+          "m4": "M4"
         }
       }
     }

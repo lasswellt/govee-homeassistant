@@ -5443,7 +5443,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     state.heater_thermostat = existing_state.heater_thermostat
                 if existing_state.device_temperature_unit is not None and state.device_temperature_unit is None:
                     state.device_temperature_unit = existing_state.device_temperature_unit
-                if device.decodes_kettle_frames:
+                if device.has_kettle_controls:
                     self.kettles.merge_poll(device_id, existing_state, state)
 
                 # Stand-alone thermometer/hygrometer readings (H5179, H5109,
@@ -7453,11 +7453,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             if isinstance(command, (ColorCommand, ColorTempCommand)):
                 state.dreamview_enabled = False
                 state.music_mode_enabled = False
-        # H7175: kettle power, targets and modes (the heater's targetTemperature
+        # Kettles: power, targets and modes (the heater's targetTemperature
         # too is a TemperatureSettingCommand, but heaters are not kettles).
         if isinstance(command, (PowerCommand, TemperatureSettingCommand, WorkModeCommand)):
             device = self._devices.get(device_id)
-            if device is not None and device.decodes_kettle_frames:
+            if device is not None and device.has_kettle_controls:
                 self.kettles.apply_command(device_id, state, command)
                 return
 

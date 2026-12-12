@@ -6,7 +6,9 @@ state (``custom_1``..``custom_4``, ``green_tea``, ``oolong_tea``, ``coffee``,
 ``black_tea_boil``) that the entities translate. ``manual`` is added: the
 kettle reports workMode 6, outside the capability, once its target is set
 directly (inferred from live observation). Selecting it re-sends the current
-target, which is what puts the kettle in workMode 6.
+target, which is what puts the kettle in workMode 6. Only the decoded kettles
+(``KETTLE_FRAME_SKUS``) get it: the H717A reports workMode 1 after a target,
+not 6, and that mapping is not confirmed.
 """
 
 from __future__ import annotations
@@ -27,11 +29,16 @@ KETTLE_MANUAL_MODE = "manual"
 
 
 def kettle_modes(device: GoveeDevice) -> dict[str, tuple[int, int]]:
-    """Mode key -> (work_mode, mode_value), in capability order, then manual."""
+    """Mode key -> (work_mode, mode_value), in capability order, then manual (decoded kettles only)."""
     modes = {
         str(opt["key"]): (int(opt["work_mode"]), int(opt["mode_value"])) for opt in device.get_kettle_mode_options()
     }
-    if modes and device.supports_kettle_temperature and all(wm != KETTLE_MANUAL_WORK_MODE for wm, _ in modes.values()):
+    if (
+        modes
+        and device.decodes_kettle_frames
+        and device.supports_kettle_temperature
+        and all(wm != KETTLE_MANUAL_WORK_MODE for wm, _ in modes.values())
+    ):
         modes[KETTLE_MANUAL_MODE] = (KETTLE_MANUAL_WORK_MODE, 0)
     return modes
 

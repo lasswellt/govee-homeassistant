@@ -241,11 +241,11 @@ class GoveeKettleBrewModeSelect(KettleModeMixin, SelectEntity):
 
 
 def kettle_selects(coordinator: GoveeCoordinator) -> list[SelectEntity]:
-    """The Brew mode select of every H7175 kettle with modes."""
+    """The Brew mode select of every kettle with ``workMode`` options (H7175, H7170, H717A)."""
     return [
         GoveeKettleBrewModeSelect(coordinator, device)
         for device in coordinator.devices.values()
-        if device.decodes_kettle_frames and not device.is_group and device.get_kettle_mode_options()
+        if device.is_kettle and not device.is_group and device.get_kettle_mode_options()
     ]
 
 

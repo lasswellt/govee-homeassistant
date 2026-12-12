@@ -186,3 +186,124 @@ UNKNOWN_AB = "ab000100030202000100000000000000000000aa"
 # A lift while keeping warm: temperature, base off, keep warm back at 120 left.
 LIFT_PUSH = ["aa100144c001000000000000000000000000003e", BASE_OFF, "aa22010078780000000000000000000000000089"]
 HEATING_HEATING = "aa190100000000000000000000000000000000b2"
+
+
+# --------------------------------------------------------------------------- #
+# H717A Smart Kettle Pro (verbatim from a user's diagnostics, 2026-12-12;
+# device id and name replaced). Idle, account in Fahrenheit, target 211 °F.
+# Its op frames use another layout than the H7175's (``aa 05 <wm> <one-byte °F>``
+# presets), so they are not decoded; the poll reports workMode 1, which is
+# not among the capability's M1-M4 (workMode 2-5).
+# --------------------------------------------------------------------------- #
+
+H717A_DEVICE_ID = "AA:BB:CC:DD:71:7A:00:01"
+
+H717A_CAPABILITIES: list[dict[str, Any]] = [
+    {
+        "type": "devices.capabilities.on_off",
+        "instance": "powerSwitch",
+        "parameters": {"dataType": "ENUM", "options": [{"name": "on", "value": 1}, {"name": "off", "value": 0}]},
+    },
+    {
+        "type": "devices.capabilities.temperature_setting",
+        "instance": "sliderTemperature",
+        "parameters": {
+            "dataType": "STRUCT",
+            "fields": [
+                {
+                    "fieldName": "temperature",
+                    "dataType": "INTEGER",
+                    "range": {"min": 40, "max": 100, "precision": 1},
+                    "required": True,
+                },
+                {
+                    "fieldName": "unit",
+                    "defaultValue": "Celsius",
+                    "dataType": "ENUM",
+                    "options": [
+                        {"name": "Celsius", "value": "Celsius"},
+                        {"name": "Fahrenheit", "value": "Fahrenheit"},
+                    ],
+                    "required": True,
+                },
+            ],
+        },
+    },
+    {"type": "devices.capabilities.property", "instance": "sensorTemperature", "parameters": {}},
+    {
+        "type": "devices.capabilities.work_mode",
+        "instance": "workMode",
+        "parameters": {
+            "dataType": "STRUCT",
+            "fields": [
+                {
+                    "fieldName": "workMode",
+                    "dataType": "ENUM",
+                    "options": [
+                        {"name": "M1", "value": 2},
+                        {"name": "M2", "value": 3},
+                        {"name": "M3", "value": 4},
+                        {"name": "M4", "value": 5},
+                    ],
+                    "required": True,
+                },
+                {
+                    "fieldName": "modeValue",
+                    "dataType": "ENUM",
+                    "options": [
+                        {"defaultValue": 0, "name": "M1"},
+                        {"defaultValue": 0, "name": "M2"},
+                        {"defaultValue": 0, "name": "M3"},
+                        {"defaultValue": 0, "name": "M4"},
+                    ],
+                    "required": False,
+                },
+            ],
+        },
+    },
+]
+
+H717A_DEVICE: dict[str, Any] = {
+    "sku": "H717A",
+    "device": H717A_DEVICE_ID,
+    "deviceName": "Smart Kettle Pro",
+    "type": "devices.types.kettle",
+    "capabilities": H717A_CAPABILITIES,
+}
+
+H717A_STATE: dict[str, Any] = {
+    "sku": "H717A",
+    "device": H717A_DEVICE_ID,
+    "capabilities": [
+        {"type": "devices.capabilities.online", "instance": "online", "state": {"value": True}},
+        {"type": "devices.capabilities.on_off", "instance": "powerSwitch", "state": {"value": 0}},
+        {
+            "type": "devices.capabilities.temperature_setting",
+            "instance": "sliderTemperature",
+            "state": {"value": {"unit": "Fahrenheit", "targetTemperature": 211}},
+        },
+        {"type": "devices.capabilities.property", "instance": "sensorTemperature", "state": {"value": 166.0}},
+        {"type": "devices.capabilities.work_mode", "instance": "workMode", "state": {"value": {"workMode": 1}}},
+    ],
+}
+
+H717A_MQTT: dict[str, Any] = {
+    "onOff": 0,
+    "sta": {"setTem": 21100, "temp_ctrlerr": 0},
+    "result": 1,
+    "_op_frames": [
+        "aa1f0801000000000000000000000000000000bc",
+        "aa1f0601000000000000000000000000000000b2",
+        "aa050001000000000000000000000000000000ae",
+        "aa0501d30000000000000000000000000000007d",
+        "aa0502d400000000000000000000000000000079",
+        "aa0503b400000000000000000000000000000018",
+        "aa0504c300000000000000000000000000000068",
+        "aa0505cd00000000000000000000000000000067",
+        "aa10014268010000000000000000000000000090",
+        "aa170000000000000000000000000000000000bd",
+        "aa190000000000000000000000000000000000b3",
+        "aa2200001e001e00000000000000000000000088",
+        "aa23000000000000000000000000000000000089",
+    ],
+}
