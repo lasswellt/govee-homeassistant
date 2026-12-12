@@ -394,35 +394,43 @@ class KettleManager:
         await coordinator.async_request_status(device_id)
 
     async def async_set_keep_warm(self, device_id: str, enabled: bool, minutes: int | None = None) -> bool:
-        """Switch keep warm, for ``minutes`` or its current duration (H717A, unconfirmed).
+        """Switch keep warm, for ``minutes`` or its current duration (H717A, confirmed on hardware).
 
         ``33 22 <on> <minutes u16>``, mirroring the ``aa 22`` status.
         """
         if minutes is None:
             state = self._coordinator.get_state(device_id)
             minutes = (state.kettle_keep_warm_minutes if state else None) or KETTLE_KEEP_WARM_DEFAULT_MINUTES
-        return await self._coordinator.async_send_kettle_frame(
+        return await self._coordinator.async_send_kettle_frames(
             device_id,
-            [WRITE_PREFIX, 0x22, int(enabled), minutes >> 8, minutes & 0xFF],
+            [[WRITE_PREFIX, 0x22, int(enabled), minutes >> 8, minutes & 0xFF]],
             RangeCommand(range_instance="kettleKeepWarm", value=minutes if enabled else 0),
         )
 
     async def async_set_preset_temperature(self, device_id: str, work_mode: int, fahrenheit: int) -> bool:
-        """Set a preset mode's temperature in °F (H717A, unconfirmed).
+        """Set a preset mode's temperature in °F (H717A): ``33 05 <workMode> <°F>``.
 
-        ``33 05 <workMode> <°F>``, mirroring the ``aa 05`` status.
+        Confirmed on hardware (2026-12-12), and the kettle then selects that
+        preset. To only change the temperature, the mode the kettle was in is
+        re-selected in the same message (``33 05 00 <workMode>``, mirroring the
+        ``aa 05 00`` status).
         """
-        return await self._coordinator.async_send_kettle_frame(
+        frames = [[WRITE_PREFIX, 0x05, work_mode, fahrenheit]]
+        state = self._coordinator.get_state(device_id)
+        current = state.work_mode if state is not None else None
+        if current is not None and current != work_mode:
+            frames.append([WRITE_PREFIX, 0x05, 0x00, current])
+        return await self._coordinator.async_send_kettle_frames(
             device_id,
-            [WRITE_PREFIX, 0x05, work_mode, fahrenheit],
+            frames,
             RangeCommand(range_instance=f"kettlePreset{work_mode}", value=fahrenheit),
         )
 
     async def async_set_beep(self, device_id: str, enabled: bool) -> bool:
-        """Switch Beep Alert (H717A, unconfirmed): ``33 1f 06 <on>``, mirroring ``aa 1f 06``."""
-        return await self._coordinator.async_send_kettle_frame(
+        """Switch Beep Alert (H717A, confirmed on hardware): ``33 1f 06 <on>``, mirroring ``aa 1f 06``."""
+        return await self._coordinator.async_send_kettle_frames(
             device_id,
-            [WRITE_PREFIX, 0x1F, 0x06, int(enabled)],
+            [[WRITE_PREFIX, 0x1F, 0x06, int(enabled)]],
             ToggleCommand(toggle_instance="kettleBeep", enabled=enabled),
         )
 

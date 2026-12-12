@@ -335,10 +335,12 @@ def kettle_sensors(coordinator: GoveeCoordinator) -> list[SensorEntity]:
 
 
 def kettle_binary_sensors(coordinator: GoveeCoordinator) -> list[BinarySensorEntity]:
-    """The keep-warm binary sensor of every decoded kettle; on-base on the H7175 layout only."""
+    """Keep warm and on-base of every H7175-layout kettle (the H717A has a keep-warm switch)."""
     entities: list[BinarySensorEntity] = []
     for device in coordinator.devices.values():
         if device.decodes_kettle_frames and not device.is_group:
+            if device.kettle_frame_layout == "h717a":
+                continue  # its keep warm is a switch (kettle_switches)
             entities.append(GoveeKettleKeepWarmBinarySensor(coordinator, device))
             if device.kettle_frame_layout == "h7175":
                 entities.append(GoveeKettleOnBaseBinarySensor(coordinator, device))
@@ -360,9 +362,8 @@ KETTLE_PRESET_MAX_F = 212
 class _KettleControl(_KettleEntity):
     """An H717A control. Its state is only what the kettle reports, never optimistic.
 
-    The write frames are not confirmed on hardware: a frame the kettle ignores
-    leaves the control where it was rather than showing a change that did not
-    happen.
+    The write frames were confirmed on hardware (2026-12-12). Showing only the
+    kettle's report keeps a write the kettle refuses from showing as done.
     """
 
     def _error(self, key: str) -> ServiceValidationError:
@@ -450,7 +451,10 @@ class GoveeKettleKeepWarmDurationNumber(_KettleControl, NumberEntity):
 
 
 class GoveeKettlePresetNumber(_KettleControl, NumberEntity):
-    """One preset mode's temperature (Black Tea/Boil, Green Tea, ...), in °F as the kettle keeps it."""
+    """One preset mode's temperature (Black Tea/Boil, Green Tea, ...), in °F as the kettle keeps it.
+
+    Changing it leaves the kettle in the mode it was in (kettle/manager.py).
+    """
 
     _attr_translation_key = "kettle_preset_temperature"
     _attr_device_class = NumberDeviceClass.TEMPERATURE
@@ -458,6 +462,7 @@ class GoveeKettlePresetNumber(_KettleControl, NumberEntity):
     _attr_native_min_value = KETTLE_PRESET_MIN_F
     _attr_native_max_value = KETTLE_PRESET_MAX_F
     _attr_native_step = 1
+    _attr_mode = NumberMode.BOX
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator: GoveeCoordinator, device: GoveeDevice, work_mode: int, name: str) -> None:

@@ -11,6 +11,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from homeassistant.components.number import NumberMode
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -64,28 +65,50 @@ class TestManager:
 
         coordinator, ok, send = await self._sent(hass, call)
         assert ok is True
-        send.assert_awaited_once_with(H717A_DEVICE_ID, "H717A", _frame(0x33, 0x22, 0x01, 0x00, 0x3C))
+        send.assert_awaited_once_with(H717A_DEVICE_ID, "H717A", [_frame(0x33, 0x22, 0x01, 0x00, 0x3C)])
         coordinator.kettles.schedule_followup.assert_called_once_with(H717A_DEVICE_ID)
         # Nothing optimistic: the kettle's push says whether it took.
         assert coordinator._states[H717A_DEVICE_ID].kettle_keep_warm_enabled is None
 
     async def test_keep_warm_defaults_to_30_minutes(self, hass: HomeAssistant):
         _, _, send = await self._sent(hass, lambda c: c.kettles.async_set_keep_warm(H717A_DEVICE_ID, True))
-        assert send.await_args.args[2] == _frame(0x33, 0x22, 0x01, 0x00, 0x1E)
+        assert send.await_args.args[2] == [_frame(0x33, 0x22, 0x01, 0x00, 0x1E)]
 
     async def test_keep_warm_off_and_a_duration(self, hass: HomeAssistant):
         _, _, send = await self._sent(hass, lambda c: c.kettles.async_set_keep_warm(H717A_DEVICE_ID, False, 90))
-        assert send.await_args.args[2] == _frame(0x33, 0x22, 0x00, 0x00, 0x5A)
+        assert send.await_args.args[2] == [_frame(0x33, 0x22, 0x00, 0x00, 0x5A)]
 
-    async def test_preset_temperature(self, hass: HomeAssistant):
-        _, ok, send = await self._sent(hass, lambda c: c.kettles.async_set_preset_temperature(H717A_DEVICE_ID, 2, 212))
+    async def test_preset_temperature_of_the_current_mode(self, hass: HomeAssistant):
+        async def call(coordinator):
+            coordinator._states[H717A_DEVICE_ID].work_mode = 2
+            return await coordinator.kettles.async_set_preset_temperature(H717A_DEVICE_ID, 2, 212)
+
+        _, ok, send = await self._sent(hass, call)
         assert ok is True
-        assert send.await_args.args[2] == _frame(0x33, 0x05, 0x02, 0xD4)
+        assert send.await_args.args[2] == [_frame(0x33, 0x05, 0x02, 0xD4)]
+
+    async def test_preset_temperature_keeps_the_selected_mode(self, hass: HomeAssistant):
+        """The kettle selects a preset it is given (seen 2026-12-12); the mode it was in is re-selected."""
+
+        async def call(coordinator):
+            coordinator._states[H717A_DEVICE_ID].work_mode = 2
+            return await coordinator.kettles.async_set_preset_temperature(H717A_DEVICE_ID, 3, 175)
+
+        _, _, send = await self._sent(hass, call)
+        assert send.await_args.args[2] == [_frame(0x33, 0x05, 0x03, 0xAF), _frame(0x33, 0x05, 0x00, 0x02)]
+
+    async def test_preset_temperature_with_no_known_mode(self, hass: HomeAssistant):
+        async def call(coordinator):
+            coordinator._states[H717A_DEVICE_ID].work_mode = None
+            return await coordinator.kettles.async_set_preset_temperature(H717A_DEVICE_ID, 3, 175)
+
+        _, _, send = await self._sent(hass, call)
+        assert send.await_args.args[2] == [_frame(0x33, 0x05, 0x03, 0xAF)]
 
     async def test_beep(self, hass: HomeAssistant):
         _, ok, send = await self._sent(hass, lambda c: c.kettles.async_set_beep(H717A_DEVICE_ID, True))
         assert ok is True
-        assert send.await_args.args[2] == _frame(0x33, 0x1F, 0x06, 0x01)
+        assert send.await_args.args[2] == [_frame(0x33, 0x1F, 0x06, 0x01)]
 
     async def test_the_send_is_in_the_command_history(self, hass: HomeAssistant):
         coordinator, _, _ = await self._sent(hass, lambda c: c.kettles.async_set_keep_warm(H717A_DEVICE_ID, True))
@@ -168,6 +191,7 @@ class TestEntities:
         coordinator = _entity_coordinator(_polled(kettle_preset_temperatures={2: {0: 201.0}}))
         number = GoveeKettlePresetNumber(coordinator, _device(), 2, "Black Tea/Boil")
         assert number.native_unit_of_measurement == UnitOfTemperature.FAHRENHEIT
+        assert number.mode == NumberMode.BOX
         assert (number.native_value, number.native_min_value, number.native_max_value) == (201.0, 104, 212)
         await number.async_set_native_value(212.0)
         coordinator.kettles.async_set_preset_temperature.assert_awaited_once_with(H717A_DEVICE_ID, 2, 212)

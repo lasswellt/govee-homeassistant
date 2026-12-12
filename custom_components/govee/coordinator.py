@@ -5702,8 +5702,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self.async_set_updated_data(self._states)
         return True
 
-    async def async_send_kettle_frame(self, device_id: str, data: list[int], command: DeviceCommand) -> bool:
-        """Send one kettle command frame over MQTT ptReal (kettle/manager.py builds it).
+    async def async_send_kettle_frames(self, device_id: str, frames: list[list[int]], command: DeviceCommand) -> bool:
+        """Send kettle command frames, in order, in one MQTT ptReal message (kettle/manager.py builds them).
 
         No optimistic state: the kettle's push shows whether it took. On
         success the kettle is followed up (cloud read and status query), and
@@ -5712,11 +5712,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         device = self._devices.get(device_id)
         if device is None:
             return False
-        packet = build_packet(data)
-        ok = await self._ble_manager.async_send_ble_packet(device_id, device.sku, encode_packet_base64(packet))
-        self._record_local_command(
-            device_id, device.sku, "mqtt", command, delivered=ok, detail=f"ptReal {packet.hex()}"
+        packets = [build_packet(data) for data in frames]
+        ok = await self._ble_manager.async_send_ble_packet(
+            device_id, device.sku, [encode_packet_base64(packet) for packet in packets]
         )
+        detail = "ptReal " + " ".join(packet.hex() for packet in packets)
+        self._record_local_command(device_id, device.sku, "mqtt", command, delivered=ok, detail=detail)
         if not ok:
             return False
         self._record_transport_send(device_id, "mqtt")

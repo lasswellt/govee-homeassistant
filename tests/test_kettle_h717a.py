@@ -151,7 +151,8 @@ class TestEntities:
             "GoveeKettleKeepWarmRemainingSensor",
             "GoveeKettleScheduledStartSensor",
         ]
-        assert [type(e).__name__ for e in kettle_binary_sensors(coordinator)] == ["GoveeKettleKeepWarmBinarySensor"]
+        # Keep warm is the switch (kettle_switches); no separate binary sensor.
+        assert kettle_binary_sensors(coordinator) == []
         assert kettle_events(coordinator) == []
 
     def test_scheduled_start(self):

@@ -41,17 +41,19 @@ Water Ready Notification (app setting) is not on the kettle: toggling it, with
 Beep Alert off and on, changed no frame. Govee notifies the phone on
 "reached target" (`aa 19 04`), which the heating status sensor also shows.
 
-## Command frames (`33`) — not confirmed
+## Command frames (`33`)
 
 The Govee convention is a `33` write mirroring its `aa` status; homebridge-govee
-selects a mode with `33 05 00 <wm>` + `33 01 01 <wm>`. The integration sends:
+selects a mode with `33 05 00 <wm>` + `33 01 01 <wm>`. The integration sends,
+over AWS IoT ptReal:
 
-| Control | Frame |
-|---|---|
-| Keep warm | `33 22 <on> <min u16>` |
-| Preset temperature | `33 05 <wm> <°F>` |
-| Beep Alert | `33 1f 06 <on>` |
+| Control | Frame | On hardware (2026-12-12) |
+|---|---|---|
+| Keep warm | `33 22 <on> <min u16>` | confirmed: off, on (duration kept), 60 → 90 min; the app followed at once |
+| Preset temperature | `33 05 <wm> <°F>` | confirmed: Green Tea set to 124 °F; **the kettle also selected Green Tea** |
+| Re-select a mode | `33 05 00 <wm>` | sent after a preset write so the kettle stays in its mode; not yet confirmed |
+| Beep Alert | `33 1f 06 <on>` | confirmed: off, and the app's setting followed |
 
-These controls show only what the kettle reports back, so a frame it ignores
-leaves them unchanged. Each sent frame is in the diagnostics command history
-(`ptReal <hex>`). To confirm: send once, watch for the matching `aa` frame.
+These controls show only what the kettle reports back, so a frame it refuses
+leaves them unchanged. Each sent message is in the diagnostics command history
+(`ptReal <hex> ...`).
