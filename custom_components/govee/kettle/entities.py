@@ -30,6 +30,7 @@ from ..const import (
     SUFFIX_KETTLE_KEEP_WARM_REMAINING,
     SUFFIX_KETTLE_KEEP_WARM_STATUS,
     SUFFIX_KETTLE_BUTTON,
+    SUFFIX_KETTLE_NO_WATER,
     SUFFIX_KETTLE_ON_BASE,
     SUFFIX_KETTLE_SCHEDULED_START,
     SUFFIX_KETTLE_BEEP,
@@ -291,6 +292,23 @@ class GoveeKettleOnBaseBinarySensor(_KettleEntity, BinarySensorEntity):
         return state.kettle_on_base if state else None
 
 
+class GoveeKettleNoWaterBinarySensor(_KettleEntity, BinarySensorEntity):
+    """H717A boil-dry stop: switched on empty, it switched itself off (``aa 17 00 01 01``).
+
+    Clears when the kettle is lifted (to fill it).
+    """
+
+    _attr_translation_key = "kettle_no_water"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _suffix = SUFFIX_KETTLE_NO_WATER
+
+    @property
+    def is_on(self) -> bool | None:
+        """Stopped dry; unknown until reported."""
+        state = self.device_state
+        return state.kettle_no_water if state else None
+
+
 class GoveeKettleButtonEvent(_KettleEntity, EventEntity):
     """A press of the kettle's own button (``aa 17``, byte 4 top bit)."""
 
@@ -335,13 +353,15 @@ def kettle_sensors(coordinator: GoveeCoordinator) -> list[SensorEntity]:
 
 
 def kettle_binary_sensors(coordinator: GoveeCoordinator) -> list[BinarySensorEntity]:
-    """Keep warm and on base of every decoded kettle (the H717A's keep warm is a switch)."""
+    """Keep warm and on base of every decoded kettle (the H717A's keep warm is a switch), and the H717A's No water."""
     entities: list[BinarySensorEntity] = []
     for device in coordinator.devices.values():
         if device.decodes_kettle_frames and not device.is_group:
             if device.kettle_frame_layout != "h717a":  # the H717A's keep warm is a switch
                 entities.append(GoveeKettleKeepWarmBinarySensor(coordinator, device))
             entities.append(GoveeKettleOnBaseBinarySensor(coordinator, device))
+            if device.kettle_frame_layout == "h717a":
+                entities.append(GoveeKettleNoWaterBinarySensor(coordinator, device))
     return entities
 
 

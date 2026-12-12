@@ -618,6 +618,9 @@
       },
       "ice_maker_bin_removed": {
         "name": "Ice bin removed"
+      },
+      "kettle_no_water": {
+        "name": "No water"
       }
     },
     "fan": {

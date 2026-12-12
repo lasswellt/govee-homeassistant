@@ -112,3 +112,15 @@ def test_on_base():
     assert (off.on_base, on.on_base) == (False, True)
     assert off.base_frame == bytes.fromhex("aa170002020000000000000000000000000000bd")
     assert off.button_down is None  # the H7175's button bit is not confirmed on the H717A
+
+
+def test_no_water():
+    """2026-12-12 13:30:17: switched on empty, it shut itself off with ``aa 17 00 01 01``, still on its base;
+    lifted to fill (``02 02``) and put back with water (``00 00``)."""
+    dry = decode_h717a_frames(_frames("aa170001010000000000000000000000000000bd"))
+    lifted = decode_h717a_frames(_frames("aa170002020000000000000000000000000000bd"))
+    filled = decode_h717a_frames(_frames("aa170000000000000000000000000000000000bd"))
+    assert (dry.on_base, dry.no_water) == (True, True)
+    assert (lifted.on_base, lifted.no_water) == (False, False)
+    assert (filled.on_base, filled.no_water) == (True, False)
+    assert decode_h717a_frames(_frames("aa190000000000000000000000000000000000b3")).no_water is None

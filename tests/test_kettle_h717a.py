@@ -153,7 +153,10 @@ class TestEntities:
             "GoveeKettleScheduledStartSensor",
         ]
         # Keep warm is the switch (kettle_switches); on base is confirmed (2026-12-12 13:08).
-        assert [type(e).__name__ for e in kettle_binary_sensors(coordinator)] == ["GoveeKettleOnBaseBinarySensor"]
+        assert [type(e).__name__ for e in kettle_binary_sensors(coordinator)] == [
+            "GoveeKettleOnBaseBinarySensor",
+            "GoveeKettleNoWaterBinarySensor",
+        ]
         assert kettle_events(coordinator) == []
 
     def test_scheduled_start(self):
@@ -167,3 +170,23 @@ class TestEntities:
 
 def test_payload_helper_is_valid_json():
     assert json.loads(json.dumps(_multisync("aa050001000000000000000000000000000000ae", set_tem=19000)))
+
+
+async def test_no_water_from_the_dry_boil_push(hass: HomeAssistant):
+    """The dry-boil push (13:30:17) sets No water and keeps the kettle on its base; lifting it clears No water."""
+    from custom_components.govee.kettle.entities import GoveeKettleNoWaterBinarySensor, kettle_binary_sensors
+
+    coordinator = _coordinator(hass)
+    push = {
+        "onOff": 0,
+        "_op_frames": ["aa170001010000000000000000000000000000bd", "aa190000000000000000000000000000000000b3"],
+    }
+    coordinator._on_mqtt_state_update(H717A_DEVICE_ID, push)
+    state = coordinator._states[H717A_DEVICE_ID]
+    assert (state.kettle_on_base, state.kettle_no_water) == (True, True)
+    sensor = next(e for e in kettle_binary_sensors(coordinator) if isinstance(e, GoveeKettleNoWaterBinarySensor))
+    assert sensor.is_on is True
+    assert sensor.device_class == "problem"
+    assert sensor.translation_key == "kettle_no_water"
+    coordinator._on_mqtt_state_update(H717A_DEVICE_ID, {"_op_frames": ["aa170002020000000000000000000000000000bd"]})
+    assert (state.kettle_on_base, state.kettle_no_water) == (False, False)

@@ -90,6 +90,7 @@ _PUSH_ONLY_FIELDS = (
     "kettle_keep_warm_minutes",
     "kettle_keep_warm_remaining",
     "kettle_on_base",
+    "kettle_no_water",
     "kettle_base_frame",
     "kettle_schedule_enabled",
     "kettle_schedule_start",
@@ -258,6 +259,8 @@ class KettleManager:
             state.kettle_beep = report.beep
         if report.on_base is not None:
             state.kettle_on_base = report.on_base
+        if report.no_water is not None:
+            state.kettle_no_water = report.no_water
         if report.base_frame is not None:
             state.kettle_base_frame = report.base_frame.hex()
         if report.button_down is not None:

@@ -69,6 +69,12 @@
         "state": {
           "on": "mdi:tray-alert"
         }
+      },
+      "kettle_no_water": {
+        "default": "mdi:water-off",
+        "state": {
+          "off": "mdi:water-check"
+        }
       }
     },
     "button": {

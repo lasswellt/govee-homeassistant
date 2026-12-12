@@ -463,6 +463,9 @@
       },
       "ice_maker_bin_removed": {
         "name": "Cubeta de gel retirada"
+      },
+      "kettle_no_water": {
+        "name": "Sense aigua"
       }
     },
     "fan": {
