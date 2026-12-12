@@ -65,8 +65,9 @@ the kettle (12:13:09: `aa 01 ..` start frame, `3a 05 02 d3` echo, then
 So the integration selects H717A modes with the frame instead: a Brew mode as
 `33 05 <wm> <its stored °F>`, a target as `33 05 01 <°F>` (workMode 1). The
 cloud API carries them only without AWS IoT or before the mode's temperature
-is reported. Power stays the cloud on/off. Selecting workMode 1 this way is
-not yet confirmed on hardware.
+is reported. Power stays the cloud on/off. Confirmed on hardware: Coffee and
+a 190 °F target were selected with the kettle off, and it stayed off. A preset
+change while on is refused and sends nothing.
 
 These controls show only what the kettle reports back, so a frame it refuses
 leaves them unchanged. Each sent message is in the diagnostics command history
