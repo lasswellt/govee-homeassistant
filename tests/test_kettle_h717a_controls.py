@@ -87,15 +87,15 @@ class TestManager:
         assert ok is True
         assert send.await_args.args[2] == [_frame(0x33, 0x05, 0x02, 0xD4)]
 
-    async def test_preset_temperature_keeps_the_selected_mode(self, hass: HomeAssistant):
-        """The kettle selects a preset it is given (seen 2026-12-12); the mode it was in is re-selected."""
+    async def test_preset_temperature_of_another_mode_is_one_frame(self, hass: HomeAssistant):
+        """A re-select in the same message is too early (2026-12-12): the kettle switches after both."""
 
         async def call(coordinator):
             coordinator._states[H717A_DEVICE_ID].work_mode = 2
             return await coordinator.kettles.async_set_preset_temperature(H717A_DEVICE_ID, 3, 175)
 
         _, _, send = await self._sent(hass, call)
-        assert send.await_args.args[2] == [_frame(0x33, 0x05, 0x03, 0xAF), _frame(0x33, 0x05, 0x00, 0x02)]
+        assert send.await_args.args[2] == [_frame(0x33, 0x05, 0x03, 0xAF)]
 
     async def test_preset_temperature_with_no_known_mode(self, hass: HomeAssistant):
         async def call(coordinator):
@@ -203,3 +203,78 @@ class TestEntities:
         assert (switch.is_on, switch.unique_id) == (False, f"{H717A_DEVICE_ID}_kettle_beep")
         await switch.async_turn_on()
         coordinator.kettles.async_set_beep.assert_awaited_once_with(H717A_DEVICE_ID, True)
+
+
+def _selected(wm: int, fahrenheit: int) -> list[bytes]:
+    """The pair the kettle pushes when it selects a mode (``aa 05 00 <wm>`` + ``aa 05 <wm> <°F>``)."""
+    return [build_packet([0xAA, 0x05, 0x00, wm]), build_packet([0xAA, 0x05, wm, fahrenheit])]
+
+
+class TestModeKept:
+    """A preset edit selects that preset on the kettle; once it reports so, the earlier mode is restored."""
+
+    async def _edit(self, hass: HomeAssistant, current: int, edited: int):
+        coordinator = _coordinator(hass)
+        coordinator._ble_manager.async_send_ble_packet = AsyncMock(return_value=True)
+        coordinator.kettles.schedule_followup = MagicMock()
+        coordinator.async_control_device = AsyncMock(return_value=True)
+        state = coordinator._states[H717A_DEVICE_ID]
+        state.work_mode = current
+        state.kettle_preset_temperatures = {1: {0: 190.0}, 2: {0: 212.0}, 3: {0: 180.0}, 4: {0: 195.0}}
+        await coordinator.kettles.async_set_preset_temperature(H717A_DEVICE_ID, edited, 175)
+        return coordinator
+
+    def _push(self, coordinator, frames):
+        coordinator._on_mqtt_state_update(H717A_DEVICE_ID, {"_op_frames": [f.hex() for f in frames]})
+
+    async def test_restored_by_a_cloud_work_mode(self, hass: HomeAssistant):
+        from custom_components.govee.models import WorkModeCommand
+
+        coordinator = await self._edit(hass, current=3, edited=4)
+        self._push(coordinator, _selected(4, 175))
+        await hass.async_block_till_done()
+        coordinator.async_control_device.assert_awaited_once_with(
+            H717A_DEVICE_ID, WorkModeCommand(work_mode=3, mode_value=0)
+        )
+        # Only once: the push that confirms the restore does not start another.
+        self._push(coordinator, _selected(3, 180))
+        self._push(coordinator, _selected(4, 175))
+        await hass.async_block_till_done()
+        assert coordinator.async_control_device.await_count == 1
+        coordinator.kettles.async_shutdown()
+
+    async def test_a_temperature_set_directly_is_sent_again(self, hass: HomeAssistant):
+        """Mode 1 is no workMode option of the H717A: its temperature is set again (as the water heater does)."""
+        from custom_components.govee.models import TemperatureSettingCommand
+
+        coordinator = await self._edit(hass, current=1, edited=4)
+        self._push(coordinator, _selected(4, 175))
+        await hass.async_block_till_done()
+        command = coordinator.async_control_device.await_args.args[1]
+        assert isinstance(command, TemperatureSettingCommand)
+        assert (command.temperature, command.unit) == (190, "Fahrenheit")
+        coordinator.kettles.async_shutdown()
+
+    async def test_nothing_to_restore(self, hass: HomeAssistant):
+        coordinator = await self._edit(hass, current=4, edited=4)  # its own mode
+        self._push(coordinator, _selected(4, 175))
+        await hass.async_block_till_done()
+        coordinator.async_control_device.assert_not_awaited()
+
+    async def test_a_restore_expires(self, hass: HomeAssistant, monkeypatch):
+        """A preset selected long after the edit (in the app, say) is left alone."""
+        import custom_components.govee.kettle.manager as manager
+
+        coordinator = await self._edit(hass, current=3, edited=4)
+        clock = manager.time.monotonic() + manager.KETTLE_PRESET_RESTORE_SECONDS + 1
+        monkeypatch.setattr(manager.time, "monotonic", lambda: clock)
+        self._push(coordinator, _selected(4, 175))
+        await hass.async_block_till_done()
+        coordinator.async_control_device.assert_not_awaited()
+
+    async def test_another_mode_change_cancels_it(self, hass: HomeAssistant):
+        coordinator = await self._edit(hass, current=3, edited=4)
+        self._push(coordinator, _selected(5, 205))  # someone picked Coffee first
+        self._push(coordinator, _selected(4, 175))
+        await hass.async_block_till_done()
+        coordinator.async_control_device.assert_not_awaited()
