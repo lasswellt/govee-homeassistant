@@ -2150,6 +2150,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             on_give_up=self._on_mqtt_give_up,
             on_connected=self._on_mqtt_connected,
             on_disconnected=self._on_mqtt_disconnected,
+            is_kettle=self._mqtt_is_kettle,
         )
 
         if self._mqtt_client.available:
@@ -4390,6 +4391,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             except ValueError:
                 continue
         return frames
+
+    def _mqtt_is_kettle(self, device_id: str) -> bool:
+        """Whether an MQTT ``multiSync`` from this device is a kettle's state change."""
+        device = self._devices.get(device_id)
+        return device is not None and device.is_kettle
 
     @callback
     def _on_mqtt_connected(self) -> None:

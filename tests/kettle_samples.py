@@ -307,3 +307,30 @@ H717A_MQTT: dict[str, Any] = {
         "aa23000000000000000000000000000000000089",
     ],
 }
+
+
+# H717A app changes arrive as ``multiSync`` messages carrying only the
+# changed frames (verbatim from a user's debug log, 2026-12-12; device id
+# replaced): keep warm turned on, then off, in the Govee app.
+def _h717a_multisync(transaction: str, command: str) -> dict[str, Any]:
+    return {
+        "proType": 2,
+        "sku": "H717A",
+        "device": H717A_DEVICE_ID,
+        "softVersion": "1.00.09",
+        "wifiSoftVersion": "1.00.09",
+        "cmd": "multiSync",
+        "type": 0,
+        "transaction": transaction,
+        "pactType": 2,
+        "pactCode": 1,
+        "state": {"result": 1, "sta": {"setTem": 20500, "temp_ctrlerr": 0}},
+        "op": {"command": [command]},
+    }
+
+
+H717A_MULTISYNC_KEEP_WARM_ON = _h717a_multisync("a_1797073853555", "qiIBAB4AHgAAAAAAAAAAAAAAAIk=")
+H717A_MULTISYNC_KEEP_WARM_OFF = _h717a_multisync("a_1797073875605", "qiIAAB4AHgAAAAAAAAAAAAAAAIg=")
+# An aa 01 frame the H717A sent by multiSync (verbatim, from its diagnostics'
+# multiSync buffer); the H5127 presence decoder misread it as occupancy.
+H717A_AA01 = "aa0101000145ec01010000000000000000000002"
