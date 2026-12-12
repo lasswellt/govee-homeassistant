@@ -231,6 +231,12 @@
       },
       "govee_tv_sensitivity": {
         "name": "TV sensitivity"
+      },
+      "kettle_keep_warm_duration": {
+        "name": "Keep warm duration"
+      },
+      "kettle_preset_temperature": {
+        "name": "{mode} temperature"
       }
     },
     "select": {
@@ -391,6 +397,12 @@
       },
       "ice_maker_precool": {
         "name": "Pre-cool"
+      },
+      "kettle_keep_warm_switch": {
+        "name": "Keep warm"
+      },
+      "kettle_beep": {
+        "name": "Beep alert"
       }
     },
     "sensor": {
@@ -541,6 +553,9 @@
             "name": "Off reasons"
           }
         }
+      },
+      "kettle_scheduled_start": {
+        "name": "Scheduled start"
       }
     },
     "binary_sensor": {
@@ -832,6 +847,9 @@
     },
     "invalid_tv_sensitivity": {
       "message": "TV sensitivity must be a whole number from 0 to 100."
+    },
+    "kettle_keep_warm_off": {
+      "message": "{device} keeps warm for a set time only while keep warm is on. Turn keep warm on first."
     }
   },
   "issues": {

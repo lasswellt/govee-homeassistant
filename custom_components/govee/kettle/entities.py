@@ -8,13 +8,16 @@ changes the mode without switching the kettle on, as the Govee app does.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.components.event import EventDeviceClass, EventEntity
+from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.const import EntityCategory, UnitOfTime
+from homeassistant.components.switch import SwitchEntity
+from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
@@ -28,6 +31,11 @@ from ..const import (
     SUFFIX_KETTLE_KEEP_WARM_STATUS,
     SUFFIX_KETTLE_BUTTON,
     SUFFIX_KETTLE_ON_BASE,
+    SUFFIX_KETTLE_SCHEDULED_START,
+    SUFFIX_KETTLE_BEEP,
+    SUFFIX_KETTLE_KEEP_WARM_DURATION,
+    SUFFIX_KETTLE_KEEP_WARM_SWITCH,
+    SUFFIX_KETTLE_PRESET,
 )
 from ..entity import GoveeEntity
 from .frames import HEATING_STATUS, KETTLE_CUSTOM_WORK_MODE
@@ -37,6 +45,7 @@ from .modes import (
     KETTLE_MANUAL_MODE,
     kettle_modes,
     manual_command,
+    manual_work_mode,
     mode_key,
     restore_slot,
     selected_mode,
@@ -135,6 +144,22 @@ class GoveeKettleDiySlotSensor(_KettleEntity, SensorEntity):
         if state is None or state.kettle_diy_slot is None:
             return None
         return mode_key(self._modes, KETTLE_CUSTOM_WORK_MODE, state.kettle_diy_slot)
+
+
+class GoveeKettleScheduledStartSensor(_KettleEntity, SensorEntity):
+    """When the kettle's scheduled start (set in the Govee app) will heat; unknown when none is set."""
+
+    _attr_translation_key = "kettle_scheduled_start"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _suffix = SUFFIX_KETTLE_SCHEDULED_START
+
+    @property
+    def native_value(self) -> datetime | None:
+        """The start while a schedule is set."""
+        state = self.device_state
+        if state is None or not state.kettle_schedule_enabled:
+            return None
+        return state.kettle_schedule_start
 
 
 class GoveeKettleKeepWarmBinarySensor(_KettleEntity, BinarySensorEntity):
@@ -285,32 +310,197 @@ class GoveeKettleButtonEvent(_KettleEntity, EventEntity):
 
 
 def kettle_events(coordinator: GoveeCoordinator) -> list[EventEntity]:
-    """The button event of every H7175 kettle."""
+    """The button event of every H7175-layout kettle (unconfirmed on the H717A)."""
     return [
         GoveeKettleButtonEvent(coordinator, device)
         for device in coordinator.devices.values()
-        if device.decodes_kettle_frames and not device.is_group
+        if device.kettle_frame_layout == "h7175" and not device.is_group
     ]
 
 
 def kettle_sensors(coordinator: GoveeCoordinator) -> list[SensorEntity]:
-    """The status sensors of every H7175 kettle."""
+    """The status sensors of every decoded kettle (H7175 layout and H717A)."""
     entities: list[SensorEntity] = []
     for device in coordinator.devices.values():
         if device.decodes_kettle_frames and not device.is_group:
             entities.append(GoveeKettleHeatingStatusSensor(coordinator, device))
-            entities.append(GoveeKettleKeepWarmMinutesSensor(coordinator, device))
+            if device.kettle_frame_layout != "h717a":  # the H717A has its duration as a number
+                entities.append(GoveeKettleKeepWarmMinutesSensor(coordinator, device))
             entities.append(GoveeKettleKeepWarmRemainingSensor(coordinator, device))
             if any(opt["slotted"] for opt in device.get_kettle_mode_options()):
                 entities.append(GoveeKettleDiySlotSensor(coordinator, device))
+            if device.kettle_frame_layout == "h717a":
+                entities.append(GoveeKettleScheduledStartSensor(coordinator, device))
     return entities
 
 
 def kettle_binary_sensors(coordinator: GoveeCoordinator) -> list[BinarySensorEntity]:
-    """The keep-warm and on-base binary sensors of every H7175 kettle."""
+    """The keep-warm binary sensor of every decoded kettle; on-base on the H7175 layout only."""
     entities: list[BinarySensorEntity] = []
     for device in coordinator.devices.values():
         if device.decodes_kettle_frames and not device.is_group:
             entities.append(GoveeKettleKeepWarmBinarySensor(coordinator, device))
-            entities.append(GoveeKettleOnBaseBinarySensor(coordinator, device))
+            if device.kettle_frame_layout == "h7175":
+                entities.append(GoveeKettleOnBaseBinarySensor(coordinator, device))
+    return entities
+
+
+# --------------------------------------------------------------------------- #
+# H717A controls, written as frames over AWS IoT (kettle/manager.py)
+# --------------------------------------------------------------------------- #
+
+# Keep-warm durations the app offers (30 minutes to 2 hours).
+KETTLE_KEEP_WARM_MIN_MINUTES = 30
+KETTLE_KEEP_WARM_MAX_MINUTES = 120
+# Preset temperatures: the kettle's 40-100 °C range in °F.
+KETTLE_PRESET_MIN_F = 104
+KETTLE_PRESET_MAX_F = 212
+
+
+class _KettleControl(_KettleEntity):
+    """An H717A control. Its state is only what the kettle reports, never optimistic.
+
+    The write frames are not confirmed on hardware: a frame the kettle ignores
+    leaves the control where it was rather than showing a change that did not
+    happen.
+    """
+
+    def _error(self, key: str) -> ServiceValidationError:
+        return ServiceValidationError(
+            translation_domain=DOMAIN, translation_key=key, translation_placeholders={"device": self._device.name}
+        )
+
+
+class GoveeKettleKeepWarmSwitch(_KettleControl, SwitchEntity):
+    """Keep warm on or off, for its current duration."""
+
+    _attr_translation_key = "kettle_keep_warm_switch"
+    _suffix = SUFFIX_KETTLE_KEEP_WARM_SWITCH
+
+    @property
+    def is_on(self) -> bool | None:
+        """Whether keep warm is on."""
+        state = self.device_state
+        return state.kettle_keep_warm_enabled if state else None
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Switch keep warm on."""
+        if not await self.coordinator.kettles.async_set_keep_warm(self._device_id, True):
+            raise self._command_failed()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Switch keep warm off."""
+        if not await self.coordinator.kettles.async_set_keep_warm(self._device_id, False):
+            raise self._command_failed()
+
+
+class GoveeKettleBeepSwitch(_KettleControl, SwitchEntity):
+    """Beep Alert: whether the kettle beeps (a Govee app setting).
+
+    The kettle reports a changed setting with its next full status, so the
+    switch may follow a moment later.
+    """
+
+    _attr_translation_key = "kettle_beep"
+    _attr_entity_category = EntityCategory.CONFIG
+    _suffix = SUFFIX_KETTLE_BEEP
+
+    @property
+    def is_on(self) -> bool | None:
+        """Whether Beep Alert is on."""
+        state = self.device_state
+        return state.kettle_beep if state else None
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Switch Beep Alert on."""
+        if not await self.coordinator.kettles.async_set_beep(self._device_id, True):
+            raise self._command_failed()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Switch Beep Alert off."""
+        if not await self.coordinator.kettles.async_set_beep(self._device_id, False):
+            raise self._command_failed()
+
+
+class GoveeKettleKeepWarmDurationNumber(_KettleControl, NumberEntity):
+    """How long keep warm lasts; set while keep warm is on, as in the app."""
+
+    _attr_translation_key = "kettle_keep_warm_duration"
+    _attr_device_class = NumberDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_native_min_value = KETTLE_KEEP_WARM_MIN_MINUTES
+    _attr_native_max_value = KETTLE_KEEP_WARM_MAX_MINUTES
+    _attr_native_step = 1
+    _attr_mode = NumberMode.BOX
+    _suffix = SUFFIX_KETTLE_KEEP_WARM_DURATION
+
+    @property
+    def native_value(self) -> int | None:
+        """The keep-warm duration in minutes."""
+        state = self.device_state
+        return state.kettle_keep_warm_minutes if state else None
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Set the duration; refused while keep warm is off."""
+        state = self.device_state
+        if state is None or not state.kettle_keep_warm_enabled:
+            raise self._error("kettle_keep_warm_off")
+        if not await self.coordinator.kettles.async_set_keep_warm(self._device_id, True, int(value)):
+            raise self._command_failed()
+
+
+class GoveeKettlePresetNumber(_KettleControl, NumberEntity):
+    """One preset mode's temperature (Black Tea/Boil, Green Tea, ...), in °F as the kettle keeps it."""
+
+    _attr_translation_key = "kettle_preset_temperature"
+    _attr_device_class = NumberDeviceClass.TEMPERATURE
+    _attr_native_unit_of_measurement = UnitOfTemperature.FAHRENHEIT
+    _attr_native_min_value = KETTLE_PRESET_MIN_F
+    _attr_native_max_value = KETTLE_PRESET_MAX_F
+    _attr_native_step = 1
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: GoveeCoordinator, device: GoveeDevice, work_mode: int, name: str) -> None:
+        """Initialize the preset's number."""
+        self._suffix = f"{SUFFIX_KETTLE_PRESET}{work_mode}"
+        super().__init__(coordinator, device)
+        self._work_mode = work_mode
+        self._attr_translation_placeholders = {"mode": name}
+
+    @property
+    def native_value(self) -> float | None:
+        """The preset's temperature, once the kettle reported it."""
+        state = self.device_state
+        return state.kettle_preset_temperatures.get(self._work_mode, {}).get(0) if state else None
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Set the preset's temperature."""
+        if not await self.coordinator.kettles.async_set_preset_temperature(
+            self._device_id, self._work_mode, round(value)
+        ):
+            raise self._command_failed()
+
+
+def _h717a_kettles(coordinator: GoveeCoordinator) -> list[GoveeDevice]:
+    return [d for d in coordinator.devices.values() if d.kettle_frame_layout == "h717a" and not d.is_group]
+
+
+def kettle_switches(coordinator: GoveeCoordinator) -> list[SwitchEntity]:
+    """Keep warm and Beep Alert of every H717A."""
+    entities: list[SwitchEntity] = []
+    for device in _h717a_kettles(coordinator):
+        entities.append(GoveeKettleKeepWarmSwitch(coordinator, device))
+        entities.append(GoveeKettleBeepSwitch(coordinator, device))
+    return entities
+
+
+def kettle_numbers(coordinator: GoveeCoordinator) -> list[NumberEntity]:
+    """Keep-warm duration and the preset temperatures of every H717A."""
+    entities: list[NumberEntity] = []
+    for device in _h717a_kettles(coordinator):
+        entities.append(GoveeKettleKeepWarmDurationNumber(coordinator, device))
+        manual = manual_work_mode(device)
+        for option in device.get_kettle_mode_options():
+            if option["work_mode"] != manual and not option["slotted"]:
+                entities.append(GoveeKettlePresetNumber(coordinator, device, option["work_mode"], option["name"]))
     return entities

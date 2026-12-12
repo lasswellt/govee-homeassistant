@@ -80,11 +80,11 @@ def _device(sku: str = "H7175", **changes) -> GoveeDevice:
 
 
 def _bare_kettle(device_id: str = DEVICE_ID) -> GoveeDevice:
-    """An H717A declaring neither ``sliderTemperature`` nor ``workMode``: no kettle controls."""
+    """A kettle declaring neither ``sliderTemperature`` nor ``workMode``: no kettle controls."""
     return GoveeDevice.from_api_response(
         {
             **H7175_DEVICE,
-            "sku": "H717A",
+            "sku": "H7171",
             "device": device_id,
             "capabilities": [
                 c for c in H7175_DEVICE["capabilities"] if c["instance"] not in ("sliderTemperature", "workMode")
@@ -440,7 +440,7 @@ class TestStatusEntities:
                 "capabilities": [c for c in H7175_DEVICE["capabilities"] if c["instance"] != "workMode"],
             }
         )
-        devices = [_device(), no_slots, _device("H717A", device="x"), _device(device="12345")]
+        devices = [_device(), no_slots, _device("H7171", device="x"), _device(device="12345")]
         coordinator = MagicMock(devices={d.device_id: d for d in devices})
         assert [type(e).__name__ for e in kettle_sensors(coordinator)] == [
             "GoveeKettleHeatingStatusSensor",

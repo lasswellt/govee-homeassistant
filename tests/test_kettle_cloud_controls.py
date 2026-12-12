@@ -1,11 +1,12 @@
-"""Kettles without decoded frames (H717A): water heater and Brew mode over the cloud API.
+"""Kettles without decoded frames: water heater and Brew mode over the cloud API.
 
 The H717A Smart Kettle Pro declares ``sliderTemperature`` (40-100 °C) and
 ``workMode`` M1-M4 (workMode 2-5) in its Developer API capabilities. Those
-are enough for the water heater and the Brew mode select; its pushed frames
-use another layout than the H7175's, so the frame-based status entities,
-follow-up reads and the H7175's "manual" mode (workMode 6) stay with
-``KETTLE_FRAME_SKUS``.
+are enough for the water heater and the Brew mode select of a kettle whose
+frames are not decoded. The H717A's frames are decoded since 2026-12-12
+(test_kettle_h717a), so these tests use its capabilities under a stand-in SKU
+(``CLOUD_ONLY_SKU``) that stays cloud-only: no frame-based status entities,
+follow-up reads or "manual" mode, and its pushed frames are only recorded.
 """
 
 from __future__ import annotations
@@ -45,10 +46,12 @@ from .kettle_samples import H717A_DEVICE, H717A_DEVICE_ID, H717A_MQTT, H717A_STA
 from .test_setup_entry import _setup_entry
 
 MODES = {"m1": (2, 0), "m2": (3, 0), "m3": (4, 0), "m4": (5, 0)}
+# A kettle with the H717A's capabilities whose frames are not decoded.
+CLOUD_ONLY_SKU = "H7171"
 
 
 def _device(**changes) -> GoveeDevice:
-    return GoveeDevice.from_api_response({**H717A_DEVICE, **changes})
+    return GoveeDevice.from_api_response({**H717A_DEVICE, "sku": CLOUD_ONLY_SKU, **changes})
 
 
 def _without(instance: str) -> GoveeDevice:
@@ -81,7 +84,7 @@ def _entity_coordinator(state: GoveeDeviceState | None) -> MagicMock:
     return coordinator
 
 
-def _coordinator(hass: HomeAssistant) -> GoveeCoordinator:
+def _coordinator(hass: HomeAssistant, device: GoveeDevice | None = None) -> GoveeCoordinator:
     coordinator = GoveeCoordinator(
         hass=hass,
         config_entry=MagicMock(entry_id="entry", options={}),
@@ -89,7 +92,7 @@ def _coordinator(hass: HomeAssistant) -> GoveeCoordinator:
         iot_credentials=None,
         poll_interval=60,
     )
-    coordinator._devices[H717A_DEVICE_ID] = _device()
+    coordinator._devices[H717A_DEVICE_ID] = device or _device()
     coordinator._states[H717A_DEVICE_ID] = _polled()
     coordinator._api_client.rate_limit_remaining = 100
     coordinator._api_client.requests_today = 0

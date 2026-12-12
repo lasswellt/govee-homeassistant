@@ -7,8 +7,8 @@ state (``custom_1``..``custom_4``, ``green_tea``, ``oolong_tea``, ``coffee``,
 kettle reports workMode 6, outside the capability, once its target is set
 directly (inferred from live observation). Selecting it re-sends the current
 target, which is what puts the kettle in workMode 6. Only the decoded kettles
-(``KETTLE_FRAME_SKUS``) get it: the H717A reports workMode 1 after a target,
-not 6, and that mapping is not confirmed.
+get it; on the H717A a target set directly selects workMode 1 (seen in a live
+capture, 2026-12-12), so there "manual" is workMode 1.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 
 from ..models import TemperatureSettingCommand
 from ..models.device import INSTANCE_SLIDER_TEMPERATURE
-from .frames import KETTLE_MANUAL_WORK_MODE
+from .frames import H717A_MANUAL_WORK_MODE, KETTLE_MANUAL_WORK_MODE
 
 if TYPE_CHECKING:
     from ..models import GoveeDevice, GoveeDeviceState
@@ -28,18 +28,24 @@ if TYPE_CHECKING:
 KETTLE_MANUAL_MODE = "manual"
 
 
+def manual_work_mode(device: GoveeDevice) -> int:
+    """The workMode a target set directly selects: 6 on the H7175 layout, 1 on the H717A."""
+    return H717A_MANUAL_WORK_MODE if device.kettle_frame_layout == "h717a" else KETTLE_MANUAL_WORK_MODE
+
+
 def kettle_modes(device: GoveeDevice) -> dict[str, tuple[int, int]]:
     """Mode key -> (work_mode, mode_value), in capability order, then manual (decoded kettles only)."""
     modes = {
         str(opt["key"]): (int(opt["work_mode"]), int(opt["mode_value"])) for opt in device.get_kettle_mode_options()
     }
+    manual = manual_work_mode(device)
     if (
         modes
         and device.decodes_kettle_frames
         and device.supports_kettle_temperature
-        and all(wm != KETTLE_MANUAL_WORK_MODE for wm, _ in modes.values())
+        and all(wm != manual for wm, _ in modes.values())
     ):
-        modes[KETTLE_MANUAL_MODE] = (KETTLE_MANUAL_WORK_MODE, 0)
+        modes[KETTLE_MANUAL_MODE] = (manual, 0)
     return modes
 
 

@@ -47,6 +47,7 @@ from .const import (
 from .coordinator import GoveeConfigEntry, GoveeCoordinator
 from .entity import GoveeEntity
 from .ice_maker import ice_maker_switches
+from .kettle.entities import kettle_switches
 from .models import (
     GoveeDevice,
     MusicModeCommand,
@@ -236,6 +237,8 @@ async def async_setup_entry(
 
     # Ice makers: pre-cool (#329).
     entities.extend(ice_maker_switches(coordinator))
+    # H717A kettles: keep warm and Beep Alert.
+    entities.extend(kettle_switches(coordinator))
 
     async_add_entities(entities)
     _LOGGER.debug("Set up %d Govee switch entities", len(entities))

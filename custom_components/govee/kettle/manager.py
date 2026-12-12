@@ -17,11 +17,11 @@ yield to the request budget. The cloud can answer with values older than a
 push or a command: a field a push or command set keeps that value through
 cloud reads until the cloud agrees or KETTLE_PROTECT_SECONDS pass.
 
-Push decoding, follow-up reads and poll forcing are for kettles in
-``KETTLE_FRAME_SKUS`` only; other kettles' pushes are only recorded
-(:meth:`KettleManager.record_frames`). Command protection and :meth:`merge_poll` also
-serve the other kettles with cloud controls (``has_kettle_controls``, the
-H717A), whose pushes are not decoded.
+Push decoding, follow-up reads and poll forcing are for the decoded kettles
+(the H7175 layout and the H717A's, see ``kettle_frame_layout``); other
+kettles' pushes are only recorded (:meth:`KettleManager.record_frames`).
+Command protection and :meth:`merge_poll` also serve the other kettles with
+cloud controls (``has_kettle_controls``).
 """
 
 from __future__ import annotations
@@ -49,12 +49,22 @@ from ..const import (
     KETTLE_FRAME_KINDS_MAX,
     resolve_fahrenheit_conversion,
 )
-from ..models import GoveeDeviceState, PowerCommand, TemperatureSettingCommand, WorkModeCommand
-from .frames import COMMAND_PREFIX, KETTLE_MANUAL_WORK_MODE, KettleFrameReport, decode_kettle_frames
-from .modes import kettle_modes, to_kettle_unit
+from ..models import (
+    GoveeDeviceState,
+    PowerCommand,
+    RangeCommand,
+    TemperatureSettingCommand,
+    ToggleCommand,
+    WorkModeCommand,
+)
+from .frames import COMMAND_PREFIX, WRITE_PREFIX, KettleFrameReport, decode_h717a_frames, decode_kettle_frames
+from .modes import kettle_modes, manual_work_mode, to_kettle_unit
 
 if TYPE_CHECKING:
     from ..coordinator import GoveeCoordinator
+
+# Keep-warm duration sent when the kettle has not reported one (the app's default).
+KETTLE_KEEP_WARM_DEFAULT_MINUTES = 30
 
 _LOGGER = logging.getLogger(__name__)
 # One DEBUG line per distinct pushed frame, so a capture of an unknown frame
@@ -71,6 +81,9 @@ _PUSH_ONLY_FIELDS = (
     "kettle_keep_warm_remaining",
     "kettle_on_base",
     "kettle_base_frame",
+    "kettle_schedule_enabled",
+    "kettle_schedule_start",
+    "kettle_beep",
 )
 
 
@@ -204,8 +217,13 @@ class KettleManager:
         self, device_id: str, state: GoveeDeviceState, data: dict[str, Any], frames: list[bytes]
     ) -> KettleFrameReport:
         """Apply a push: mode, heating, keep warm and DIY slot, then temperatures."""
-        report = decode_kettle_frames(frames)
-        self._record_frames(device_id, frames)
+        device = self._coordinator.devices.get(device_id)
+        if device is not None and device.kettle_frame_layout == "h717a":
+            report = decode_h717a_frames(frames)
+            self.record_frames(device_id, frames)
+        else:
+            report = decode_kettle_frames(frames)
+            self._record_frames(device_id, frames)
         pushed = ["power_state"] if "onOff" in data else []
         if report.work_mode is not None:
             state.work_mode = report.work_mode
@@ -221,6 +239,10 @@ class KettleManager:
             state.kettle_keep_warm_remaining = report.keep_warm_remaining
         if report.slot_flags:
             state.kettle_diy_slot = _diy_slot(state.kettle_diy_slot, report.slot_flags)
+        if report.schedule is not None:
+            state.kettle_schedule_enabled, state.kettle_schedule_start = report.schedule
+        if report.beep is not None:
+            state.kettle_beep = report.beep
         if report.on_base is not None:
             state.kettle_on_base = report.on_base
         if report.base_frame is not None:
@@ -315,13 +337,13 @@ class KettleManager:
         target = to_kettle_unit(command.temperature, unit, self.reports_fahrenheit(device_id))
         device = self._coordinator.devices.get(device_id)
         if device is None or not device.decodes_kettle_frames:
-            # The H717A's mode after a direct target is not known (its poll
-            # reports workMode 1, outside its modes): leave the mode to the poll.
+            # A kettle whose frames are not decoded: its mode after a direct
+            # target is not known, so the mode is left to the poll.
             state.kettle_target_temperature = target
             self._protect(device_id, state, ["kettle_target_temperature"])
             return
-        # Setting the target directly puts the H7175 in workMode 6 (manual).
-        state.apply_optimistic_work_mode(KETTLE_MANUAL_WORK_MODE, 0)
+        # Setting the target directly selects manual (workMode 6; 1 on the H717A).
+        state.apply_optimistic_work_mode(manual_work_mode(device), 0)
         state.kettle_target_temperature = target
         state.kettle_mode_value = None
         self._protect(device_id, state, ["work_mode", "mode_value", "kettle_mode_value", "kettle_target_temperature"])
@@ -370,6 +392,39 @@ class KettleManager:
         else:
             await coordinator.async_read_device(device_id)
         await coordinator.async_request_status(device_id)
+
+    async def async_set_keep_warm(self, device_id: str, enabled: bool, minutes: int | None = None) -> bool:
+        """Switch keep warm, for ``minutes`` or its current duration (H717A, unconfirmed).
+
+        ``33 22 <on> <minutes u16>``, mirroring the ``aa 22`` status.
+        """
+        if minutes is None:
+            state = self._coordinator.get_state(device_id)
+            minutes = (state.kettle_keep_warm_minutes if state else None) or KETTLE_KEEP_WARM_DEFAULT_MINUTES
+        return await self._coordinator.async_send_kettle_frame(
+            device_id,
+            [WRITE_PREFIX, 0x22, int(enabled), minutes >> 8, minutes & 0xFF],
+            RangeCommand(range_instance="kettleKeepWarm", value=minutes if enabled else 0),
+        )
+
+    async def async_set_preset_temperature(self, device_id: str, work_mode: int, fahrenheit: int) -> bool:
+        """Set a preset mode's temperature in °F (H717A, unconfirmed).
+
+        ``33 05 <workMode> <°F>``, mirroring the ``aa 05`` status.
+        """
+        return await self._coordinator.async_send_kettle_frame(
+            device_id,
+            [WRITE_PREFIX, 0x05, work_mode, fahrenheit],
+            RangeCommand(range_instance=f"kettlePreset{work_mode}", value=fahrenheit),
+        )
+
+    async def async_set_beep(self, device_id: str, enabled: bool) -> bool:
+        """Switch Beep Alert (H717A, unconfirmed): ``33 1f 06 <on>``, mirroring ``aa 1f 06``."""
+        return await self._coordinator.async_send_kettle_frame(
+            device_id,
+            [WRITE_PREFIX, 0x1F, 0x06, int(enabled)],
+            ToggleCommand(toggle_instance="kettleBeep", enabled=enabled),
+        )
 
     def async_shutdown(self) -> None:
         """Cancel pending follow-ups (entry unload)."""

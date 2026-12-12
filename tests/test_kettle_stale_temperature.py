@@ -77,7 +77,9 @@ class TestFrames:
 
 
 class TestModel:
-    @pytest.mark.parametrize(("sku", "decoded"), [("H7175", True), ("h7175", True), ("H717A", False), ("H7170", True)])
+    @pytest.mark.parametrize(
+        ("sku", "decoded"), [("H7175", True), ("h7175", True), ("H717A", True), ("H7171", False), ("H7170", True)]
+    )
     def test_only_frame_kettles_are_decoded(self, sku, decoded):
         assert _device(sku).decodes_kettle_frames is decoded
 
@@ -202,7 +204,7 @@ class TestPush:
         assert state.power_state is False  # onOff still applies
 
     def test_other_kettles_are_unchanged(self):
-        coordinator = _coordinator(_device("H717A"))
+        coordinator = _coordinator(_device("H7171"))
         coordinator._states[DEVICE_ID] = _polled()
         coordinator._on_mqtt_state_update(DEVICE_ID, dict(H7175_MQTT))
         assert coordinator._states[DEVICE_ID].sensor_temperature == 91.0
@@ -225,7 +227,7 @@ class TestPoll:
         assert self._fresh(coordinator) == {DEVICE_ID}
 
     def test_other_kettles_keep_their_skip(self):
-        coordinator = _coordinator(_device("H717A"))
+        coordinator = _coordinator(_device("H7171"))
         coordinator._states[DEVICE_ID] = GoveeDeviceState.create_empty(DEVICE_ID)
         assert self._fresh(coordinator) == {DEVICE_ID}
 

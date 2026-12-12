@@ -428,10 +428,14 @@ class TestSetupEntry:
             ["GoveeAppliancePowerSwitchEntity", "GoveeAutoStopSwitchEntity", *extra]
         )
 
-    @pytest.mark.parametrize("appliance", [_kettle, _aroma_diffuser])
-    async def test_kettle_and_diffuser_get_a_power_switch(self, appliance):
+    @pytest.mark.parametrize(
+        ("appliance", "extra"),
+        # The H717A also gets keep warm and Beep Alert (frames, kettle/entities.py).
+        [(_kettle, ["GoveeKettleKeepWarmSwitch", "GoveeKettleBeepSwitch"]), (_aroma_diffuser, [])],
+    )
+    async def test_kettle_and_diffuser_get_a_power_switch(self, appliance, extra):
         added = await self._setup(appliance())
-        assert _names(added) == ["GoveeAppliancePowerSwitchEntity"]
+        assert _names(added) == ["GoveeAppliancePowerSwitchEntity", *extra]
 
     async def test_dreamview_device_gets_the_switch(self, mock_dreamview_device):
         added = await self._setup(mock_dreamview_device)

@@ -5702,6 +5702,27 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self.async_set_updated_data(self._states)
         return True
 
+    async def async_send_kettle_frame(self, device_id: str, data: list[int], command: DeviceCommand) -> bool:
+        """Send one kettle command frame over MQTT ptReal (kettle/manager.py builds it).
+
+        No optimistic state: the kettle's push shows whether it took. On
+        success the kettle is followed up (cloud read and status query), and
+        the send is in the diagnostics command history with the frame.
+        """
+        device = self._devices.get(device_id)
+        if device is None:
+            return False
+        packet = build_packet(data)
+        ok = await self._ble_manager.async_send_ble_packet(device_id, device.sku, encode_packet_base64(packet))
+        self._record_local_command(
+            device_id, device.sku, "mqtt", command, delivered=ok, detail=f"ptReal {packet.hex()}"
+        )
+        if not ok:
+            return False
+        self._record_transport_send(device_id, "mqtt")
+        self.kettles.schedule_followup(device_id)
+        return True
+
     async def async_send_fan_oscillation(self, device_id: str, enabled: bool) -> bool:
         """Send a Tower-Fan oscillation on/off frame over MQTT.
 

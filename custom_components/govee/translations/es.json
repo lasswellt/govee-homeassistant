@@ -166,6 +166,12 @@
       },
       "govee_music_sensitivity": {
         "name": "Sensibilidad del modo música"
+      },
+      "kettle_keep_warm_duration": {
+        "name": "Duración de mantener caliente"
+      },
+      "kettle_preset_temperature": {
+        "name": "Temperatura {mode}"
       }
     },
     "select": {
@@ -304,6 +310,12 @@
       },
       "ice_maker_precool": {
         "name": "Preenfriado"
+      },
+      "kettle_keep_warm_switch": {
+        "name": "Mantener caliente"
+      },
+      "kettle_beep": {
+        "name": "Aviso sonoro"
       }
     },
     "sensor": {
@@ -398,6 +410,9 @@
             "name": "Motivos de apagado"
           }
         }
+      },
+      "kettle_scheduled_start": {
+        "name": "Inicio programado"
       }
     },
     "binary_sensor": {
