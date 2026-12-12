@@ -316,6 +316,9 @@
       },
       "kettle_beep": {
         "name": "Aviso sonoro"
+      },
+      "kettle_power": {
+        "name": "Encendido"
       }
     },
     "sensor": {

@@ -403,6 +403,9 @@
       },
       "kettle_beep": {
         "name": "Beep alert"
+      },
+      "kettle_power": {
+        "name": "Power"
       }
     },
     "sensor": {

@@ -320,3 +320,34 @@ class TestPresetAvailability:
         number, coordinator = self._number(False)
         coordinator.device_reachable = MagicMock(return_value=False)
         assert number.available is False
+
+
+def test_the_kettle_power_switch_has_a_kettle_icon():
+    """A kettle with controls has its own "Power" key, so it gets a kettle icon instead of the generic switch."""
+    import json
+    from pathlib import Path
+
+    from custom_components.govee.switch import GoveeAppliancePowerSwitchEntity
+
+    root = Path(__file__).parents[1] / "custom_components" / "govee"
+    coordinator = _entity_coordinator(_polled())
+    switch = GoveeAppliancePowerSwitchEntity(coordinator, _device())
+    assert switch.translation_key == "kettle_power"
+    icons = json.loads((root / "icons.json").read_text())["entity"]["switch"]["kettle_power"]
+    assert icons == {"default": "mdi:kettle", "state": {"off": "mdi:kettle-off"}}
+    names = json.loads((root / "strings.json").read_text())["entity"]["switch"]["kettle_power"]
+    assert names == {"name": "Power"}
+    # Other appliances (and kettles without controls) keep the generic key.
+    bare = GoveeAppliancePowerSwitchEntity(coordinator, _device("H7171"))
+    bare_without = GoveeAppliancePowerSwitchEntity(
+        coordinator,
+        GoveeDevice.from_api_response(
+            {
+                **H717A_DEVICE,
+                "sku": "H7171",
+                "capabilities": [c for c in H717A_DEVICE["capabilities"] if c["instance"] == "powerSwitch"],
+            }
+        ),
+    )
+    assert bare.translation_key == "kettle_power"
+    assert bare_without.translation_key == "govee_appliance_power"

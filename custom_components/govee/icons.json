@@ -328,6 +328,12 @@
         "state": {
           "off": "mdi:volume-off"
         }
+      },
+      "kettle_power": {
+        "default": "mdi:kettle",
+        "state": {
+          "off": "mdi:kettle-off"
+        }
       }
     },
     "water_heater": {

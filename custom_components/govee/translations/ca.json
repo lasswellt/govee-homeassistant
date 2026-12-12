@@ -316,6 +316,9 @@
       },
       "kettle_beep": {
         "name": "Avís sonor"
+      },
+      "kettle_power": {
+        "name": "Alimentació"
       }
     },
     "sensor": {
