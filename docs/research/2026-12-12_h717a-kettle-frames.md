@@ -31,7 +31,8 @@ in `tests/test_kettle_h717a_frames.py` use the captured frames verbatim.
 | `aa 23 <on> <until u16> <unix u32>` | scheduled start: on, minutes until, start | `aa 23 01 00b2 6b1d5888` = 09:22 EST, 178 min ahead; cancelling sends `00` and keeps the time |
 | `aa 1f 06 <on>` | Beep Alert | off 06:21, on 06:40 |
 | `aa 1f 08 <on>` | unit the app shows: 01 °F, 00 °C | every temperature stays °F |
-| `aa 01 ..`, `aa 17 ..` | not decoded | |
+| `aa 17 00 <b3> <b4>` | base: `02 02` off, `00 00` on (as the H7175), pushed as it happens | lifted three times at 13:08 UTC |
+| `aa 01 ..` | not decoded | |
 
 Selecting or editing a mode sends the pair `aa 05 00 <wm>` + `aa 05 <wm> <°F>`
 with `setTem` = temperature × 100. The schedule takes only a start time; it uses

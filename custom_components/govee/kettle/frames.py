@@ -245,12 +245,14 @@ def decode_h717a_frames(frames: Iterable[bytes]) -> KettleFrameReport:
     ``aa 23 <on> <until u16> <t u32>``  scheduled start: on, minutes until it,
                                         start as a Unix time (kept when off)
     ``aa 1f 06 <on>``                   Beep Alert (app settings)
+    ``aa 17 00 <b3> <b4>``              base: ``02 02`` off, ``00 00`` on (as the
+                                        H7175; seen as it is lifted, unprompted)
     ==================================  ==========================================
 
     ``aa 1f 08 <1 = °F>`` is the unit the app shows; the kettle reports °F
     either way, so it is not decoded. Settings changed in the app arrive only
-    with the kettle's next full status. ``aa 17`` (base) is not decoded:
-    unconfirmed on this kettle.
+    with the kettle's next full status. The H7175's button bit in ``aa 17``
+    is not confirmed on this kettle and is not decoded.
     """
     work_mode: int | None = None
     current: float | None = None
@@ -262,6 +264,8 @@ def decode_h717a_frames(frames: Iterable[bytes]) -> KettleFrameReport:
     remaining: int | None = None
     schedule: tuple[bool, datetime] | None = None
     beep: bool | None = None
+    on_base: bool | None = None
+    base_frame: bytes | None = None
     for raw in frames:
         if not checksum_ok(raw) or raw[0] != STATUS_PREFIX:
             continue
@@ -278,6 +282,8 @@ def decode_h717a_frames(frames: Iterable[bytes]) -> KettleFrameReport:
             minutes, left = (raw[3] << 8) | raw[4], (raw[5] << 8) | raw[6]
             if left <= minutes:
                 keep_warm, keep_warm_frame, remaining = (sub == 0x01, minutes), bytes(raw), left
+        elif opcode == _OPCODE_BASE and sub == 0x00:
+            on_base, base_frame = raw[3] == 0x00 and raw[4] & 0x7F == 0x00, bytes(raw)
         elif opcode == _OPCODE_SETTING and sub == _SETTING_BEEP and raw[3] in (0x00, 0x01):
             beep = raw[3] == 0x01
         elif opcode == _OPCODE_SCHEDULE and sub in (0x00, 0x01):
@@ -297,4 +303,6 @@ def decode_h717a_frames(frames: Iterable[bytes]) -> KettleFrameReport:
         keep_warm_remaining=remaining,
         schedule=schedule,
         beep=beep,
+        on_base=on_base,
+        base_frame=base_frame,
     )

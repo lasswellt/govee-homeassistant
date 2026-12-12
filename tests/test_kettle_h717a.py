@@ -89,6 +89,7 @@ class TestPush:
         assert state.kettle_schedule_enabled is False
         assert state.kettle_schedule_start == datetime(2026, 12, 12, 10, 55, tzinfo=UTC)
         assert state.kettle_beep is True
+        assert state.kettle_on_base is True
 
     def test_water_temperature_unit_is_the_kettles(self, hass: HomeAssistant):
         """The water-temperature sensor now takes the kettle's declared unit (°F here), not the API option."""
@@ -151,8 +152,8 @@ class TestEntities:
             "GoveeKettleKeepWarmRemainingSensor",
             "GoveeKettleScheduledStartSensor",
         ]
-        # Keep warm is the switch (kettle_switches); no separate binary sensor.
-        assert kettle_binary_sensors(coordinator) == []
+        # Keep warm is the switch (kettle_switches); on base is confirmed (2026-12-12 13:08).
+        assert [type(e).__name__ for e in kettle_binary_sensors(coordinator)] == ["GoveeKettleOnBaseBinarySensor"]
         assert kettle_events(coordinator) == []
 
     def test_scheduled_start(self):

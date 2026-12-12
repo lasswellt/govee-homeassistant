@@ -103,3 +103,12 @@ class TestDecode:
         """Why the H717A needs its own decoder: ``aa 05 01 d3`` is not an H7175 slot page."""
         h7175 = decode_kettle_frames(_frames("aa0501d30000000000000000000000000000007d"))
         assert h7175.preset_temperatures != {1: {0: 211.0}}
+
+
+def test_on_base():
+    """2026-12-12 13:08: lifted three times; ``aa 17 00 02 02`` off the base, ``00 00`` back on (as the H7175)."""
+    off = decode_h717a_frames(_frames("aa170002020000000000000000000000000000bd"))
+    on = decode_h717a_frames(_frames("aa170000000000000000000000000000000000bd"))
+    assert (off.on_base, on.on_base) == (False, True)
+    assert off.base_frame == bytes.fromhex("aa170002020000000000000000000000000000bd")
+    assert off.button_down is None  # the H7175's button bit is not confirmed on the H717A

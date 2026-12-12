@@ -335,15 +335,13 @@ def kettle_sensors(coordinator: GoveeCoordinator) -> list[SensorEntity]:
 
 
 def kettle_binary_sensors(coordinator: GoveeCoordinator) -> list[BinarySensorEntity]:
-    """Keep warm and on-base of every H7175-layout kettle (the H717A has a keep-warm switch)."""
+    """Keep warm and on base of every decoded kettle (the H717A's keep warm is a switch)."""
     entities: list[BinarySensorEntity] = []
     for device in coordinator.devices.values():
         if device.decodes_kettle_frames and not device.is_group:
-            if device.kettle_frame_layout == "h717a":
-                continue  # its keep warm is a switch (kettle_switches)
-            entities.append(GoveeKettleKeepWarmBinarySensor(coordinator, device))
-            if device.kettle_frame_layout == "h7175":
-                entities.append(GoveeKettleOnBaseBinarySensor(coordinator, device))
+            if device.kettle_frame_layout != "h717a":  # the H717A's keep warm is a switch
+                entities.append(GoveeKettleKeepWarmBinarySensor(coordinator, device))
+            entities.append(GoveeKettleOnBaseBinarySensor(coordinator, device))
     return entities
 
 
