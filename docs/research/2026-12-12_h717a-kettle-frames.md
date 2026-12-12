@@ -32,11 +32,16 @@ in `tests/test_kettle_h717a_frames.py` use the captured frames verbatim.
 | `aa 1f 06 <on>` | Beep Alert | off 06:21, on 06:40 |
 | `aa 1f 08 <on>` | unit the app shows: 01 °F, 00 °C | every temperature stays °F |
 | `aa 17 00 <b3> <b4>` | base: `02 02` off, `00 00` on (as the H7175), pushed as it happens | lifted three times at 13:08 UTC |
-| `aa 01 ..` | not decoded | |
+| `aa 01 ..` | reply to a cloud power command (within 0.5 s of each one at 13:02 UTC); not decoded | |
 
 Selecting or editing a mode sends the pair `aa 05 00 <wm>` + `aa 05 <wm> <°F>`
 with `setTem` = temperature × 100. The schedule takes only a start time; it uses
 the current mode's temperature and the keep-warm setting.
+
+The kettle's own on button is not reported as such: pressing it on and off
+(13:12:19 and 13:12:33 UTC) sent only `aa 19 01` and `aa 19 00`, no `aa 17`
+button bit as on the H7175. So the H717A has no button event; Heating status
+shows the press.
 
 Water Ready Notification (app setting) is not on the kettle: toggling it, with
 Beep Alert off and on, changed no frame. Govee notifies the phone on
