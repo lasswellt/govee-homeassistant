@@ -5925,6 +5925,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 that is unavailable or failed to publish.
         """
         device = self._devices.get(device_id)
+        if device is not None and device.kettle_frame_layout == "h717a" and self._ble_manager.available:
+            # Selecting over the cloud also starts the H717A; its own frame does not.
+            frame = self.kettles.h717a_select_frame(device_id, command)
+            if frame is not None:
+                return await self.async_send_kettle_frames(device_id, [frame], command)
         if (
             isinstance(command, MusicModeCommand)
             and device is not None

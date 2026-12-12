@@ -49,6 +49,7 @@ from ..const import (
     KETTLE_FRAME_KINDS_MAX,
     resolve_fahrenheit_conversion,
 )
+from ..models.device import INSTANCE_SLIDER_TEMPERATURE
 from ..models import (
     GoveeDeviceState,
     PowerCommand,
@@ -421,6 +422,39 @@ class KettleManager:
             [[WRITE_PREFIX, 0x05, work_mode, fahrenheit]],
             RangeCommand(range_instance=f"kettlePreset{work_mode}", value=fahrenheit),
         )
+
+    def h717a_select_frame(self, device_id: str, command: Any) -> list[int] | None:
+        """The ``33 05 <workMode> <°F>`` frame that selects a mode on an H717A without starting it.
+
+        The cloud workMode and sliderTemperature commands also start the kettle
+        (seen 2026-12-12); this frame, the one a preset edit sends, only selects.
+        A Brew mode goes with its stored temperature; a target selects workMode
+        1 (manual) at that temperature. None, leaving the cloud API to carry the
+        command, for any other command or a temperature not yet reported.
+        """
+        state = self._coordinator.get_state(device_id)
+        device = self._coordinator.devices.get(device_id)
+        if state is None or device is None:
+            return None
+        if isinstance(command, TemperatureSettingCommand):
+            if command.setting_instance != INSTANCE_SLIDER_TEMPERATURE:
+                return None
+            from_unit = (
+                UnitOfTemperature.FAHRENHEIT if command.unit.lower() == "fahrenheit" else UnitOfTemperature.CELSIUS
+            )
+            work_mode, fahrenheit = manual_work_mode(device), to_kettle_unit(command.temperature, from_unit, True)
+        elif isinstance(command, WorkModeCommand):
+            work_mode = command.work_mode
+            stored = state.kettle_preset_temperatures.get(work_mode, {}).get(0)
+            if stored is None:
+                return None
+            fahrenheit = stored
+        else:
+            return None
+        value = int(round(fahrenheit))
+        if not 0 < value <= 0xFF:
+            return None
+        return [WRITE_PREFIX, 0x05, work_mode, value]
 
     async def async_set_beep(self, device_id: str, enabled: bool) -> bool:
         """Switch Beep Alert (H717A, confirmed on hardware): ``33 1f 06 <on>``, mirroring ``aa 1f 06``."""

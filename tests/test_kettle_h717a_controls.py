@@ -227,3 +227,76 @@ async def test_a_preset_edit_sends_nothing_after_it(hass: HomeAssistant):
     await hass.async_block_till_done()
     coordinator.async_control_device.assert_not_awaited()
     assert coordinator._states[H717A_DEVICE_ID].work_mode == 4
+
+
+class TestSelectWithoutStarting:
+    """Mode and target changes go out as ``33 05 <wm> <°F>``: the cloud command also starts the kettle.
+
+    2026-12-12: the cloud workMode command started an off kettle (12:13:09),
+    the preset frame selected without starting (12:13:02).
+    """
+
+    def _coordinator(self, hass: HomeAssistant, *, mqtt: bool = True):
+        coordinator = _coordinator(hass)
+        coordinator._ble_manager = MagicMock(available=mqtt, async_send_ble_packet=AsyncMock(return_value=True))
+        coordinator.kettles.schedule_followup = MagicMock()
+        state = coordinator._states[H717A_DEVICE_ID]
+        state.kettle_preset_temperatures = {1: {0: 190.0}, 2: {0: 212.0}, 3: {0: 180.0}, 4: {0: 195.0}}
+        return coordinator
+
+    def _sent(self, coordinator) -> list[str]:
+        return coordinator._ble_manager.async_send_ble_packet.await_args.args[2]
+
+    async def test_a_brew_mode_with_its_temperature(self, hass: HomeAssistant):
+        from custom_components.govee.models import WorkModeCommand
+
+        coordinator = self._coordinator(hass)
+        assert await coordinator.async_control_device(H717A_DEVICE_ID, WorkModeCommand(work_mode=3, mode_value=0))
+        assert self._sent(coordinator) == [_frame(0x33, 0x05, 0x03, 0xB4)]
+        coordinator._api_client.control_device.assert_not_awaited()
+
+    @pytest.mark.parametrize(("temperature", "unit"), [(190, "Fahrenheit"), (88, "Celsius")])
+    async def test_a_target_selects_mode_1(self, hass: HomeAssistant, temperature, unit):
+        from custom_components.govee.models import TemperatureSettingCommand
+        from custom_components.govee.models.device import INSTANCE_SLIDER_TEMPERATURE
+
+        coordinator = self._coordinator(hass)
+        command = TemperatureSettingCommand(
+            temperature=temperature, unit=unit, auto_stop=None, setting_instance=INSTANCE_SLIDER_TEMPERATURE
+        )
+        assert await coordinator.async_control_device(H717A_DEVICE_ID, command)
+        assert self._sent(coordinator) == [_frame(0x33, 0x05, 0x01, 0xBE)]  # 88 °C = 190.4 °F
+        coordinator._api_client.control_device.assert_not_awaited()
+
+    async def test_manual_uses_its_stored_temperature(self, hass: HomeAssistant):
+        from custom_components.govee.models import WorkModeCommand
+
+        coordinator = self._coordinator(hass)
+        await coordinator.async_control_device(H717A_DEVICE_ID, WorkModeCommand(work_mode=1, mode_value=0))
+        assert self._sent(coordinator) == [_frame(0x33, 0x05, 0x01, 0xBE)]
+
+    async def test_unknown_preset_temperature_falls_back_to_the_cloud(self, hass: HomeAssistant):
+        from custom_components.govee.models import WorkModeCommand
+
+        coordinator = self._coordinator(hass)
+        await coordinator.async_control_device(H717A_DEVICE_ID, WorkModeCommand(work_mode=5, mode_value=0))
+        coordinator._ble_manager.async_send_ble_packet.assert_not_awaited()
+        coordinator._api_client.control_device.assert_awaited_once()
+        coordinator.kettles.async_shutdown()
+
+    async def test_without_aws_iot_the_cloud_carries_it(self, hass: HomeAssistant):
+        from custom_components.govee.models import WorkModeCommand
+
+        coordinator = self._coordinator(hass, mqtt=False)
+        await coordinator.async_control_device(H717A_DEVICE_ID, WorkModeCommand(work_mode=3, mode_value=0))
+        coordinator._ble_manager.async_send_ble_packet.assert_not_awaited()
+        coordinator._api_client.control_device.assert_awaited_once()
+        coordinator.kettles.async_shutdown()
+
+    async def test_power_still_goes_to_the_cloud(self, hass: HomeAssistant):
+        from custom_components.govee.models import PowerCommand
+
+        coordinator = self._coordinator(hass)
+        await coordinator.async_control_device(H717A_DEVICE_ID, PowerCommand(power_on=True))
+        coordinator._ble_manager.async_send_ble_packet.assert_not_awaited()
+        coordinator.kettles.async_shutdown()
