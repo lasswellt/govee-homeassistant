@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="192" viewBox="0 0 480 192" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<rect x="0.5" y="0.5" width="479" height="191" rx="12" fill="#161b22" stroke="#30363d"/>
+<text x="20" y="34" font-size="11" fill="#8b949e" font-weight="600" text-anchor="start" letter-spacing="1.5">ACTIVE INSTALLS</text>
+<text x="20" y="88" font-size="46" fill="#41BDF5" font-weight="700" text-anchor="start">7.9k</text>
+<text x="24" y="116" font-size="12" fill="#3fb950" font-weight="600" text-anchor="start">▲ +239 / 7d</text>
+<defs><linearGradient id="ig" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#41BDF5" stop-opacity="0.45"/><stop offset="1" stop-color="#41BDF5" stop-opacity="0"/></linearGradient></defs>
+<path d="M190,162 L190.0,162.0 L196.9,158.7 L203.8,156.3 L210.8,154.0 L217.7,150.9 L224.6,145.2 L231.5,140.3 L238.5,135.8 L245.4,131.6 L252.3,128.2 L259.2,125.2 L266.2,121.8 L273.1,118.6 L280.0,114.5 L286.9,112.0 L293.8,110.8 L300.8,108.1 L307.7,107.3 L314.6,105.6 L321.5,104.2 L328.5,100.6 L335.4,97.4 L342.3,95.1 L349.2,91.3 L356.2,89.9 L363.1,86.8 L370.0,84.0 L376.9,81.6 L383.8,78.7 L390.8,74.1 L397.7,71.3 L404.6,67.5 L411.5,64.1 L418.5,60.9 L425.4,57.4 L432.3,53.3 L439.2,49.5 L446.2,45.6 L453.1,43.5 L460.0,40.0 L460.0,162 Z" fill="url(#ig)"/>
+<polyline points="190.0,162.0 196.9,158.7 203.8,156.3 210.8,154.0 217.7,150.9 224.6,145.2 231.5,140.3 238.5,135.8 245.4,131.6 252.3,128.2 259.2,125.2 266.2,121.8 273.1,118.6 280.0,114.5 286.9,112.0 293.8,110.8 300.8,108.1 307.7,107.3 314.6,105.6 321.5,104.2 328.5,100.6 335.4,97.4 342.3,95.1 349.2,91.3 356.2,89.9 363.1,86.8 370.0,84.0 376.9,81.6 383.8,78.7 390.8,74.1 397.7,71.3 404.6,67.5 411.5,64.1 418.5,60.9 425.4,57.4 432.3,53.3 439.2,49.5 446.2,45.6 453.1,43.5 460.0,40.0" fill="none" stroke="#41BDF5" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="460.0" cy="40.0" r="3.5" fill="#41BDF5"/>
+<text x="20" y="178" font-size="10.5" fill="#8b949e" font-weight="400" text-anchor="start">HA analytics · of 12k domain total</text>
+<text x="460" y="178" font-size="10.5" fill="#8b949e" font-weight="400" text-anchor="end">updated 2026-12-12 06:40 UTC</text>
+</svg>

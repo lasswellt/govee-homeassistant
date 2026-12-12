@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="192" viewBox="0 0 480 192" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<rect x="0.5" y="0.5" width="479" height="191" rx="12" fill="#161b22" stroke="#30363d"/>
+<text x="20" y="34" font-size="11" fill="#8b949e" font-weight="600" text-anchor="start" letter-spacing="1.5">GOVEE API</text>
+<rect x="20" y="44" width="111" height="22" rx="11" fill="#3fb950" fill-opacity="0.16" stroke="#3fb950" stroke-opacity="0.5"/>
+<circle cx="33" cy="55" r="4" fill="#3fb950"/>
+<text x="43" y="59" font-size="12" fill="#3fb950" font-weight="700" text-anchor="start">OPERATIONAL</text>
+<text x="460" y="40" font-size="26" fill="#e6edf3" font-weight="700" text-anchor="end">99.8%</text>
+<text x="460" y="58" font-size="10.5" fill="#8b949e" font-weight="400" text-anchor="end">uptime / 45d</text>
+<rect x="20.0" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="29.8" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="39.7" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="49.5" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="59.4" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="69.2" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="79.1" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="88.9" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="98.8" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="108.6" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="118.4" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="128.3" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="138.1" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="148.0" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="157.8" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="167.7" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="177.5" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="187.4" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="197.2" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="207.0" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="216.9" y="80" width="6.8" height="24" rx="2" fill="#d29922"/>
+<rect x="226.7" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="236.6" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="246.4" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="256.3" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="266.1" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="276.0" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="285.8" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="295.6" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="305.5" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="315.3" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="325.2" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="335.0" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="344.9" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="354.7" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="364.6" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="374.4" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="384.2" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="394.1" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="403.9" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="413.8" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="423.6" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="433.5" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="443.3" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<rect x="453.2" y="80" width="6.8" height="24" rx="2" fill="#3fb950"/>
+<text x="20" y="130" font-size="10" fill="#8b949e" font-weight="600" text-anchor="start" letter-spacing="1.2">RESPONSE TIME</text>
+<text x="460" y="130" font-size="10.5" fill="#8b949e" font-weight="400" text-anchor="end">avg 415 ms · last 72 checks</text>
+<defs><linearGradient id="lg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#d29922" stop-opacity="0.35"/><stop offset="1" stop-color="#d29922" stop-opacity="0"/></linearGradient></defs>
+<path d="M20,170 L20.0,167.2 L26.2,169.4 L32.4,168.0 L38.6,167.5 L44.8,164.4 L51.0,164.5 L57.2,165.4 L63.4,165.9 L69.6,153.6 L75.8,142.0 L82.0,167.0 L88.2,167.0 L94.4,168.8 L100.6,165.0 L106.8,165.2 L113.0,168.6 L119.2,166.0 L125.4,169.8 L131.5,169.2 L137.7,166.1 L143.9,166.6 L150.1,167.6 L156.3,169.1 L162.5,166.1 L168.7,165.8 L174.9,165.4 L181.1,164.0 L187.3,164.0 L193.5,162.2 L199.7,165.9 L205.9,162.0 L212.1,151.8 L218.3,155.2 L224.5,153.2 L230.7,163.9 L236.9,168.4 L243.1,166.4 L249.3,168.7 L255.5,165.7 L261.7,170.0 L267.9,166.8 L274.1,168.2 L280.3,168.1 L286.5,167.3 L292.7,166.3 L298.9,168.1 L305.1,165.9 L311.3,167.1 L317.5,165.0 L323.7,165.7 L329.9,163.8 L336.1,164.2 L342.3,164.0 L348.5,163.4 L354.6,159.2 L360.8,159.3 L367.0,152.3 L373.2,147.0 L379.4,165.1 L385.6,166.0 L391.8,167.9 L398.0,165.7 L404.2,166.3 L410.4,169.7 L416.6,169.4 L422.8,169.7 L429.0,166.5 L435.2,165.6 L441.4,168.0 L447.6,165.5 L453.8,169.3 L460.0,166.3 L460.0,170 Z" fill="url(#lg)"/>
+<polyline points="20.0,167.2 26.2,169.4 32.4,168.0 38.6,167.5 44.8,164.4 51.0,164.5 57.2,165.4 63.4,165.9 69.6,153.6 75.8,142.0 82.0,167.0 88.2,167.0 94.4,168.8 100.6,165.0 106.8,165.2 113.0,168.6 119.2,166.0 125.4,169.8 131.5,169.2 137.7,166.1 143.9,166.6 150.1,167.6 156.3,169.1 162.5,166.1 168.7,165.8 174.9,165.4 181.1,164.0 187.3,164.0 193.5,162.2 199.7,165.9 205.9,162.0 212.1,151.8 218.3,155.2 224.5,153.2 230.7,163.9 236.9,168.4 243.1,166.4 249.3,168.7 255.5,165.7 261.7,170.0 267.9,166.8 274.1,168.2 280.3,168.1 286.5,167.3 292.7,166.3 298.9,168.1 305.1,165.9 311.3,167.1 317.5,165.0 323.7,165.7 329.9,163.8 336.1,164.2 342.3,164.0 348.5,163.4 354.6,159.2 360.8,159.3 367.0,152.3 373.2,147.0 379.4,165.1 385.6,166.0 391.8,167.9 398.0,165.7 404.2,166.3 410.4,169.7 416.6,169.4 422.8,169.7 429.0,166.5 435.2,165.6 441.4,168.0 447.6,165.5 453.8,169.3 460.0,166.3" fill="none" stroke="#d29922" stroke-width="1.8" stroke-linejoin="round"/>
+<circle cx="460.0" cy="166.3" r="3" fill="#d29922"/>
+<text x="20" y="180" font-size="10.5" fill="#8b949e" font-weight="400" text-anchor="start">openapi + app2 · hourly</text>
+<text x="460" y="180" font-size="10.5" fill="#8b949e" font-weight="400" text-anchor="end">updated 2026-12-12 13:22 UTC</text>
+</svg>
