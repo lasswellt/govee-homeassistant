@@ -17,8 +17,9 @@ yield to the request budget. The cloud can answer with values older than a
 push or a command: a field a push or command set keeps that value through
 cloud reads until the cloud agrees or KETTLE_PROTECT_SECONDS pass.
 
-Pushes, follow-up reads and poll forcing are for kettles in
-``KETTLE_FRAME_SKUS`` only. Command protection and :meth:`merge_poll` also
+Push decoding, follow-up reads and poll forcing are for kettles in
+``KETTLE_FRAME_SKUS`` only; other kettles' pushes are only recorded
+(:meth:`KettleManager.record_frames`). Command protection and :meth:`merge_poll` also
 serve the other kettles with cloud controls (``has_kettle_controls``, the
 H717A), whose pushes are not decoded.
 """
@@ -408,7 +409,16 @@ class KettleManager:
     # Diagnostics
     # ------------------------------------------------------------------ #
 
-    def _record_frames(self, device_id: str, frames: list[bytes]) -> None:
+    def record_frames(self, device_id: str, frames: list[bytes]) -> None:
+        """Record a push of a kettle whose frames are not decoded (H717A), for diagnostics.
+
+        Nothing is decoded or applied; the frames land in :meth:`recent_frames`
+        and the capture log, so app changes can be mapped to frames. Kinds are
+        the first three bytes: ``aa 05 01`` is not a slot page on these kettles.
+        """
+        self._record_frames(device_id, frames, slot_pages=False)
+
+    def _record_frames(self, device_id: str, frames: list[bytes], *, slot_pages: bool = True) -> None:
         """Keep the last few distinct status frames of each kind, and every command echo."""
         by_kind = self._frames.setdefault(device_id, {})
         commands = self._command_frames.setdefault(device_id, deque(maxlen=KETTLE_FRAME_HISTORY))
@@ -419,7 +429,7 @@ class KettleManager:
                 _CAPTURE.debug("%s %s command %s", device_id, now, frame.hex())
                 continue
             # The custom-slot pages (aa 05 01 <page>) are told apart by page.
-            kind = bytes(frame[:4]) if frame[:3] == b"\xaa\x05\x01" else bytes(frame[:3])
+            kind = bytes(frame[:4]) if slot_pages and frame[:3] == b"\xaa\x05\x01" else bytes(frame[:3])
             if kind not in by_kind and len(by_kind) >= KETTLE_FRAME_KINDS_MAX:
                 continue
             history = by_kind.setdefault(kind, deque(maxlen=KETTLE_FRAME_HISTORY_PER_KIND))

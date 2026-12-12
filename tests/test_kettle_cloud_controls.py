@@ -10,6 +10,7 @@ follow-up reads and the H7175's "manual" mode (workMode 6) stay with
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -20,6 +21,7 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.govee.const import SUFFIX_KETTLE, SUFFIX_KETTLE_BREW_MODE
 from custom_components.govee.coordinator import GoveeCoordinator
+from custom_components.govee.diagnostics import _device_diag
 from custom_components.govee.kettle.entities import (
     GoveeKettleBrewModeSelect,
     kettle_binary_sensors,
@@ -223,6 +225,69 @@ class TestCoordinator:
         assert state.work_mode == 1
         assert state.kettle_preset_temperatures == {}
         assert state.kettle_heating_status is None
+
+
+def _frame(hex19: str) -> str:
+    """A status or command frame with its XOR checksum appended."""
+    body = bytes.fromhex(hex19)
+    checksum = 0
+    for byte in body:
+        checksum ^= byte
+    return (body + bytes([checksum])).hex()
+
+
+# M1 changed from 212 to 208 °F, and a keep-warm echo, as they might arrive
+# after a change in the Govee app; recorded, never decoded.
+M1_208 = _frame("aa0502d0" + "00" * 15)
+ECHO = _frame("3a2201001e1e" + "00" * 13)
+
+
+def _push(coordinator: GoveeCoordinator, frames: list[str]) -> None:
+    coordinator._on_mqtt_state_update(H717A_DEVICE_ID, {**H717A_MQTT, "_op_frames": frames})
+
+
+class TestCapture:
+    """The H717A's frames are recorded (diagnostics and capture log) so app changes can be mapped."""
+
+    def test_every_frame_of_a_push_is_recorded(self, hass: HomeAssistant):
+        coordinator = _coordinator(hass)
+        _push(coordinator, H717A_MQTT["_op_frames"])
+        recent = [entry["frame"] for entry in coordinator.kettles.recent_frames(H717A_DEVICE_ID)]
+        assert sorted(recent) == sorted(H717A_MQTT["_op_frames"])
+
+    def test_a_changed_set_point_is_kept_beside_the_old_one(self, hass: HomeAssistant):
+        coordinator = _coordinator(hass)
+        _push(coordinator, H717A_MQTT["_op_frames"])
+        _push(coordinator, [*H717A_MQTT["_op_frames"], M1_208, ECHO])
+        recent = [entry["frame"] for entry in coordinator.kettles.recent_frames(H717A_DEVICE_ID)]
+        assert "aa0502d400000000000000000000000000000079" in recent
+        assert M1_208 in recent
+        assert ECHO in recent
+        # Unchanged frames are not repeated.
+        assert len(recent) == len(H717A_MQTT["_op_frames"]) + 2
+
+    def test_mode_1_target_changes_stay_one_kind(self, hass: HomeAssistant):
+        """``aa 05 01`` is a set point here, not an H7175 slot page: its value must not open a new kind."""
+        coordinator = _coordinator(hass)
+        for temperature in range(0xA0, 0xA0 + 40):
+            _push(coordinator, [_frame(f"aa0501{temperature:02x}" + "00" * 15)])
+        _push(coordinator, [H717A_MQTT["_op_frames"][-1]])
+        recent = [entry["frame"] for entry in coordinator.kettles.recent_frames(H717A_DEVICE_ID)]
+        assert H717A_MQTT["_op_frames"][-1] in recent
+
+    def test_capture_log(self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture):
+        coordinator = _coordinator(hass)
+        with caplog.at_level(logging.DEBUG, logger="custom_components.govee.kettle.capture"):
+            _push(coordinator, [M1_208, ECHO])
+        logged = " ".join(r.getMessage() for r in caplog.records if r.name.endswith("kettle.capture"))
+        assert f"status {M1_208}" in logged
+        assert f"command {ECHO}" in logged
+
+    def test_in_diagnostics(self, hass: HomeAssistant):
+        coordinator = _coordinator(hass)
+        _push(coordinator, [M1_208])
+        diag = _device_diag(coordinator, H717A_DEVICE_ID, _device(), {}, {})
+        assert [entry["frame"] for entry in diag["recent_frames"]] == [M1_208]
 
 
 @pytest.fixture

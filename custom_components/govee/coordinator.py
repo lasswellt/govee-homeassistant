@@ -4338,6 +4338,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # heating status and keep warm in frames.
         if device is not None and device.decodes_kettle_frames:
             self.kettles.on_push(device_id, state, state_data, self._op_frames_from(state_data))
+        elif device is not None and device.is_kettle:
+            # Other kettles (H717A): frames recorded for diagnostics, not decoded.
+            self.kettles.record_frames(device_id, self._op_frames_from(state_data))
         # H8120 ice makers carry their run state in ``sta.stc`` (#329).
         if device is not None and device.decodes_ice_maker_status:
             state.update_ice_maker_from_status(state_data.get("sta"))
