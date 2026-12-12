@@ -58,15 +58,13 @@ from ..models import (
     WorkModeCommand,
 )
 from .frames import COMMAND_PREFIX, WRITE_PREFIX, KettleFrameReport, decode_h717a_frames, decode_kettle_frames
-from .modes import kettle_modes, manual_command, manual_work_mode, to_kettle_unit
+from .modes import kettle_modes, manual_work_mode, to_kettle_unit
 
 if TYPE_CHECKING:
     from ..coordinator import GoveeCoordinator
 
 # Keep-warm duration sent when the kettle has not reported one (the app's default).
 KETTLE_KEEP_WARM_DEFAULT_MINUTES = 30
-# How long after a preset edit the kettle's switch to that preset is undone.
-KETTLE_PRESET_RESTORE_SECONDS = 15
 
 _LOGGER = logging.getLogger(__name__)
 # One DEBUG line per distinct pushed frame, so a capture of an unknown frame
@@ -138,8 +136,6 @@ class KettleManager:
         self._protected: dict[str, dict[str, tuple[Any, float]]] = {}
         # Per kettle: the pending follow-up read and its generation.
         self._followups: dict[str, Callable[[], None]] = {}
-        # H717A preset edits awaiting the mode switch they cause: (edited, previous, monotonic at).
-        self._mode_restores: dict[str, tuple[int, int, float]] = {}
         self._followup_generation: dict[str, int] = {}
 
     # ------------------------------------------------------------------ #
@@ -235,7 +231,6 @@ class KettleManager:
             state.kettle_mode_value = report.mode_value
             pushed += ["work_mode", "mode_value", "kettle_mode_value"]
             self._check_work_mode(device_id, report.work_mode)
-            self._restore_mode(device_id, report.work_mode)
         if report.heating_seen:
             state.kettle_heating_status = report.heating_status
         if report.keep_warm is not None:
@@ -415,59 +410,17 @@ class KettleManager:
     async def async_set_preset_temperature(self, device_id: str, work_mode: int, fahrenheit: int) -> bool:
         """Set a preset mode's temperature in °F (H717A): ``33 05 <workMode> <°F>``.
 
-        Confirmed on hardware (2026-12-12), and the kettle then selects that
-        preset. To only change the temperature, the mode it was in is restored
-        once the kettle reports the switch (:meth:`_restore_mode`): a re-select
-        in the same message comes too early, the kettle switches after both.
+        Confirmed on hardware (2026-12-12). The kettle also selects that preset,
+        as the Govee app's edit does, so the entity allows it only while the
+        kettle is off (while on, the kettle would start heating). Nothing is
+        sent after it: switching back with the cloud workMode command turned
+        the kettle on.
         """
-        state = self._coordinator.get_state(device_id)
-        current = state.work_mode if state is not None else None
-        ok = await self._coordinator.async_send_kettle_frames(
+        return await self._coordinator.async_send_kettle_frames(
             device_id,
             [[WRITE_PREFIX, 0x05, work_mode, fahrenheit]],
             RangeCommand(range_instance=f"kettlePreset{work_mode}", value=fahrenheit),
         )
-        if ok and current is not None and current != work_mode:
-            self._mode_restores[device_id] = (work_mode, current, time.monotonic())
-        return ok
-
-    def _restore_mode(self, device_id: str, work_mode: int) -> None:
-        """Undo the switch to an edited preset, once, when the kettle reports it.
-
-        Any other mode change, or KETTLE_PRESET_RESTORE_SECONDS passing, drops
-        the restore: the mode was chosen on purpose.
-        """
-        pending = self._mode_restores.get(device_id)
-        if pending is None:
-            return
-        edited, previous, at = pending
-        if time.monotonic() - at > KETTLE_PRESET_RESTORE_SECONDS:
-            del self._mode_restores[device_id]
-        elif work_mode == edited:
-            del self._mode_restores[device_id]
-            self._coordinator.hass.async_create_task(self._async_select(device_id, previous))
-        elif work_mode != previous:
-            del self._mode_restores[device_id]
-
-    async def _async_select(self, device_id: str, work_mode: int) -> None:
-        """Select ``work_mode`` over the cloud API, as the Brew mode select does.
-
-        The H717A's "manual" (workMode 1) is no workMode option: its stored
-        temperature is set again, which selects it, as the water heater does.
-        """
-        device = self._coordinator.devices.get(device_id)
-        state = self._coordinator.get_state(device_id)
-        if device is None or state is None:
-            return
-        command: TemperatureSettingCommand | WorkModeCommand = WorkModeCommand(work_mode=work_mode, mode_value=0)
-        if work_mode == manual_work_mode(device):
-            target = state.kettle_preset_temperatures.get(work_mode, {}).get(0)
-            if target is None:
-                return
-            fahrenheit = self.reports_fahrenheit(device_id)
-            command = manual_command(to_kettle_unit(target, UnitOfTemperature.FAHRENHEIT, fahrenheit), fahrenheit)
-        _LOGGER.debug("Restoring workMode %s on %s after a preset edit", work_mode, device_id)
-        await self._coordinator.async_control_device(device_id, command)
 
     async def async_set_beep(self, device_id: str, enabled: bool) -> bool:
         """Switch Beep Alert (H717A, confirmed on hardware): ``33 1f 06 <on>``, mirroring ``aa 1f 06``."""

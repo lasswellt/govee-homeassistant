@@ -453,7 +453,8 @@ class GoveeKettleKeepWarmDurationNumber(_KettleControl, NumberEntity):
 class GoveeKettlePresetNumber(_KettleControl, NumberEntity):
     """One preset mode's temperature (Black Tea/Boil, Green Tea, ...), in °F as the kettle keeps it.
 
-    Changing it leaves the kettle in the mode it was in (kettle/manager.py).
+    As in the Govee app it can be changed only while the kettle is off, and the
+    kettle then selects that preset: the last one changed is the current mode.
     """
 
     _attr_translation_key = "kettle_preset_temperature"
@@ -479,7 +480,10 @@ class GoveeKettlePresetNumber(_KettleControl, NumberEntity):
         return state.kettle_preset_temperatures.get(self._work_mode, {}).get(0) if state else None
 
     async def async_set_native_value(self, value: float) -> None:
-        """Set the preset's temperature."""
+        """Set the preset's temperature; only while the kettle is off, as in the Govee app."""
+        state = self.device_state
+        if state is not None and state.power_state:
+            raise self._error("kettle_preset_while_on")
         if not await self.coordinator.kettles.async_set_preset_temperature(
             self._device_id, self._work_mode, round(value)
         ):

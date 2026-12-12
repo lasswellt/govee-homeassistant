@@ -54,10 +54,13 @@ over AWS IoT ptReal:
 | Re-select a mode | `33 05 00 <wm>` | acknowledged (`33 05 00 00`) but too early in the same message as a preset write: the kettle switches to the edited preset after both. Not used. |
 | Beep Alert | `33 1f 06 <on>` | confirmed: off, and the app's setting followed |
 
-After a preset write the integration waits for the kettle to report the
-switch (`aa 05 00 <edited>`, within 15 s) and then restores the earlier mode
-with the cloud workMode command (mode 1: its temperature set again). The
-kettle is in the edited preset for a moment and may start heating meanwhile.
+A preset write also selects that preset, as the Govee app's edit does (the
+last preset edited is the current mode). While the kettle is on it then heats
+to it; while off it stays off (12:13:02). So, like the app, the integration
+allows a preset change only while the kettle is off, and sends nothing after
+it: a switch back with the cloud workMode command (tried in bc6724f) started
+the kettle (12:13:09: `aa 01 ..` start frame, `3a 05 02 d3` echo, then
+`aa 19 01`). The cloud workMode command selects **and starts** the H717A.
 
 These controls show only what the kettle reports back, so a frame it refuses
 leaves them unchanged. Each sent message is in the diagnostics command history

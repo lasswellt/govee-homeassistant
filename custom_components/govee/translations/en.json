@@ -850,6 +850,9 @@
     },
     "kettle_keep_warm_off": {
       "message": "{device} keeps warm for a set time only while keep warm is on. Turn keep warm on first."
+    },
+    "kettle_preset_while_on": {
+      "message": "Turn {device} off to change a preset's temperature. The kettle selects the preset it is given, so while it is on it would start heating."
     }
   },
   "issues": {
