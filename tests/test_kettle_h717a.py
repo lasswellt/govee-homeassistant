@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import base64
 import json
+
+import pytest
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
@@ -156,6 +158,7 @@ class TestEntities:
         assert [type(e).__name__ for e in kettle_binary_sensors(coordinator)] == [
             "GoveeKettleOnBaseBinarySensor",
             "GoveeKettleNoWaterBinarySensor",
+            "GoveeKettleFaultBinarySensor",
         ]
         assert kettle_events(coordinator) == []
 
@@ -190,3 +193,43 @@ async def test_no_water_from_the_dry_boil_push(hass: HomeAssistant):
     assert sensor.translation_key == "kettle_no_water"
     coordinator._on_mqtt_state_update(H717A_DEVICE_ID, {"_op_frames": ["aa170002020000000000000000000000000000bd"]})
     assert (state.kettle_on_base, state.kettle_no_water) == (False, False)
+
+
+class TestFault:
+    """``sta.temp_ctrlerr``: 0 in every capture. The manual's only fault codes are E1/E2 on the screen
+    ("unplug the kettle, contact Customer Support"); a non-zero value is taken as a fault, shown raw."""
+
+    def _sensor(self, coordinator):
+        from custom_components.govee.kettle.entities import GoveeKettleFaultBinarySensor, kettle_binary_sensors
+
+        return next(e for e in kettle_binary_sensors(coordinator) if isinstance(e, GoveeKettleFaultBinarySensor))
+
+    async def test_zero_is_no_fault(self, hass: HomeAssistant):
+        coordinator = _coordinator(hass)
+        sensor = self._sensor(coordinator)
+        assert sensor.is_on is None  # unknown until reported
+        _push(coordinator, [], onOff=0, sta={"setTem": 21100, "temp_ctrlerr": 0})
+        assert coordinator._states[H717A_DEVICE_ID].kettle_fault_code == 0
+        assert sensor.is_on is False
+        assert sensor.extra_state_attributes == {"code": 0}
+        assert (sensor.device_class, sensor.translation_key) == ("problem", "kettle_fault")
+
+    async def test_non_zero_is_a_fault_even_before_the_unit_is_known(self, hass: HomeAssistant):
+        coordinator = _coordinator(hass)
+        coordinator.kettles.unit_known = MagicMock(return_value=False)
+        _push(coordinator, [], sta={"setTem": 21100, "temp_ctrlerr": 2})
+        sensor = self._sensor(coordinator)
+        assert sensor.is_on is True
+        assert sensor.extra_state_attributes == {"code": 2}
+
+    @pytest.mark.parametrize("sta", [{"setTem": 21100}, {"temp_ctrlerr": "x"}, {"temp_ctrlerr": True}, None])
+    async def test_absent_or_odd_values_change_nothing(self, hass: HomeAssistant, sta):
+        coordinator = _coordinator(hass)
+        _push(coordinator, [], sta={"temp_ctrlerr": 1})
+        _push(coordinator, [], sta=sta)
+        assert coordinator._states[H717A_DEVICE_ID].kettle_fault_code == 1
+
+    async def test_a_poll_keeps_it(self, hass: HomeAssistant):
+        from custom_components.govee.kettle.manager import _PUSH_ONLY_FIELDS
+
+        assert "kettle_fault_code" in _PUSH_ONLY_FIELDS

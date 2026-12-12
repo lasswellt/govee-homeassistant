@@ -282,6 +282,9 @@ class GoveeDeviceState:
     kettle_base_frame: str | None = None
     # H717A: boil-dry stop (aa 17 00 01 01), until the kettle is lifted.
     kettle_no_water: bool | None = None
+    # H717A ``sta.temp_ctrlerr``: 0 normally; a non-zero value is taken as the
+    # fault the screen shows as E1/E2 (manual: unplug, contact support).
+    kettle_fault_code: int | None = None
     # H717A scheduled start (aa 23): whether one is set, and its start (kept
     # after it is cleared, as the kettle reports it).
     kettle_schedule_enabled: bool | None = None

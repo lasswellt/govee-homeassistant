@@ -30,6 +30,7 @@ from ..const import (
     SUFFIX_KETTLE_KEEP_WARM_REMAINING,
     SUFFIX_KETTLE_KEEP_WARM_STATUS,
     SUFFIX_KETTLE_BUTTON,
+    SUFFIX_KETTLE_FAULT,
     SUFFIX_KETTLE_NO_WATER,
     SUFFIX_KETTLE_ON_BASE,
     SUFFIX_KETTLE_SCHEDULED_START,
@@ -309,6 +310,36 @@ class GoveeKettleNoWaterBinarySensor(_KettleEntity, BinarySensorEntity):
         return state.kettle_no_water if state else None
 
 
+class GoveeKettleFaultBinarySensor(_KettleEntity, BinarySensorEntity):
+    """H717A fault: ``sta.temp_ctrlerr`` other than 0 (the raw value is the ``code`` attribute).
+
+    Always 0 in captures. The manual's only fault codes are E1/E2 on the
+    screen, for which it says to unplug the kettle and contact support; the
+    value is taken to carry them, unconfirmed (no safe way to trigger one).
+    """
+
+    _attr_translation_key = "kettle_fault"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _suffix = SUFFIX_KETTLE_FAULT
+
+    def _code(self) -> int | None:
+        state = self.device_state
+        return state.kettle_fault_code if state else None
+
+    @property
+    def is_on(self) -> bool | None:
+        """A non-zero code; unknown until reported."""
+        code = self._code()
+        return None if code is None else code != 0
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The raw ``temp_ctrlerr`` value, once reported, with the base attributes."""
+        attributes = super().extra_state_attributes
+        code = self._code()
+        return attributes if code is None else {**attributes, "code": code}
+
+
 class GoveeKettleButtonEvent(_KettleEntity, EventEntity):
     """A press of the kettle's own button (``aa 17``, byte 4 top bit)."""
 
@@ -353,7 +384,7 @@ def kettle_sensors(coordinator: GoveeCoordinator) -> list[SensorEntity]:
 
 
 def kettle_binary_sensors(coordinator: GoveeCoordinator) -> list[BinarySensorEntity]:
-    """Keep warm and on base of every decoded kettle (the H717A's keep warm is a switch), and the H717A's No water."""
+    """Keep warm and on base of every decoded kettle (the H717A's keep warm is a switch), and the H717A's No water and Fault."""
     entities: list[BinarySensorEntity] = []
     for device in coordinator.devices.values():
         if device.decodes_kettle_frames and not device.is_group:
@@ -362,6 +393,7 @@ def kettle_binary_sensors(coordinator: GoveeCoordinator) -> list[BinarySensorEnt
             entities.append(GoveeKettleOnBaseBinarySensor(coordinator, device))
             if device.kettle_frame_layout == "h717a":
                 entities.append(GoveeKettleNoWaterBinarySensor(coordinator, device))
+                entities.append(GoveeKettleFaultBinarySensor(coordinator, device))
     return entities
 
 

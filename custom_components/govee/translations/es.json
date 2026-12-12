@@ -466,6 +466,9 @@
       },
       "kettle_no_water": {
         "name": "Sin agua"
+      },
+      "kettle_fault": {
+        "name": "Avería"
       }
     },
     "fan": {

@@ -91,6 +91,7 @@ _PUSH_ONLY_FIELDS = (
     "kettle_keep_warm_remaining",
     "kettle_on_base",
     "kettle_no_water",
+    "kettle_fault_code",
     "kettle_base_frame",
     "kettle_schedule_enabled",
     "kettle_schedule_start",
@@ -265,6 +266,12 @@ class KettleManager:
             state.kettle_base_frame = report.base_frame.hex()
         if report.button_down is not None:
             self._note_button(device_id, report.button_down)
+        sta = data.get("sta")
+        sta = sta if isinstance(sta, dict) else {}
+        fault = sta.get("temp_ctrlerr")
+        if isinstance(fault, int) and not isinstance(fault, bool):
+            # Read before the unit check: a fault is never withheld.
+            state.kettle_fault_code = fault
         if not self.unit_known(device_id):
             _LOGGER.debug("Withholding pushed temperatures for %s until its unit is known", device_id)
             self._protect(device_id, state, pushed)
@@ -275,8 +282,6 @@ class KettleManager:
             for wm, slots in report.preset_temperatures.items():
                 merged.setdefault(wm, {}).update(slots)
             state.kettle_preset_temperatures = merged
-        sta = data.get("sta")
-        sta = sta if isinstance(sta, dict) else {}
         current = _sta_value(sta, "curTem")
         if current is None and fahrenheit:
             # aa 10 is always °F, so it is used only on a kettle that reports °F.

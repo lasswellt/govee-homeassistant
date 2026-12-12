@@ -621,6 +621,14 @@
       },
       "kettle_no_water": {
         "name": "No water"
+      },
+      "kettle_fault": {
+        "name": "Fault",
+        "state_attributes": {
+          "code": {
+            "name": "Code"
+          }
+        }
       }
     },
     "fan": {

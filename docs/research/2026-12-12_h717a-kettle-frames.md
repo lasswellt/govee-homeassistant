@@ -78,3 +78,14 @@ change while on is refused and sends nothing.
 These controls show only what the kettle reports back, so a frame it refuses
 leaves them unchanged. Each sent message is in the diagnostics command history
 (`ptReal <hex> ...`).
+
+## The manual's alerts (Govee's H717A manual V2.0, 2024-07-25)
+
+| Kettle shows | Manual | Frames |
+|---|---|---|
+| `---`, solid red, 10 s beep | running out of water: boil-dry protection; add water once it has cooled | `aa 17 00 01 01` (No water) |
+| ON/OFF red with water in it | false report of the kettle being lifted; re-seat it | `aa 17 00 02 02` |
+| 3 beeps | finished boiling | `aa 19 04` |
+| E1 or E2 | unplug the kettle, contact Customer Support | not seen; `sta.temp_ctrlerr` taken to carry it (always 0 so far), shown as the Fault sensor |
+
+Below the water temperature, the target stops heating and the kettle keeps warm (manual), so `temp_ctrlerr` is not a water-above-target error.

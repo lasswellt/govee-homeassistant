@@ -466,6 +466,9 @@
       },
       "kettle_no_water": {
         "name": "Sense aigua"
+      },
+      "kettle_fault": {
+        "name": "Avaria"
       }
     },
     "fan": {
