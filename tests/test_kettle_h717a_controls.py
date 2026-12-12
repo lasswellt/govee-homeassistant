@@ -351,3 +351,57 @@ def test_the_kettle_power_switch_has_a_kettle_icon():
     )
     assert bare.translation_key == "kettle_power"
     assert bare_without.translation_key == "govee_appliance_power"
+
+
+class TestBeepAcknowledged:
+    """The kettle reports Beep Alert only in a full status (10 s later on 2026-12-12 13:22), but it
+    acknowledges the write at once with ``33 1f 00``: the switch follows that acknowledgement."""
+
+    ACK = "331f00000000000000000000000000000000002c"
+
+    async def _sent(self, hass: HomeAssistant, enabled: bool = True):
+        coordinator = _coordinator(hass)
+        coordinator._ble_manager.async_send_ble_packet = AsyncMock(return_value=True)
+        coordinator.kettles.schedule_followup = MagicMock()
+        coordinator._states[H717A_DEVICE_ID].kettle_beep = not enabled
+        await coordinator.kettles.async_set_beep(H717A_DEVICE_ID, enabled)
+        return coordinator
+
+    def _push(self, coordinator, *frames: str):
+        coordinator._on_mqtt_state_update(H717A_DEVICE_ID, {"_op_frames": list(frames)})
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    async def test_the_acknowledgement_sets_it(self, hass: HomeAssistant, enabled):
+        coordinator = await self._sent(hass, enabled)
+        assert coordinator._states[H717A_DEVICE_ID].kettle_beep is (not enabled)  # nothing before the kettle answers
+        self._push(coordinator, self.ACK)
+        assert coordinator._states[H717A_DEVICE_ID].kettle_beep is enabled
+
+    async def test_the_full_status_still_decides(self, hass: HomeAssistant):
+        coordinator = await self._sent(hass, True)
+        self._push(coordinator, self.ACK)
+        self._push(coordinator, "aa1f0600000000000000000000000000000000b3")
+        assert coordinator._states[H717A_DEVICE_ID].kettle_beep is False
+
+    async def test_an_acknowledgement_without_a_write_changes_nothing(self, hass: HomeAssistant):
+        coordinator = _coordinator(hass)
+        coordinator._states[H717A_DEVICE_ID].kettle_beep = False
+        self._push(coordinator, self.ACK)
+        assert coordinator._states[H717A_DEVICE_ID].kettle_beep is False
+
+    async def test_a_late_acknowledgement_is_ignored(self, hass: HomeAssistant, monkeypatch):
+        import custom_components.govee.kettle.manager as manager
+
+        coordinator = await self._sent(hass, True)
+        later = manager.time.monotonic() + manager.KETTLE_ACK_SECONDS + 1
+        monkeypatch.setattr(manager.time, "monotonic", lambda: later)
+        self._push(coordinator, self.ACK)
+        assert coordinator._states[H717A_DEVICE_ID].kettle_beep is False
+
+    async def test_a_failed_send_waits_for_nothing(self, hass: HomeAssistant):
+        coordinator = _coordinator(hass)
+        coordinator._ble_manager.async_send_ble_packet = AsyncMock(return_value=False)
+        coordinator._states[H717A_DEVICE_ID].kettle_beep = False
+        await coordinator.kettles.async_set_beep(H717A_DEVICE_ID, True)
+        self._push(coordinator, self.ACK)
+        assert coordinator._states[H717A_DEVICE_ID].kettle_beep is False

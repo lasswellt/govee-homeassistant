@@ -58,7 +58,14 @@ from ..models import (
     ToggleCommand,
     WorkModeCommand,
 )
-from .frames import COMMAND_PREFIX, WRITE_PREFIX, KettleFrameReport, decode_h717a_frames, decode_kettle_frames
+from .frames import (
+    COMMAND_PREFIX,
+    WRITE_PREFIX,
+    KettleFrameReport,
+    checksum_ok,
+    decode_h717a_frames,
+    decode_kettle_frames,
+)
 from .modes import kettle_modes, manual_work_mode, to_kettle_unit
 
 if TYPE_CHECKING:
@@ -66,6 +73,8 @@ if TYPE_CHECKING:
 
 # Keep-warm duration sent when the kettle has not reported one (the app's default).
 KETTLE_KEEP_WARM_DEFAULT_MINUTES = 30
+# How long after a Beep Alert write its acknowledgement (``33 1f 00``) counts.
+KETTLE_ACK_SECONDS = 5
 
 _LOGGER = logging.getLogger(__name__)
 # One DEBUG line per distinct pushed frame, so a capture of an unknown frame
@@ -137,6 +146,8 @@ class KettleManager:
         self._protected: dict[str, dict[str, tuple[Any, float]]] = {}
         # Per kettle: the pending follow-up read and its generation.
         self._followups: dict[str, Callable[[], None]] = {}
+        # H717A Beep Alert writes awaiting the kettle's acknowledgement: (value, monotonic sent).
+        self._pending_beep: dict[str, tuple[bool, float]] = {}
         self._followup_generation: dict[str, int] = {}
 
     # ------------------------------------------------------------------ #
@@ -242,6 +253,7 @@ class KettleManager:
             state.kettle_diy_slot = _diy_slot(state.kettle_diy_slot, report.slot_flags)
         if report.schedule is not None:
             state.kettle_schedule_enabled, state.kettle_schedule_start = report.schedule
+        self._apply_beep_ack(device_id, state, frames)
         if report.beep is not None:
             state.kettle_beep = report.beep
         if report.on_base is not None:
@@ -457,12 +469,37 @@ class KettleManager:
         return [WRITE_PREFIX, 0x05, work_mode, value]
 
     async def async_set_beep(self, device_id: str, enabled: bool) -> bool:
-        """Switch Beep Alert (H717A, confirmed on hardware): ``33 1f 06 <on>``, mirroring ``aa 1f 06``."""
-        return await self._coordinator.async_send_kettle_frames(
+        """Switch Beep Alert (H717A, confirmed on hardware): ``33 1f 06 <on>``, mirroring ``aa 1f 06``.
+
+        The kettle reports Beep Alert only in a full status (10 s later on
+        2026-12-12), but acknowledges the write at once (``33 1f 00``):
+        :meth:`_apply_beep_ack` sets the switch from that. Recorded before the
+        send, as the acknowledgement can arrive before the publish returns.
+        """
+        self._pending_beep[device_id] = (enabled, time.monotonic())
+        ok = await self._coordinator.async_send_kettle_frames(
             device_id,
             [[WRITE_PREFIX, 0x1F, 0x06, int(enabled)]],
             ToggleCommand(toggle_instance="kettleBeep", enabled=enabled),
         )
+        if not ok:
+            self._pending_beep.pop(device_id, None)
+        return ok
+
+    def _apply_beep_ack(self, device_id: str, state: GoveeDeviceState, frames: list[bytes]) -> None:
+        """Set Beep Alert from the kettle's ``33 1f 00`` acknowledgement of a write sent just before."""
+        pending = self._pending_beep.get(device_id)
+        if pending is None:
+            return
+        enabled, sent = pending
+        if time.monotonic() - sent > KETTLE_ACK_SECONDS:
+            del self._pending_beep[device_id]
+            return
+        for raw in frames:
+            if checksum_ok(raw) and raw[0] == WRITE_PREFIX and raw[1] == 0x1F and raw[2] == 0x00:
+                del self._pending_beep[device_id]
+                state.kettle_beep = enabled
+                return
 
     def async_shutdown(self) -> None:
         """Cancel pending follow-ups (entry unload)."""
