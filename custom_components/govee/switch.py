@@ -47,6 +47,7 @@ from .const import (
 from .coordinator import GoveeConfigEntry, GoveeCoordinator
 from .entity import GoveeEntity
 from .ice_maker import ice_maker_switches
+from .kettle.entities import kettle_switches
 from .models import (
     GoveeDevice,
     MusicModeCommand,
@@ -236,6 +237,8 @@ async def async_setup_entry(
 
     # Ice makers: pre-cool (#329).
     entities.extend(ice_maker_switches(coordinator))
+    # H717A kettles: keep warm and Beep Alert.
+    entities.extend(kettle_switches(coordinator))
 
     async_add_entities(entities)
     _LOGGER.debug("Set up %d Govee switch entities", len(entities))
@@ -1013,10 +1016,12 @@ class GoveeAppliancePowerSwitchEntity(GoveeEntity, SwitchEntity):
     ) -> None:
         """Initialize the appliance power switch entity."""
         super().__init__(coordinator, device)
-        # Use the device's own name as the switch name, except on an H7175
-        # kettle: its water heater takes the device name and this switch is
-        # "Power" (its translation). Other kettles are unchanged.
-        if not device.decodes_kettle_frames:
+        # Use the device's own name as the switch name, except on a kettle
+        # with a water heater: that takes the device name and this switch is
+        # "Power", with a kettle icon (kettle_power in strings and icons).
+        if device.has_kettle_controls:
+            self._attr_translation_key = "kettle_power"
+        else:
             self._attr_name = None
 
     @property

@@ -125,6 +125,12 @@
       },
       "govee_tv_sensitivity": {
         "default": "mdi:camera-metering-center"
+      },
+      "kettle_keep_warm_duration": {
+        "default": "mdi:timer-outline"
+      },
+      "kettle_preset_temperature": {
+        "default": "mdi:kettle"
       }
     },
     "select": {
@@ -245,6 +251,9 @@
           "defrosting": "mdi:snowflake-melt",
           "standby": "mdi:power-sleep"
         }
+      },
+      "kettle_scheduled_start": {
+        "default": "mdi:clock-start"
       }
     },
     "switch": {
@@ -310,6 +319,21 @@
       },
       "ice_maker_precool": {
         "default": "mdi:snowflake-thermometer"
+      },
+      "kettle_keep_warm_switch": {
+        "default": "mdi:thermometer-chevron-up"
+      },
+      "kettle_beep": {
+        "default": "mdi:volume-high",
+        "state": {
+          "off": "mdi:volume-off"
+        }
+      },
+      "kettle_power": {
+        "default": "mdi:kettle",
+        "state": {
+          "off": "mdi:kettle-off"
+        }
       }
     },
     "water_heater": {

@@ -2150,6 +2150,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             on_give_up=self._on_mqtt_give_up,
             on_connected=self._on_mqtt_connected,
             on_disconnected=self._on_mqtt_disconnected,
+            is_kettle=self._mqtt_is_kettle,
         )
 
         if self._mqtt_client.available:
@@ -4338,6 +4339,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # heating status and keep warm in frames.
         if device is not None and device.decodes_kettle_frames:
             self.kettles.on_push(device_id, state, state_data, self._op_frames_from(state_data))
+        elif device is not None and device.is_kettle:
+            # Other kettles (H717A): frames recorded for diagnostics, not decoded.
+            self.kettles.record_frames(device_id, self._op_frames_from(state_data))
         # H8120 ice makers carry their run state in ``sta.stc`` (#329).
         if device is not None and device.decodes_ice_maker_status:
             state.update_ice_maker_from_status(state_data.get("sta"))
@@ -4387,6 +4391,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             except ValueError:
                 continue
         return frames
+
+    def _mqtt_is_kettle(self, device_id: str) -> bool:
+        """Whether an MQTT ``multiSync`` from this device is a kettle's state change."""
+        device = self._devices.get(device_id)
+        return device is not None and device.is_kettle
 
     @callback
     def _on_mqtt_connected(self) -> None:
@@ -5443,7 +5452,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     state.heater_thermostat = existing_state.heater_thermostat
                 if existing_state.device_temperature_unit is not None and state.device_temperature_unit is None:
                     state.device_temperature_unit = existing_state.device_temperature_unit
-                if device.decodes_kettle_frames:
+                if device.has_kettle_controls:
                     self.kettles.merge_poll(device_id, existing_state, state)
 
                 # Stand-alone thermometer/hygrometer readings (H5179, H5109,
@@ -5693,6 +5702,28 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self.async_set_updated_data(self._states)
         return True
 
+    async def async_send_kettle_frames(self, device_id: str, frames: list[list[int]], command: DeviceCommand) -> bool:
+        """Send kettle command frames, in order, in one MQTT ptReal message (kettle/manager.py builds them).
+
+        No optimistic state: the kettle's push shows whether it took. On
+        success the kettle is followed up (cloud read and status query), and
+        the send is in the diagnostics command history with the frame.
+        """
+        device = self._devices.get(device_id)
+        if device is None:
+            return False
+        packets = [build_packet(data) for data in frames]
+        ok = await self._ble_manager.async_send_ble_packet(
+            device_id, device.sku, [encode_packet_base64(packet) for packet in packets]
+        )
+        detail = "ptReal " + " ".join(packet.hex() for packet in packets)
+        self._record_local_command(device_id, device.sku, "mqtt", command, delivered=ok, detail=detail)
+        if not ok:
+            return False
+        self._record_transport_send(device_id, "mqtt")
+        self.kettles.schedule_followup(device_id)
+        return True
+
     async def async_send_fan_oscillation(self, device_id: str, enabled: bool) -> bool:
         """Send a Tower-Fan oscillation on/off frame over MQTT.
 
@@ -5894,6 +5925,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 that is unavailable or failed to publish.
         """
         device = self._devices.get(device_id)
+        if device is not None and device.kettle_frame_layout == "h717a" and self._ble_manager.available:
+            # Selecting over the cloud also starts the H717A; its own frame does not.
+            frame = self.kettles.h717a_select_frame(device_id, command)
+            if frame is not None:
+                return await self.async_send_kettle_frames(device_id, [frame], command)
         if (
             isinstance(command, MusicModeCommand)
             and device is not None
@@ -7453,11 +7489,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             if isinstance(command, (ColorCommand, ColorTempCommand)):
                 state.dreamview_enabled = False
                 state.music_mode_enabled = False
-        # H7175: kettle power, targets and modes (the heater's targetTemperature
+        # Kettles: power, targets and modes (the heater's targetTemperature
         # too is a TemperatureSettingCommand, but heaters are not kettles).
         if isinstance(command, (PowerCommand, TemperatureSettingCommand, WorkModeCommand)):
             device = self._devices.get(device_id)
-            if device is not None and device.decodes_kettle_frames:
+            if device is not None and device.has_kettle_controls:
                 self.kettles.apply_command(device_id, state, command)
                 return
 

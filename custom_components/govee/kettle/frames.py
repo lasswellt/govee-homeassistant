@@ -50,17 +50,23 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from ..api.ble_packet import calculate_checksum
 
 FRAME_LENGTH = 20
 STATUS_PREFIX = 0xAA
 COMMAND_PREFIX = 0x3A
+# Prefix of a frame written to the kettle (``33 05 00 <workMode>`` selects a mode).
+WRITE_PREFIX = 0x33
 _OPCODE_MODE = 0x05
 _OPCODE_TEMPERATURE = 0x10
 _OPCODE_HEATING = 0x19
 _OPCODE_KEEP_WARM = 0x22
 _OPCODE_BASE = 0x17
+_OPCODE_SCHEDULE = 0x23
+_OPCODE_SETTING = 0x1F
+_SETTING_BEEP = 0x06
 _SUB_SELECTED_MODE = 0x00
 _SUB_CUSTOM_SLOTS = 0x01
 _SUB_CURRENT_TEMPERATURE = 0x01
@@ -112,6 +118,8 @@ class KettleFrameReport:
         on_base: Whether the kettle is on its base (``aa 17``).
         base_frame: The ``aa 17`` frame it came from (diagnostics).
         button_down: Whether that frame has the button bit set.
+        schedule: ``(enabled, start)`` of the scheduled start (H717A ``aa 23``).
+        beep: Whether Beep Alert is on (H717A ``aa 1f 06``).
     """
 
     work_mode: int | None = None
@@ -128,6 +136,8 @@ class KettleFrameReport:
     on_base: bool | None = None
     base_frame: bytes | None = None
     button_down: bool | None = None
+    schedule: tuple[bool, datetime] | None = None
+    beep: bool | None = None
 
 
 def _keep_warm(raw: bytes) -> tuple[bool, int] | None:
@@ -208,4 +218,91 @@ def decode_kettle_frames(frames: Iterable[bytes]) -> KettleFrameReport:
         keep_warm_remaining=(
             keep_warm_frame[5] if keep_warm_frame is not None and keep_warm_frame[0] == STATUS_PREFIX else None
         ),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# H717A layout
+# --------------------------------------------------------------------------- #
+
+# workMode the H717A selects when its temperature is set directly.
+H717A_MANUAL_WORK_MODE = 1
+
+
+def decode_h717a_frames(frames: Iterable[bytes]) -> KettleFrameReport:
+    """Decode the frames of one H717A push or app change (multiSync).
+
+    The H717A uses the H7175's opcodes in another layout (from a live capture,
+    docs/research/2026-12-12_h717a-kettle-frames.md):
+
+    ==================================  ==========================================
+    ``aa 05 00 <workMode>``             selected mode; 1 = temperature set directly
+    ``aa 05 <workMode> <t>``            that mode's temperature, one byte, in °F
+                                        whatever unit the app shows (workMode 1-5)
+    ``aa 10 01 <hi> <lo>``              water temperature, hundredths of °F
+    ``aa 19 <code>``                    heating status (HEATING_STATUS)
+    ``aa 22 <on> <min u16> <left u16>`` keep warm: on, set minutes, minutes left
+    ``aa 23 <on> <until u16> <t u32>``  scheduled start: on, minutes until it,
+                                        start as a Unix time (kept when off)
+    ``aa 1f 06 <on>``                   Beep Alert (app settings)
+    ``aa 17 00 <b3> <b4>``              base: ``02 02`` off, ``00 00`` on (as the
+                                        H7175; seen as it is lifted, unprompted)
+    ==================================  ==========================================
+
+    ``aa 1f 08 <1 = °F>`` is the unit the app shows; the kettle reports °F
+    either way, so it is not decoded. Settings changed in the app arrive only
+    with the kettle's next full status. The H7175's button bit in ``aa 17``
+    is not confirmed on this kettle and is not decoded.
+    """
+    work_mode: int | None = None
+    current: float | None = None
+    presets: dict[int, dict[int, float]] = {}
+    heating_seen = False
+    heating_status: str | None = None
+    keep_warm: tuple[bool, int] | None = None
+    keep_warm_frame: bytes | None = None
+    remaining: int | None = None
+    schedule: tuple[bool, datetime] | None = None
+    beep: bool | None = None
+    on_base: bool | None = None
+    base_frame: bytes | None = None
+    for raw in frames:
+        if not checksum_ok(raw) or raw[0] != STATUS_PREFIX:
+            continue
+        opcode, sub = raw[1], raw[2]
+        if opcode == _OPCODE_MODE and sub == _SUB_SELECTED_MODE and raw[3] > 0:
+            work_mode = raw[3]
+        elif opcode == _OPCODE_MODE and sub > 0 and raw[3] > 0:
+            presets[sub] = {0: float(raw[3])}
+        elif opcode == _OPCODE_TEMPERATURE and sub == _SUB_CURRENT_TEMPERATURE:
+            current = centi(raw[3], raw[4])
+        elif opcode == _OPCODE_HEATING:
+            heating_seen, heating_status = True, HEATING_STATUS.get(sub)
+        elif opcode == _OPCODE_KEEP_WARM and sub in (0x00, 0x01):
+            minutes, left = (raw[3] << 8) | raw[4], (raw[5] << 8) | raw[6]
+            if left <= minutes:
+                keep_warm, keep_warm_frame, remaining = (sub == 0x01, minutes), bytes(raw), left
+        elif opcode == _OPCODE_BASE and sub == 0x00:
+            on_base, base_frame = raw[3] == 0x00 and raw[4] & 0x7F == 0x00, bytes(raw)
+        elif opcode == _OPCODE_SETTING and sub == _SETTING_BEEP and raw[3] in (0x00, 0x01):
+            beep = raw[3] == 0x01
+        elif opcode == _OPCODE_SCHEDULE and sub in (0x00, 0x01):
+            start = int.from_bytes(raw[5:9], "big")
+            if start:
+                schedule = (sub == 0x01, datetime.fromtimestamp(start, UTC))
+    manual = presets.get(H717A_MANUAL_WORK_MODE, {}).get(0) if work_mode == H717A_MANUAL_WORK_MODE else None
+    return KettleFrameReport(
+        work_mode=work_mode,
+        manual_target=manual,
+        current_temperature=current,
+        preset_temperatures=presets,
+        heating_seen=heating_seen,
+        heating_status=heating_status,
+        keep_warm=keep_warm,
+        keep_warm_frame=keep_warm_frame,
+        keep_warm_remaining=remaining,
+        schedule=schedule,
+        beep=beep,
+        on_base=on_base,
+        base_frame=base_frame,
     )

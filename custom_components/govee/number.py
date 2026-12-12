@@ -21,6 +21,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util.unit_conversion import TemperatureConverter
 
+from .kettle.entities import kettle_numbers
 from .api.probe_thermometer import probes_for_sku
 from .const import (
     CONF_ENABLE_H6104_BLE,
@@ -107,6 +108,9 @@ async def async_setup_entry(
                 device.name,
                 temp_range,
             )
+
+    # H717A kettles: keep-warm duration and preset temperatures.
+    entities.extend(kettle_numbers(coordinator))
 
     async_add_entities(entities)
     _LOGGER.debug("Set up %d Govee number entities", len(entities))

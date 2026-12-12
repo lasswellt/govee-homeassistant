@@ -1,8 +1,9 @@
-"""Water heater platform for the Govee H7175 and H7170 kettles.
+"""Water heater platform for Govee kettles (H7175, H7170, H717A).
 
-One ``water_heater`` entity per decoded kettle (``KETTLE_FRAME_SKUS``), with the
-target temperature, the brew modes and power. Other kettles (H717A) keep their
-power switch and temperature sensor only.
+One ``water_heater`` entity per kettle whose cloud capabilities include
+``sliderTemperature`` or ``workMode`` options (``has_kettle_controls``), with
+the target temperature, the brew modes and power. Only the decoded kettles
+(``KETTLE_FRAME_SKUS``) add "manual" and the frame-based status entities.
 
 Units. The entity works in the unit the kettle reports (see
 :meth:`KettleManager.reports_fahrenheit`) and Home Assistant converts for
@@ -52,17 +53,17 @@ async def async_setup_entry(
     entry: GoveeConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up the H7175 and H7170 kettle water heaters."""
+    """Set up the kettle water heaters."""
     coordinator: GoveeCoordinator = entry.runtime_data
     async_add_entities(
         GoveeKettleWaterHeater(coordinator, device)
         for device in coordinator.devices.values()
-        if device.decodes_kettle_frames and not device.is_group
+        if device.has_kettle_controls and not device.is_group
     )
 
 
 class _KettleWaterHeaterBase(KettleModeMixin, WaterHeaterEntity):
-    """H7175 and H7170 kettle as a water heater: target, brew modes, power."""
+    """A kettle as a water heater: target, brew modes, power."""
 
     _attr_translation_key = "kettle"
     _attr_name = None  # the main feature: the device name

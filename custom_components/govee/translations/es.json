@@ -166,6 +166,12 @@
       },
       "govee_music_sensitivity": {
         "name": "Sensibilidad del modo música"
+      },
+      "kettle_keep_warm_duration": {
+        "name": "Duración de mantener caliente"
+      },
+      "kettle_preset_temperature": {
+        "name": "Temperatura {mode}"
       }
     },
     "select": {
@@ -217,7 +223,11 @@
           "oolong_tea": "Té oolong",
           "coffee": "Café",
           "black_tea_boil": "Té negro / hervir",
-          "manual": "Manual"
+          "manual": "Manual",
+          "m1": "M1",
+          "m2": "M2",
+          "m3": "M3",
+          "m4": "M4"
         }
       },
       "ice_maker_size": {
@@ -300,6 +310,15 @@
       },
       "ice_maker_precool": {
         "name": "Preenfriado"
+      },
+      "kettle_keep_warm_switch": {
+        "name": "Mantener caliente"
+      },
+      "kettle_beep": {
+        "name": "Aviso sonoro"
+      },
+      "kettle_power": {
+        "name": "Encendido"
       }
     },
     "sensor": {
@@ -394,6 +413,9 @@
             "name": "Motivos de apagado"
           }
         }
+      },
+      "kettle_scheduled_start": {
+        "name": "Inicio programado"
       }
     },
     "binary_sensor": {
@@ -531,7 +553,11 @@
           "oolong_tea": "Té oolong",
           "coffee": "Café",
           "black_tea_boil": "Té negro / hervir",
-          "manual": "Manual"
+          "manual": "Manual",
+          "m1": "M1",
+          "m2": "M2",
+          "m3": "M3",
+          "m4": "M4"
         }
       }
     }

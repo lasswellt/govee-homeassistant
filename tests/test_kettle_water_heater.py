@@ -79,6 +79,20 @@ def _device(sku: str = "H7175", **changes) -> GoveeDevice:
     return GoveeDevice.from_api_response({**H7175_DEVICE, "sku": sku, **changes})
 
 
+def _bare_kettle(device_id: str = DEVICE_ID) -> GoveeDevice:
+    """A kettle declaring neither ``sliderTemperature`` nor ``workMode``: no kettle controls."""
+    return GoveeDevice.from_api_response(
+        {
+            **H7175_DEVICE,
+            "sku": "H7171",
+            "device": device_id,
+            "capabilities": [
+                c for c in H7175_DEVICE["capabilities"] if c["instance"] not in ("sliderTemperature", "workMode")
+            ],
+        }
+    )
+
+
 def _state(*, pushed: bool = True, power: bool = False, api=H7175_STATE) -> GoveeDeviceState:
     state = GoveeDeviceState.create_empty(DEVICE_ID)
     state.update_from_api(api)
@@ -426,7 +440,7 @@ class TestStatusEntities:
                 "capabilities": [c for c in H7175_DEVICE["capabilities"] if c["instance"] != "workMode"],
             }
         )
-        devices = [_device(), no_slots, _device("H717A", device="x"), _device(device="12345")]
+        devices = [_device(), no_slots, _device("H7171", device="x"), _device(device="12345")]
         coordinator = MagicMock(devices={d.device_id: d for d in devices})
         assert [type(e).__name__ for e in kettle_sensors(coordinator)] == [
             "GoveeKettleHeatingStatusSensor",
@@ -440,11 +454,11 @@ class TestStatusEntities:
         assert len(kettle_binary_sensors(coordinator)) == 4
 
     def test_power_switch_name(self):
-        """On an H7175 the water heater takes the device name; other kettles keep theirs."""
+        """Beside a water heater the switch is "Power"; a kettle without controls keeps the device name."""
         h7175 = GoveeAppliancePowerSwitchEntity(_coordinator(_state()), _device())
-        h717a = GoveeAppliancePowerSwitchEntity(_coordinator(_state()), _device("H717A"))
+        bare = GoveeAppliancePowerSwitchEntity(_coordinator(_state()), _bare_kettle())
         assert "_attr_name" not in vars(h7175)
-        assert h717a.name is None
+        assert bare.name is None
 
 
 # --------------------------------------------------------------------------- #
@@ -554,8 +568,8 @@ class TestThroughHomeAssistant:
         assert coordinator._api_client.control_device.await_args.args[2] == _slider(185)
         assert hass.states.get(heater).state == "manual"
 
-    async def test_other_kettles_get_no_water_heater(self, hass: HomeAssistant):
-        entry = await _setup_entry(hass, _device("H717A"), _state(pushed=False))
+    async def test_kettles_without_controls_get_no_water_heater(self, hass: HomeAssistant):
+        entry = await _setup_entry(hass, _bare_kettle(), _state(pushed=False))
         registry = er.async_get(hass)
         unique_ids = {e.unique_id for e in er.async_entries_for_config_entry(registry, entry.entry_id)}
         assert DEVICE_ID in unique_ids  # the power switch

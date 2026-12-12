@@ -52,10 +52,16 @@ FRAME_CLIMATE_DEHUMIDIFIER_SKUS = frozenset({"H7152", "H7151"})
 
 # Kettles whose AWS IoT push (``sta`` temperatures and BLE-format status
 # frames, see kettle/frames.py) is decoded. Verified on the H7175 and the
-# H7170 (#278, same frames, correct 104-212 F on hardware): the H717A shares
-# the capability family but its frames are unknown, so its pushes are handled
-# as before.
+# H7170 (#278, same frames, correct 104-212 F on hardware).
 KETTLE_FRAME_SKUS = frozenset({"H7170", "H7175"})
+# Kettles with the H717A's frame layout (same opcodes, one-byte presets, a
+# schedule frame; decode_h717a_frames), from a live capture on 2026-12-12.
+KETTLE_H717A_FRAME_SKUS = frozenset({"H717A"})
+# Mode names the Govee app shows where the capability only says "M1".."M4"
+# (H717A app, 2026-12-12: the same four presets as the H7175, another order).
+KETTLE_MODE_NAMES: dict[str, dict[str, str]] = {
+    "H717A": {"M1": "Black Tea/Boil", "M2": "Green Tea", "M3": "Oolong Tea", "M4": "Coffee"},
+}
 
 # Smart outlets that report live voltage/current/power/energy over AWS IoT
 # push frames rather than any capability (issue #200). Detection is
@@ -720,8 +726,28 @@ class GoveeDevice:
 
     @property
     def decodes_kettle_frames(self) -> bool:
-        """Whether this kettle's AWS IoT push is decoded (KETTLE_FRAME_SKUS)."""
-        return self.is_kettle and self.sku.upper() in KETTLE_FRAME_SKUS
+        """Whether this kettle's AWS IoT push is decoded (either frame layout)."""
+        return self.kettle_frame_layout is not None
+
+    @property
+    def kettle_frame_layout(self) -> str | None:
+        """``"h7175"`` (KETTLE_FRAME_SKUS), ``"h717a"`` (KETTLE_H717A_FRAME_SKUS) or None."""
+        if not self.is_kettle:
+            return None
+        sku = self.sku.upper()
+        if sku in KETTLE_FRAME_SKUS:
+            return "h7175"
+        return "h717a" if sku in KETTLE_H717A_FRAME_SKUS else None
+
+    @property
+    def has_kettle_controls(self) -> bool:
+        """Whether this kettle gets the water heater and Brew mode over the cloud API.
+
+        Any kettle declaring ``sliderTemperature`` or ``workMode`` options
+        (the H717A as well as the frame-decoded H7170/H7175); the frame-based
+        status entities stay gated on :attr:`decodes_kettle_frames`.
+        """
+        return self.is_kettle and (self.supports_kettle_temperature or bool(self.get_kettle_mode_options()))
 
     @property
     def is_ice_maker(self) -> bool:
@@ -1258,10 +1284,11 @@ class GoveeDevice:
         result: list[dict[str, Any]] = []
         for wm_opt in (fields.get("workMode") or {}).get("options", []):
             name = str(wm_opt.get("name") or "").strip()
+            entry = mode_values.get(name, {})
+            name = KETTLE_MODE_NAMES.get(self.sku.upper(), {}).get(name, name)
             work_mode = _coerce_int(wm_opt.get("value"))
             if not name or work_mode is None:
                 continue
-            entry = mode_values.get(name, {})
             nested = [_coerce_int(o.get("value")) for o in entry.get("options") or [] if isinstance(o, dict)]
             slots = [value for value in nested if value is not None]
             base = re.sub(r"[^a-z0-9]+", "_", name.casefold()).strip("_")

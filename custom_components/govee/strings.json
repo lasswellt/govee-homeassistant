@@ -231,6 +231,12 @@
       },
       "govee_tv_sensitivity": {
         "name": "TV sensitivity"
+      },
+      "kettle_keep_warm_duration": {
+        "name": "Keep warm duration"
+      },
+      "kettle_preset_temperature": {
+        "name": "{mode} temperature"
       }
     },
     "select": {
@@ -288,7 +294,11 @@
           "oolong_tea": "Oolong tea",
           "coffee": "Coffee",
           "black_tea_boil": "Black tea / boil",
-          "manual": "Manual"
+          "manual": "Manual",
+          "m1": "M1",
+          "m2": "M2",
+          "m3": "M3",
+          "m4": "M4"
         }
       },
       "govee_tv_area": {
@@ -387,6 +397,15 @@
       },
       "ice_maker_precool": {
         "name": "Pre-cool"
+      },
+      "kettle_keep_warm_switch": {
+        "name": "Keep warm"
+      },
+      "kettle_beep": {
+        "name": "Beep alert"
+      },
+      "kettle_power": {
+        "name": "Power"
       }
     },
     "sensor": {
@@ -537,6 +556,9 @@
             "name": "Off reasons"
           }
         }
+      },
+      "kettle_scheduled_start": {
+        "name": "Scheduled start"
       }
     },
     "binary_sensor": {
@@ -692,7 +714,11 @@
           "oolong_tea": "Oolong tea",
           "coffee": "Coffee",
           "black_tea_boil": "Black tea / boil",
-          "manual": "Manual"
+          "manual": "Manual",
+          "m1": "M1",
+          "m2": "M2",
+          "m3": "M3",
+          "m4": "M4"
         }
       }
     },
@@ -824,6 +850,12 @@
     },
     "invalid_tv_sensitivity": {
       "message": "TV sensitivity must be a whole number from 0 to 100."
+    },
+    "kettle_keep_warm_off": {
+      "message": "{device} keeps warm for a set time only while keep warm is on. Turn keep warm on first."
+    },
+    "kettle_preset_while_on": {
+      "message": "Turn {device} off to change a preset's temperature. The kettle selects the preset it is given, so while it is on it would start heating."
     }
   },
   "issues": {
