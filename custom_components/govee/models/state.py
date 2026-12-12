@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from collections.abc import Iterable
 from typing import Any, Protocol
 
@@ -279,6 +280,17 @@ class GoveeDeviceState:
     # diagnostics: its byte 4 top bit is an unknown flag, see kettle/frames.py).
     kettle_on_base: bool | None = None
     kettle_base_frame: str | None = None
+    # H717A: boil-dry stop (aa 17 00 01 01), until the kettle is lifted.
+    kettle_no_water: bool | None = None
+    # H717A ``sta.temp_ctrlerr``: 0 normally; a non-zero value is taken as the
+    # fault the screen shows as E1/E2 (manual: unplug, contact support).
+    kettle_fault_code: int | None = None
+    # H717A scheduled start (aa 23): whether one is set, and its start (kept
+    # after it is cleared, as the kettle reports it).
+    kettle_schedule_enabled: bool | None = None
+    kettle_schedule_start: datetime | None = None
+    # H717A Beep Alert (aa 1f 06), a setting of the Govee app.
+    kettle_beep: bool | None = None
 
     # Purifier state
     purifier_mode: int | None = None  # Purifier mode value (1=Sleep, 2=Low, 3=High, etc.)

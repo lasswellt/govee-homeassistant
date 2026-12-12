@@ -324,6 +324,7 @@ class GoveeAwsIotClient:
         on_give_up: GiveUpCallback | None = None,
         on_connected: Callable[[], None] | None = None,
         on_disconnected: Callable[[], None] | None = None,
+        is_kettle: Callable[[str], bool] | None = None,
     ) -> None:
         """Initialize the AWS IoT MQTT client.
 
@@ -338,12 +339,17 @@ class GoveeAwsIotClient:
             on_disconnected: Optional callback fired when a live session
                 drops, so status entities reflect it immediately instead of
                 on the next poll.
+            is_kettle: Optional ``device_id -> bool``. A kettle's
+                ``multiSync`` (its app changes: mode, keep warm, schedule)
+                goes down the state path with its frames instead of the
+                leak-hub / presence decoder.
         """
         self._credentials = credentials
         self._on_state_update = on_state_update
         self._on_give_up = on_give_up
         self._on_connected = on_connected
         self._on_disconnected = on_disconnected
+        self._is_kettle = is_kettle
         self._running = False
         self._connected = False
         self._task: asyncio.Task[None] | None = None
@@ -858,14 +864,23 @@ class GoveeAwsIotClient:
                 self._handle_probe_frame(device_id, data)
                 return
 
-            # Handle multiSync messages (leak sensor events)
-            if cmd == "multiSync":
+            # Handle multiSync messages (leak sensor events). A kettle sends
+            # its app changes this way (H717A: only the changed frames, e.g.
+            # aa 22 keep warm); they take the state path, and its aa 01 frames
+            # are not the H5127's presence report.
+            kettle_multisync = cmd == "multiSync" and self._is_kettle is not None and self._is_kettle(str(device_id))
+            if cmd == "multiSync" and not kettle_multisync:
                 self._handle_multisync(device_id, data)
                 return
+            if kettle_multisync:
+                for frame in frames:
+                    self._record_multisync(device_id, frame)
 
             state = data.get("state", {})
+            if kettle_multisync and not isinstance(state, dict):
+                state = {}
 
-            if not state:
+            if not state and not (kettle_multisync and frames):
                 _LOGGER.debug("AWS IoT message missing state for %s, ignoring", device_id)
                 return
 

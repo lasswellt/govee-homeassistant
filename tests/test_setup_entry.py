@@ -34,6 +34,8 @@ from custom_components.govee.const import (
     SEGMENT_MODE_GROUPED,
     SUFFIX_DIY_STYLE_SELECT,
     SUFFIX_GROUPED_SEGMENT,
+    SUFFIX_KETTLE_KEEP_WARM_STATUS,
+    SUFFIX_KETTLE_KEEP_WARM_SWITCH,
     SUFFIX_SEGMENT,
     hub_device_identifier,
 )
@@ -525,3 +527,27 @@ async def test_setup_attaches_hub_sensors_to_a_per_entry_device(
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_cleanup_removes_the_h717a_keep_warm_binary_sensor(hass: HomeAssistant) -> None:
+    """The H717A's keep warm became a switch; its old binary sensor goes, an H7175's stays."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_API_KEY: API_KEY}, options={})
+    entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    h717a, h7175 = "AA:BB:CC:DD:71:7A:00:01", "AA:BB:CC:DD:71:75:00:01"
+    ids = _seed(
+        registry,
+        entry,
+        ("binary_sensor", f"{h717a}{SUFFIX_KETTLE_KEEP_WARM_STATUS}"),
+        ("switch", f"{h717a}{SUFFIX_KETTLE_KEEP_WARM_SWITCH}"),
+        ("binary_sensor", f"{h7175}{SUFFIX_KETTLE_KEEP_WARM_STATUS}"),
+    )
+    coordinator = _coordinator([h717a, h7175])
+    coordinator.devices[h717a].kettle_frame_layout = "h717a"
+    coordinator.devices[h7175].kettle_frame_layout = "h7175"
+
+    await _async_cleanup_orphaned_entities(hass, entry, coordinator)
+
+    assert registry.async_get(ids[f"{h717a}{SUFFIX_KETTLE_KEEP_WARM_STATUS}"]) is None
+    assert registry.async_get(ids[f"{h717a}{SUFFIX_KETTLE_KEEP_WARM_SWITCH}"]) is not None
+    assert registry.async_get(ids[f"{h7175}{SUFFIX_KETTLE_KEEP_WARM_STATUS}"]) is not None

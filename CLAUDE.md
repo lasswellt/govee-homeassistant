@@ -52,7 +52,7 @@ custom_components/govee/
 ├── switch.py            # Plugs, toggles, music mode, DreamView, probe polling
 ├── fan.py               # Tower fans and ceiling fans
 ├── humidifier.py        # Humidifiers and dehumidifiers
-├── water_heater.py      # H7175 kettle
+├── water_heater.py      # Kettles with sliderTemperature/workMode (H7175, H7170, H717A)
 ├── number.py            # Music sensitivity, heater target, probe limits
 ├── sensor.py            # Readings and diagnostic sensors
 ├── binary_sensor.py     # Connectivity, leak, occupancy, water-tank sensors

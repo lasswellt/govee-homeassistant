@@ -59,6 +59,7 @@ from .const import (
     SUFFIX_DIY_SCENE_SELECT,
     SUFFIX_DIY_STYLE_SELECT,
     SUFFIX_GROUPED_SEGMENT,
+    SUFFIX_KETTLE_KEEP_WARM_STATUS,
     SUFFIX_SCENE_SELECT,
     SUFFIX_SEGMENT,
     hub_device_identifier,
@@ -644,6 +645,13 @@ async def _async_cleanup_orphaned_entities(
             elif suffix == SUFFIX_DIY_SCENE_SELECT and not enable_diy_scenes:
                 should_remove = True
                 removal_reason = "DIY scenes disabled"
+            elif (
+                suffix == SUFFIX_KETTLE_KEEP_WARM_STATUS
+                and coordinator.devices[owner_id].kettle_frame_layout == "h717a"
+            ):
+                # The H717A's keep warm is a switch (kettle/entities.py).
+                should_remove = True
+                removal_reason = "H717A keep warm is a switch"
             elif suffix == SUFFIX_DIY_STYLE_SELECT:
                 # The DIY style selector never sent a command; it was removed.
                 should_remove = True
