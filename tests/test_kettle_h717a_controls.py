@@ -300,3 +300,23 @@ class TestSelectWithoutStarting:
         await coordinator.async_control_device(H717A_DEVICE_ID, PowerCommand(power_on=True))
         coordinator._ble_manager.async_send_ble_packet.assert_not_awaited()
         coordinator.kettles.async_shutdown()
+
+
+class TestPresetAvailability:
+    """As in the Govee app, a preset can be changed only while the kettle is off: while on it is not offered."""
+
+    def _number(self, power_state):
+        coordinator = _entity_coordinator(_polled(power_state=power_state))
+        coordinator.last_update_success = True
+        coordinator.device_reachable = MagicMock(return_value=True)
+        return GoveeKettlePresetNumber(coordinator, _device(), 2, "Black Tea/Boil"), coordinator
+
+    @pytest.mark.parametrize(("power_state", "available"), [(False, True), (True, False), (None, False)])
+    def test_only_while_off(self, power_state, available):
+        number, _ = self._number(power_state)
+        assert number.available is available
+
+    def test_an_unreachable_kettle_stays_unavailable(self):
+        number, coordinator = self._number(False)
+        coordinator.device_reachable = MagicMock(return_value=False)
+        assert number.available is False
