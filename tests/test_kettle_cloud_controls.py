@@ -275,6 +275,26 @@ class TestCapture:
         recent = [entry["frame"] for entry in coordinator.kettles.recent_frames(H717A_DEVICE_ID)]
         assert H717A_MQTT["_op_frames"][-1] in recent
 
+    def test_a_return_to_an_earlier_value_is_recorded(self, hass: HomeAssistant):
+        """Heating then idle again, keep warm on then off again: each change gets an entry (2026-12-12 capture)."""
+        coordinator = _coordinator(hass)
+        idle, heating = "aa190000000000000000000000000000000000b3", "aa190100000000000000000000000000000000b2"
+        for frame in (idle, heating, idle):
+            _push(coordinator, [frame])
+        recent = [entry["frame"] for entry in coordinator.kettles.recent_frames(H717A_DEVICE_ID)]
+        assert recent == [idle, heating, idle]
+
+    def test_an_unchanged_frame_is_not_repeated_after_a_partial_push(self, hass: HomeAssistant):
+        """A push carrying only the temperature does not make the next full push look new."""
+        coordinator = _coordinator(hass)
+        full = H717A_MQTT["_op_frames"]
+        _push(coordinator, full)
+        _push(coordinator, ["aa100138a4010000000000000000000000000026"])
+        _push(coordinator, full)
+        recent = [entry["frame"] for entry in coordinator.kettles.recent_frames(H717A_DEVICE_ID)]
+        # Only the temperature changed (and changed back).
+        assert len(recent) == len(full) + 2
+
     def test_capture_log(self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture):
         coordinator = _coordinator(hass)
         with caplog.at_level(logging.DEBUG, logger="custom_components.govee.kettle.capture"):

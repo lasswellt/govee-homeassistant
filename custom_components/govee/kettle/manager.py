@@ -109,6 +109,9 @@ class KettleManager:
         # a rare frame is not flushed by the temperature frames of a heating
         # kettle.
         self._frames: dict[str, dict[bytes, deque[dict[str, str]]]] = {}
+        # Undecoded kettles: per opcode, the status frames of the last push that
+        # carried it, so a return to an earlier value is recorded again.
+        self._last_by_opcode: dict[str, dict[bytes, set[bytes]]] = {}
         self._command_frames: dict[str, deque[dict[str, str]]] = {}
         # The kettle's button: listeners per kettle, and whether it is down.
         self._button_listeners: dict[str, list[Callable[[], None]]] = {}
@@ -415,11 +418,32 @@ class KettleManager:
         Nothing is decoded or applied; the frames land in :meth:`recent_frames`
         and the capture log, so app changes can be mapped to frames. Kinds are
         the first three bytes: ``aa 05 01`` is not a slot page on these kettles.
+        A status frame is recorded when the last push carrying its opcode did
+        not have it, so heating then idle again gives three entries, and a
+        push with only some opcodes does not make the next full one look new.
         """
-        self._record_frames(device_id, frames, slot_pages=False)
+        last = self._last_by_opcode.setdefault(device_id, {})
+        pushed: dict[bytes, set[bytes]] = {}
+        changed: list[bytes] = []
+        for frame in frames:
+            if frame[:1] == bytes([COMMAND_PREFIX]):
+                changed.append(frame)
+                continue
+            opcode = bytes(frame[:2])
+            pushed.setdefault(opcode, set()).add(bytes(frame))
+            if bytes(frame) not in last.get(opcode, set()):
+                changed.append(frame)
+        last.update(pushed)
+        self._record_frames(device_id, changed, slot_pages=False, repeat=True)
 
-    def _record_frames(self, device_id: str, frames: list[bytes], *, slot_pages: bool = True) -> None:
-        """Keep the last few distinct status frames of each kind, and every command echo."""
+    def _record_frames(
+        self, device_id: str, frames: list[bytes], *, slot_pages: bool = True, repeat: bool = False
+    ) -> None:
+        """Keep the last few distinct status frames of each kind, and every command echo.
+
+        ``repeat`` records a frame even when it equals its kind's last entry
+        (the caller has already decided it is a change).
+        """
         by_kind = self._frames.setdefault(device_id, {})
         commands = self._command_frames.setdefault(device_id, deque(maxlen=KETTLE_FRAME_HISTORY))
         now = dt_util.utcnow().isoformat()
@@ -433,7 +457,7 @@ class KettleManager:
             if kind not in by_kind and len(by_kind) >= KETTLE_FRAME_KINDS_MAX:
                 continue
             history = by_kind.setdefault(kind, deque(maxlen=KETTLE_FRAME_HISTORY_PER_KIND))
-            if not history or history[-1]["frame"] != frame.hex():
+            if repeat or not history or history[-1]["frame"] != frame.hex():
                 history.append({"at": now, "frame": frame.hex()})
                 _CAPTURE.debug("%s %s status %s", device_id, now, frame.hex())
 
