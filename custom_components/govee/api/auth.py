@@ -35,6 +35,7 @@ from ..models.device import (
     THERMO_HYGRO_BFF_SKUS,
 )
 from ..models.one_click import OneClickParseResult, parse_one_clicks
+from ..models.scene_library import LibraryScene, parse_scene_library
 from .exceptions import (
     Govee2FACodeInvalidError,
     Govee2FARequiredError,
@@ -227,6 +228,11 @@ GOVEE_LEAK_WARN_URL = "https://app2.govee.com/leak/rest/device/v1/warnMessage"
 GOVEE_LEAK_WARN_LIFTED_URL = "https://app2.govee.com/leak/rest/device/v1/warnLifted"
 GOVEE_BFF_ONE_CLICK_URL = "https://app2.govee.com/bff-app/v1/exec-plat/home"
 GOVEE_DIY_GROUPS_URL = "https://app2.govee.com/appsku/v1/diys/groups-diys"
+# The app's public scene catalog per SKU: scene code -> scene. It needs no
+# login, only this app version header (docs/govee-protocol-reference.md §4.4).
+GOVEE_SCENE_LIBRARY_URL = "https://app2.govee.com/appsku/v1/light-effect-libraries"
+GOVEE_SCENE_LIBRARY_APP_VERSION = "7.3.30"
+GOVEE_SCENE_LIBRARY_TIMEOUT = 30
 GOVEE_CLIENT_TYPE = "1"
 GOVEE_APP_VERSION = "7.4.10"
 GOVEE_IOT_VERSION = "0"
@@ -932,6 +938,38 @@ class GoveeAuthClient:
         diys = _parse_account_diys(data)
         _LOGGER.debug("DIY groups: %d scene(s)", len(diys))
         return diys
+
+    async def fetch_scene_library(self, sku: str) -> dict[int, LibraryScene]:
+        """Fetch a SKU's scene library from ``appsku/v1/light-effect-libraries``.
+
+        The endpoint is public: no token, client id or account data is sent.
+
+        Args:
+            sku: Device SKU.
+
+        Returns:
+            Scene code to scene (see ``parse_scene_library``).
+
+        Raises:
+            GoveeApiError: Non-200 status, an in-body error, or a non-JSON body.
+        """
+        headers = {"Accept": "application/json", "AppVersion": GOVEE_SCENE_LIBRARY_APP_VERSION}
+        async with self._require_session().get(
+            GOVEE_SCENE_LIBRARY_URL,
+            headers=headers,
+            params={"sku": sku},
+            timeout=aiohttp.ClientTimeout(total=GOVEE_SCENE_LIBRARY_TIMEOUT),
+        ) as response:
+            data = await _read_json_lenient(response)
+            if response.status != 200:
+                message = _error_message(data, response.status)
+                raise GoveeApiError(f"Scene library failed: {message}", code=response.status)
+            if data is None:
+                raise GoveeApiError("Scene library returned invalid JSON", code=response.status)
+            _raise_for_bff_status(data, "scene library")
+        library = parse_scene_library(data)
+        _LOGGER.debug("Scene library for %s: %d scene code(s)", sku, len(library))
+        return library
 
     async def fetch_device_topics(
         self,
