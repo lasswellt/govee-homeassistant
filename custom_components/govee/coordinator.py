@@ -84,6 +84,8 @@ from .brightness import normalize_reported_brightness
 from .const import (
     CONF_ENABLE_ONE_CLICKS,
     DEFAULT_ENABLE_ONE_CLICKS,
+    CONF_ENABLE_SCENES,
+    DEFAULT_ENABLE_SCENES,
     ACCOUNT_LOGIN_RETRY_INTERVAL,
     ACCOUNT_LOGIN_RETRY_MAX_INTERVAL,
     CONF_ENABLE_H6104_BLE,
@@ -242,7 +244,9 @@ from .models.device import (
 )
 from .models.account_diy import AccountDiy
 from .models.device import GoveeLeakSensor, GoveeLeakSensorState
+from .models.scene_library import LibraryScene, ReportedScene, match_developer_scene
 from .scene_cache import SceneCacheManager, scenes_refreshed_signal
+from .scene_library_cache import SceneLibraryCache
 from .repairs import (
     async_create_mqtt_issue,
     async_create_rate_limit_issue,
@@ -555,6 +559,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         )
         # How the last app-only DIY started, per device (#314, #298), for diagnostics.
         self._app_diy_activation: dict[str, str] = {}
+        # The app's scene library per SKU: turns the scene code a light reports
+        # in its pushes into the scene (fetched in the background, daily at most).
+        self._scene_library = SceneLibraryCache(
+            self._async_fetch_scene_library,
+            lambda coro, name: config_entry.async_create_background_task(self.hass, coro, name),
+        )
 
         # Observers for state changes
 
@@ -4312,6 +4322,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # replaces HA's optimistic DreamView flag (issue #213).
         if device is not None and device.sku.upper() in DREAMVIEW_STATE_FROM_FRAMES_SKUS and device.supports_dreamview:
             state.update_dreamview_from_frames(self._op_frames_from(state_data))
+        # Lights report the scene or DIY they run in the same frame, so one
+        # started in the Govee app or by the light's schedule shows up. A
+        # push inside the grace window of a command Home Assistant just sent
+        # may still describe the mode before it, so it is skipped.
+        if device is not None and self._reports_scene_mode(device) and not self._in_optimistic_grace(before):
+            self._apply_scene_mode_report(device, state, self._op_frames_from(state_data))
         if device is not None and device.supports_pump_state:
             frames = self._op_frames_from(state_data)
             state.update_pump_state_from_frames(frames)
@@ -4374,6 +4390,42 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             state.presence,
             state_data.get("triSta"),
         )
+
+    @staticmethod
+    def _reports_scene_mode(device: GoveeDevice) -> bool:
+        """Whether a device's ``aa 05`` mode report is read for its scene / DIY state."""
+        return (
+            device.is_light_device and not device.is_group and (device.supports_scenes or device.supports_diy_scenes)
+        )
+
+    def _apply_scene_mode_report(self, device: GoveeDevice, state: GoveeDeviceState, frames: list[bytes]) -> None:
+        """Apply a light's ``aa 05`` mode report to its scene / DIY state; never does I/O."""
+        device_id = device.device_id
+        state.update_scene_from_frames(
+            frames,
+            lambda code: self._resolve_reported_scene(device, code),
+            lambda diy_id: self._scene_cache.knows_diy(device_id, diy_id),
+        )
+
+    def _resolve_reported_scene(self, device: GoveeDevice, code: int) -> ReportedScene | None:
+        """The scene a light's reported BLE scene code names, or None when that cannot be told.
+
+        The code is looked up in the SKU's scene library (a fetch starts in
+        the background when one is due) and matched to the device's
+        Developer scene list, so the light shows its own effect name.
+        """
+        if not device.supports_scenes or not self._config_entry.options.get(CONF_ENABLE_SCENES, DEFAULT_ENABLE_SCENES):
+            return None
+        library = self._scene_library.get(device.sku)
+        scene = library.get(code) if library is not None else None
+        if scene is None:
+            return None
+        return match_developer_scene(scene, self._scene_cache.cached_scenes(device.device_id))
+
+    async def _async_fetch_scene_library(self, sku: str) -> dict[int, LibraryScene]:
+        """Fetch one SKU's scene library; the endpoint is public, so no account data is sent."""
+        async with GoveeAuthClient(hass=self.hass) as client:
+            return await client.fetch_scene_library(sku)
 
     @staticmethod
     def _op_frames_from(state_data: dict[str, Any]) -> list[bytes]:
