@@ -37,8 +37,8 @@ async def async_setup_entry(
     entities: list[ButtonEntity] = []
 
     for device in coordinator.devices.values():
-        # Add refresh scenes button for devices with scenes
-        if device.supports_scenes:
+        # Add refresh scenes button for devices with scenes or DIY scenes
+        if device.supports_scenes or device.supports_diy_scenes:
             entities.append(GoveeRefreshScenesButton(coordinator, device))
         # Pairs with the Water Tank Full binary sensor — Govee never pushes a
         # cleared event, so the user acknowledges the alert manually (#118).
