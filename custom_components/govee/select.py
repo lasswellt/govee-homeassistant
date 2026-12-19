@@ -100,6 +100,32 @@ class _GoveeSelectBase(GoveeEntity, SelectEntity):
         self.async_write_ha_state()
 
 
+def _add_scene_selects_on_refresh(
+    hass: HomeAssistant,
+    entry: GoveeConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+    device: GoveeDevice,
+    missing: set[type[GoveeSceneSelectEntity | GoveeDIYSceneSelectEntity]],
+) -> None:
+    """Create the scene selects setup had no scenes for, once a refresh finds some.
+
+    Setup skips a select whose catalog is empty, so without this the first DIY
+    made in the Govee app would only show up after a reload.
+    """
+
+    @callback
+    def _refreshed(scenes: list[dict[str, Any]], diy_scenes: list[dict[str, Any]]) -> None:
+        new: list[SelectEntity] = []
+        for cls, catalog in ((GoveeSceneSelectEntity, scenes), (GoveeDIYSceneSelectEntity, diy_scenes)):
+            if cls in missing and catalog:
+                missing.discard(cls)
+                new.append(cls(entry.runtime_data, device, catalog))
+        if new:
+            async_add_entities(new)
+
+    entry.async_on_unload(async_dispatcher_connect(hass, scenes_refreshed_signal(device.device_id), _refreshed))
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: GoveeConfigEntry,
@@ -161,6 +187,9 @@ async def async_setup_entry(
                 list(device.light_toggle_modes),
             )
 
+        # Selects left out because there is nothing to list yet
+        missing: set[type[GoveeSceneSelectEntity | GoveeDIYSceneSelectEntity]] = set()
+
         # Dynamic scenes
         if enable_scenes and device.supports_scenes:
             scenes = await coordinator.async_get_scenes(device.device_id)
@@ -174,6 +203,8 @@ async def async_setup_entry(
                     )
                 )
                 _LOGGER.debug("Created scene select entity for %s", device.name)
+            else:
+                missing.add(GoveeSceneSelectEntity)
 
         # Saved snapshots (e.g. H1310 "Ambient Light w/ Fan") — carried inline
         # in the device capability, gated with regular scenes (issue #114).
@@ -199,6 +230,7 @@ async def async_setup_entry(
             _LOGGER.debug("Fetched %d DIY scenes for %s", len(diy_scenes), device.name)
             if not diy_scenes:
                 _LOGGER.debug("no DIY scenes returned for %s (sku=%s)", device.device_id, device.sku)
+                missing.add(GoveeDIYSceneSelectEntity)
             if diy_scenes:
                 entities.append(
                     GoveeDIYSceneSelectEntity(
@@ -208,6 +240,8 @@ async def async_setup_entry(
                     )
                 )
                 _LOGGER.debug("Created DIY scene select entity for %s", device.name)
+        if missing:
+            _add_scene_selects_on_refresh(hass, entry, async_add_entities, device, missing)
 
         # HDMI source selector (for devices like AI Sync Box H6604)
         if device.supports_hdmi_source:
