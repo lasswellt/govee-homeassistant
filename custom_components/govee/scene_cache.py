@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
@@ -46,6 +47,36 @@ def _coerce_codes(values: Iterable[Any]) -> set[int]:
         except (TypeError, ValueError):
             continue
     return codes
+
+
+def _name_key(name: Any) -> str:
+    """A DIY name as compared between the two lists."""
+    return str(name or "").strip().casefold()
+
+
+def _missing_from_developer(diys: list[AccountDiy], developer: list[dict[str, Any]]) -> dict[int, AccountDiy]:
+    """The account DIYs the Developer list does not have, by code.
+
+    Govee numbers the same DIY differently in its two lists, so codes alone
+    would list every shared DIY twice. Whatever the codes do not match is
+    matched by name, one for one: a second DIY with the same name (the app
+    calls each unnamed one "New effect") is still added.
+    """
+    codes = _coerce_codes(scene.get("value") for scene in developer)
+    account_codes = {diy.code for diy in diys}
+    names = Counter(
+        _name_key(scene.get("name")) for scene in developer if not _coerce_codes([scene.get("value")]) & account_codes
+    )
+    missing: dict[int, AccountDiy] = {}
+    for diy in diys:
+        if diy.code in codes:
+            continue
+        key = _name_key(diy.name)
+        if names[key] > 0:
+            names[key] -= 1
+            continue
+        missing[diy.code] = diy
+    return missing
 
 
 def _forget_when_done(
@@ -372,8 +403,7 @@ class SceneCacheManager:
             _LOGGER.debug("Account DIY list for %s failed: %s", device.name, type(err).__name__)
             diys = None
         if diys is not None:
-            developer_codes = _coerce_codes(scene.get("value") for scene in developer)
-            added = {diy.code: diy for diy in diys if diy.code not in developer_codes}
+            added = _missing_from_developer(diys, developer)
             self._account_diys[device_id] = added
             self._diy_probe_results[device_id] = {
                 "account_count": len(diys),
