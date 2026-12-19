@@ -59,6 +59,31 @@ class TestMerge:
         assert mgr.account_diy(DEV_ID, 9) == _diy(9, "Nine", "AQID")
         assert mgr.account_diy(DEV_ID, 1) is None  # the Developer list has it
 
+    async def test_same_diy_under_another_code_is_listed_once(self) -> None:
+        """Govee numbers a DIY differently in each list (seen on an H6173)."""
+        developer = [{"name": "New effect", "value": 101}, {"name": "Moms red/green", "value": 102}]
+        probe = AsyncMock(return_value=[_diy(901, "moms red/green "), _diy(902, "New effect"), _diy(903, "Barn")])
+        mgr, _ = _manager(probe, scenes=developer)
+        scenes = await mgr.async_get_diy_scenes(DEV_ID, _device())
+        assert scenes == developer + [{"name": "Barn", "value": 903}]
+        assert mgr.account_diy(DEV_ID, 902) is None  # started with the Developer id
+        result = mgr.diy_fetch_result(DEV_ID)
+        assert result and (result["overlap_with_developer"], result["account_added"]) == (2, 1)
+
+    async def test_second_diy_with_the_same_name_is_kept(self) -> None:
+        developer = [{"name": "New effect", "value": 101}]
+        probe = AsyncMock(return_value=[_diy(901, "New effect"), _diy(902, "New effect")])
+        mgr, _ = _manager(probe, scenes=developer)
+        scenes = await mgr.async_get_diy_scenes(DEV_ID, _device())
+        assert scenes == developer + [{"name": "New effect", "value": 902}]
+
+    async def test_a_code_match_does_not_also_use_up_the_name(self) -> None:
+        developer = [{"name": "New effect", "value": 101}]
+        probe = AsyncMock(return_value=[_diy(902, "New effect"), _diy(101, "New effect")])
+        mgr, _ = _manager(probe, scenes=developer)
+        scenes = await mgr.async_get_diy_scenes(DEV_ID, _device())
+        assert scenes == developer + [{"name": "New effect", "value": 902}]
+
     async def test_empty_developer_list_still_gets_the_app_diys(self) -> None:
         mgr, _ = _manager(AsyncMock(return_value=[_diy(5)]), scenes=[])
         assert await mgr.async_get_diy_scenes(DEV_ID, _device()) == [{"name": "App 5", "value": 5}]
