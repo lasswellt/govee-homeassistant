@@ -602,6 +602,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self._scene_code_retry_at: dict[str, float] = {}
         # device_id -> the last scene code it reported before its SKU's library arrived.
         self._pending_scene_codes: dict[str, int] = {}
+        # device_id -> monotonic time until which reported scenes are ignored,
+        # after an HA command changed the light's mode. Unlike the optimistic
+        # window, an unrelated MQTT push does not end it.
+        self._scene_report_hold_until: dict[str, float] = {}
 
         # BLE passthrough manager for MQTT-based commands
         self._ble_manager = BlePassthroughManager(
@@ -1899,7 +1903,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 continue
             del self._pending_scene_codes[device_id]
             state = self._states.get(device_id)
-            if state is None or self._in_optimistic_grace(state):
+            if state is None or self._in_optimistic_grace(state) or self._scene_reports_held(device_id):
                 continue
             if self._apply_scene_code(device, state, code):
                 changed = True
@@ -1921,9 +1925,16 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         optimistic_ts = existing_state.last_optimistic_update
         if optimistic_ts is None:
             return False
+        return (time.monotonic() - optimistic_ts) < self._optimistic_grace_seconds()
+
+    def _optimistic_grace_seconds(self) -> float:
+        """Length of the optimistic grace window: two poll intervals, capped."""
         poll_seconds = self.update_interval.total_seconds() if self.update_interval is not None else 60.0
-        grace_window = min(2 * poll_seconds, OPTIMISTIC_GRACE_CAP_SECONDS)
-        return (time.monotonic() - optimistic_ts) < grace_window
+        return min(2 * poll_seconds, OPTIMISTIC_GRACE_CAP_SECONDS)
+
+    def _scene_reports_held(self, device_id: str) -> bool:
+        """Whether a light's scene reports are ignored after an HA mode change (see ``async_control_device``)."""
+        return time.monotonic() < self._scene_report_hold_until.get(device_id, 0.0)
 
     def _apply_lan_read(self, device_id: str, status: LanDevStatus, *, notify: bool = True) -> None:
         """Overlay a parsed LAN ``devStatus`` onto a device's existing state.
@@ -4419,6 +4430,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             and device.supports_scenes
             and not device.is_group
             and not in_grace
+            and not self._scene_reports_held(device_id)
         ):
             self._apply_mode_report(device, state, self._op_frames_from(state_data))
         # AQI monitors (H5106) carry live PM2.5 and a fresher temp/humidity
@@ -5988,7 +6000,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             # mode change, so applying it once the library arrives would undo
             # it. A failed command, or one that leaves the mode alone (power,
             # brightness), keeps the report: the scene may still be running.
+            # Reports for the next grace window may predate the change too.
             self._pending_scene_codes.pop(device_id, None)
+            self._scene_report_hold_until[device_id] = time.monotonic() + self._optimistic_grace_seconds()
         device = self._devices.get(device_id)
         if success and device is not None and device.decodes_kettle_frames:
             self.kettles.schedule_followup(device_id)
@@ -7631,8 +7645,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if not state or not device:
             return True
 
-        # Nothing to clear if no scene is active
-        if not state.active_scene and not state.active_diy_scene:
+        # Nothing to clear if no scene is active. A scene report still waiting
+        # for its library means one may be running, so it is exited as well.
+        if not state.active_scene and not state.active_diy_scene and device_id not in self._pending_scene_codes:
             self.clear_scene(device_id)
             self.clear_diy_scene(device_id)
             return True

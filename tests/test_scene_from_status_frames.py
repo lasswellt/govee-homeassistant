@@ -35,7 +35,12 @@ from custom_components.govee.models.commands import (
     create_dreamview_command,
     create_night_light_command,
 )
-from custom_components.govee.models.device import CAPABILITY_DYNAMIC_SCENE, INSTANCE_SCENE
+from custom_components.govee.models.device import (
+    CAPABILITY_COLOR_SETTING,
+    CAPABILITY_DYNAMIC_SCENE,
+    INSTANCE_COLOR_RGB,
+    INSTANCE_SCENE,
+)
 from custom_components.govee.scene_cache import SceneCacheManager
 
 DEV = "AA:BB:CC:DD:EE:FF:00:11"
@@ -756,6 +761,55 @@ class TestLibraryFetch:
         assert coord._pending_scene_codes == {DEV: 16460}
         await _drain(pending)
         assert state.active_scene == "30493"
+
+    async def test_scene_reports_held_after_ha_mode_change_despite_unrelated_push(self) -> None:
+        """should ignore reported scenes for the grace window after an HA mode change, even past other pushes."""
+        coord, _ = _coordinator()
+        state = _add(coord)
+        coord._scene_codes[SKU] = dict(LIBRARY)
+        coord._command_confirmer = None
+        coord._async_control_tracking_segments = AsyncMock(return_value=True)  # type: ignore[method-assign]
+        state.active_scene, state.active_scene_name, state.active_scene_param_id = "30494", "Forest", 42614
+
+        assert await coord.async_control_device(DEV, SceneCommand(scene_id=30494, scene_name="Forest", param_id=42614))
+        coord._on_mqtt_state_update(DEV, {"onOff": 1})
+        _push(coord, AURORA_FRAME)
+        assert state.active_scene == "30494"
+
+        coord._scene_report_hold_until[DEV] = time.monotonic() - 1
+        _push(coord, AURORA_FRAME)
+        assert state.active_scene == "30493"
+
+    async def test_unrelated_command_sets_no_hold(self) -> None:
+        coord, _ = _coordinator()
+        _add(coord)
+        coord._command_confirmer = None
+        coord._async_control_tracking_segments = AsyncMock(return_value=True)  # type: ignore[method-assign]
+        assert await coord.async_control_device(DEV, BrightnessCommand(brightness=40))
+        assert coord._scene_report_hold_until == {}
+
+    async def test_waiting_code_not_applied_during_hold(self) -> None:
+        coord, _ = _coordinator()
+        state = _add(coord)
+        coord._pending_scene_codes = {DEV: 16460}
+        coord._scene_report_hold_until[DEV] = time.monotonic() + 60
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+        await coord._async_fetch_scene_codes(SKU)
+        assert state.active_scene is None
+        assert coord._pending_scene_codes == {}
+
+    @pytest.mark.parametrize("waiting, sends", [(True, True), (False, False)])
+    async def test_clear_scene_exits_a_scene_still_waiting_for_its_library(self, waiting: bool, sends: bool) -> None:
+        """should send the exit command for "None" when a reported scene is still waiting for its library."""
+        coord, _ = _coordinator()
+        rgb = GoveeCapability(type=CAPABILITY_COLOR_SETTING, instance=INSTANCE_COLOR_RGB, parameters={})
+        state = _add(coord, caps=(_POWER, _SCENE, rgb))
+        state.color = RGBColor(0, 255, 0)
+        if waiting:
+            coord._pending_scene_codes = {DEV: 16460}
+        coord.async_control_device = AsyncMock(return_value=True)  # type: ignore[method-assign]
+        assert await coord.async_clear_scene(DEV) is True
+        assert coord.async_control_device.await_count == (1 if sends else 0)
 
     @pytest.mark.parametrize("frame", [_frame(0), _frame(0, mode=0x02)])
     async def test_newer_report_without_a_scene_drops_waiting_code(self, frame: bytes) -> None:

@@ -39,6 +39,7 @@ def _bare_coordinator() -> GoveeCoordinator:
     coord._lan_write_suppressed_until = {}
     # async_control_device drops a scene report still waiting for its library.
     coord._pending_scene_codes = {}
+    coord._scene_report_hold_until = {}
     return coord
 
 
