@@ -25,7 +25,16 @@ from custom_components.govee.api.auth import (
 from custom_components.govee.api.exceptions import GoveeApiError, GoveeAuthError
 from custom_components.govee.coordinator import GoveeCoordinator
 from custom_components.govee.models import GoveeCapability, GoveeDevice, GoveeDeviceState
-from custom_components.govee.models.commands import PowerCommand
+from custom_components.govee.models import RGBColor
+from custom_components.govee.models.commands import (
+    BrightnessCommand,
+    ColorCommand,
+    DeviceCommand,
+    PowerCommand,
+    SceneCommand,
+    create_dreamview_command,
+    create_night_light_command,
+)
 from custom_components.govee.models.device import CAPABILITY_DYNAMIC_SCENE, INSTANCE_SCENE
 from custom_components.govee.scene_cache import SceneCacheManager
 
@@ -250,13 +259,36 @@ class TestClearReportedScene:
         assert GoveeDeviceState.create_empty(DEV).clear_reported_scene() is False
 
     @pytest.mark.parametrize(
-        "field, value", [("active_scene", "1"), ("active_scene_name", "x"), ("active_scene_param_id", 2)]
+        "field, value",
+        [("active_scene", "1"), ("active_scene_name", "x"), ("active_scene_param_id", 2), ("active_diy_scene", "9")],
     )
     def test_any_leftover_field_is_cleared(self, field: str, value: Any) -> None:
         state = GoveeDeviceState.create_empty(DEV)
         setattr(state, field, value)
         assert state.clear_reported_scene() is True
         assert getattr(state, field) is None
+
+    def test_colour_report_ends_music_mode(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        state.music_mode_enabled, state.music_mode_value, state.music_mode_name = True, 3, "Energic"
+        assert state.clear_reported_scene() is True
+        assert (state.music_mode_enabled, state.music_mode_value, state.music_mode_name) == (False, None, None)
+
+    @pytest.mark.parametrize("field, value", [("music_mode_value", 3), ("music_mode_name", "Energic")])
+    def test_leftover_music_field_is_cleared(self, field: str, value: Any) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        setattr(state, field, value)
+        assert state.clear_reported_scene() is True
+        assert getattr(state, field) is None
+
+    def test_music_report_keeps_music_mode(self) -> None:
+        state = GoveeDeviceState.create_empty(DEV)
+        state.music_mode_enabled, state.music_mode_value = True, 3
+        state.active_diy_scene = "9"
+        assert state.clear_reported_scene(music=True) is True
+        assert (state.music_mode_enabled, state.music_mode_value) == (True, 3)
+        assert state.active_diy_scene is None
+        assert state.clear_reported_scene(music=True) is False
 
 
 class TestApplyReportedScene:
@@ -407,6 +439,15 @@ class TestCoordinatorWithLibrary:
         assert state.active_scene is None
         assert state.last_scene_name == "Aurora"
         coord.async_set_updated_data.assert_called()
+
+    @pytest.mark.parametrize("frame, music_stays", [(COLOR_FRAME, False), (MUSIC_FRAME, True)])
+    def test_mode_report_ends_diy_and_music_only_on_colour(self, frame: str, music_stays: bool) -> None:
+        coord, state = self._ready()
+        state.active_diy_scene = "9"
+        state.music_mode_enabled = True
+        _push(coord, frame)
+        assert state.active_diy_scene is None
+        assert state.music_mode_enabled is music_stays
 
     def test_push_without_mode_report_changes_nothing(self) -> None:
         coord, state = self._ready()
@@ -667,7 +708,15 @@ class TestLibraryFetch:
         await _drain(pending)
         assert state.active_scene == "30493"
 
-    async def test_ha_command_drops_waiting_report(self) -> None:
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ColorCommand(color=RGBColor(0, 255, 0)),
+            SceneCommand(scene_id=30494, scene_name="Forest", param_id=42614),
+            create_dreamview_command(True),
+        ],
+    )
+    async def test_mode_changing_command_drops_waiting_report(self, command: DeviceCommand) -> None:
         coord, pending = _coordinator()
         state = _add(coord)
         coord._command_confirmer = None
@@ -676,10 +725,65 @@ class TestLibraryFetch:
         _push(coord, AURORA_FRAME)
         assert coord._pending_scene_codes == {DEV: 16460}
 
-        assert await coord.async_control_device(DEV, PowerCommand(power_on=True)) is True
+        assert await coord.async_control_device(DEV, command) is True
 
         assert coord._pending_scene_codes == {}
         await _drain(pending)
+        assert state.active_scene != "30493"
+
+    @pytest.mark.parametrize(
+        "command, success",
+        [
+            (PowerCommand(power_on=True), True),
+            (BrightnessCommand(brightness=40), True),
+            (create_night_light_command(True), True),
+            (ColorCommand(color=RGBColor(0, 255, 0)), False),
+        ],
+    )
+    async def test_unrelated_or_failed_command_keeps_waiting_report(
+        self, command: DeviceCommand, success: bool
+    ) -> None:
+        """should keep a waiting scene report through a command that leaves the mode alone or fails."""
+        coord, pending = _coordinator()
+        state = _add(coord)
+        coord._command_confirmer = None
+        coord._async_control_tracking_segments = AsyncMock(return_value=success)  # type: ignore[method-assign]
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+        _push(coord, AURORA_FRAME)
+
+        assert await coord.async_control_device(DEV, command) is success
+
+        assert coord._pending_scene_codes == {DEV: 16460}
+        await _drain(pending)
+        assert state.active_scene == "30493"
+
+    @pytest.mark.parametrize("frame", [_frame(0), _frame(0, mode=0x02)])
+    async def test_newer_report_without_a_scene_drops_waiting_code(self, frame: bytes) -> None:
+        """should drop a waiting code when a newer report has no applicable scene, without clearing state."""
+        coord, pending = _coordinator()
+        state = _add(coord)
+        state.active_scene, state.active_scene_name, state.active_scene_param_id = "30522", "Sunset", 42642
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+        _push(coord, AURORA_FRAME)
+        assert coord._pending_scene_codes == {DEV: 16460}
+
+        _push(coord, frame)
+
+        assert coord._pending_scene_codes == {}
+        await _drain(pending)
+        assert state.active_scene == "30522"
+
+    @pytest.mark.parametrize("library", [{}, None])
+    async def test_empty_library_is_not_cached(self, library: dict[int, Any] | None) -> None:
+        """should retry an empty library after the delay instead of caching it for the whole load."""
+        coord, pending = _coordinator()
+        state = _add(coord)
+        coord._async_bff_call = AsyncMock(return_value=library)  # type: ignore[method-assign]
+        _push(coord, AURORA_FRAME)
+        await _drain(pending)
+        assert SKU not in coord._scene_codes
+        assert SKU not in coord._scene_code_fetches
+        assert coord._scene_code_retry_at[SKU] > time.monotonic() + 500
         assert state.active_scene is None
 
     def test_no_credentials_or_shutdown_schedules_nothing(self) -> None:

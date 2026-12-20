@@ -195,7 +195,8 @@ MODE_REPORT_SCENE = 0x04
 # Modes seen on an H1AB1 that mean no scene runs: 0x13 music (the light's own
 # microphone) and 0x15 colour (also what phone-microphone music reports, as the
 # app streams colours). Other modes are left alone until seen on real devices.
-MODE_REPORTS_WITHOUT_SCENE = frozenset({0x13, 0x15})
+MODE_REPORT_MUSIC = 0x13
+MODE_REPORTS_WITHOUT_SCENE = frozenset({MODE_REPORT_MUSIC, 0x15})
 
 
 @dataclass
@@ -769,18 +770,29 @@ class GoveeDeviceState:
             return raw[2], raw[3] | (raw[4] << 8)
         return None
 
-    def clear_reported_scene(self) -> bool:
+    def clear_reported_scene(self, *, music: bool = False) -> bool:
         """Drop the active scene because the light reports another mode; True if it changed.
 
-        ``last_scene_*`` stays so the scene can still be restored later, and
-        colour is untouched (the light's own colour report follows).
+        The active DIY scene ends too. Music Mode ends as well unless the
+        report is music mode itself (``music=True``). ``last_scene_*`` stays so
+        the scene can still be restored later, and colour is untouched (the
+        light's own colour report follows).
+
+        Args:
+            music: The report is the light's own music mode, so Music Mode stays.
         """
-        if self.active_scene is None and self.active_scene_name is None and self.active_scene_param_id is None:
-            return False
+        changed = self.active_scene is not None or self.active_scene_name is not None
+        changed = changed or self.active_scene_param_id is not None or self.active_diy_scene is not None
         self.active_scene = None
         self.active_scene_name = None
         self.active_scene_param_id = None
-        return True
+        self.active_diy_scene = None
+        if not music and (self.music_mode_enabled or self.music_mode_value is not None or self.music_mode_name):
+            self.music_mode_enabled = False
+            self.music_mode_value = None
+            self.music_mode_name = None
+            changed = True
+        return changed
 
     def apply_reported_scene(self, scene_id: str, scene_name: str | None, param_id: int | None) -> bool:
         """Adopt the scene the light itself reports as running.

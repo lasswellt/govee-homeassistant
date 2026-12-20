@@ -178,7 +178,7 @@ from .models import (
     TransportHealth,
     TransportKind,
 )
-from .models.state import MODE_REPORT_SCENE, MODE_REPORTS_WITHOUT_SCENE, _coerce_int
+from .models.state import MODE_REPORT_MUSIC, MODE_REPORT_SCENE, MODE_REPORTS_WITHOUT_SCENE, _coerce_int
 from .models.transport import TRANSPORT_KINDS
 from .transport_health import TransportHealthTracker
 from .models.commands import (
@@ -195,6 +195,7 @@ from .models.commands import (
     SceneCommand,
     SegmentBrightnessCommand,
     SegmentColorCommand,
+    SnapshotCommand,
     TemperatureSettingCommand,
     ToggleCommand,
     WorkModeCommand,
@@ -402,6 +403,27 @@ class _ConfirmHooks:
     def create_task(self, coro: Coroutine[Any, Any, None], name: str) -> asyncio.Task[None]:
         coordinator = self._coordinator
         return coordinator._config_entry.async_create_background_task(coordinator.hass, coro, name)
+
+
+# Commands that change what a light runs, so a scene it reported before them
+# is stale: a scene, DIY scene, snapshot, colour, colour temperature, segment
+# colour, music mode, or DreamView.
+_SCENE_ENDING_COMMANDS = (
+    SceneCommand,
+    DIYSceneCommand,
+    SnapshotCommand,
+    ColorCommand,
+    ColorTempCommand,
+    SegmentColorCommand,
+    MusicModeCommand,
+)
+
+
+def _ends_reported_scene(command: DeviceCommand) -> bool:
+    """Whether a successful command makes a scene the light reported before it stale."""
+    if isinstance(command, _SCENE_ENDING_COMMANDS):
+        return True
+    return isinstance(command, ToggleCommand) and command.toggle_instance == INSTANCE_DREAMVIEW
 
 
 class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
@@ -1769,15 +1791,14 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if report is None:
             return
         mode, code = report
-        if mode == MODE_REPORT_SCENE:
-            if code:
-                self._apply_scene_code(device, state, code)
+        if mode == MODE_REPORT_SCENE and code:
+            self._apply_scene_code(device, state, code)
             return
-        if mode in MODE_REPORTS_WITHOUT_SCENE:
-            # A code still waiting for its library is stale now.
-            self._pending_scene_codes.pop(device.device_id, None)
-            if state.clear_reported_scene():
-                _LOGGER.debug("Light %s reports mode 0x%02x, scene cleared", device.name, mode)
+        # Any other report is newer than a code still waiting for its library,
+        # so that code is stale now, even when this report changes nothing.
+        self._pending_scene_codes.pop(device.device_id, None)
+        if mode in MODE_REPORTS_WITHOUT_SCENE and state.clear_reported_scene(music=mode == MODE_REPORT_MUSIC):
+            _LOGGER.debug("Light %s reports mode 0x%02x, scene cleared", device.name, mode)
 
     def _apply_scene_code(self, device: GoveeDevice, state: GoveeDeviceState, code: int) -> bool:
         """Adopt the scene a light reports by its library code; True if the state changed.
@@ -1860,6 +1881,13 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if codes is None:
             # No account login right now (token rejected, re-login throttled or
             # disabled): a later frame may try again, after the retry delay.
+            self._scene_code_fetches.discard(sku)
+            self._scene_code_retry_at[sku] = time.monotonic() + SCENE_LIBRARY_RETRY_SECONDS
+            return
+        if not codes:
+            # An empty or malformed library is not cached as the answer, or
+            # every later code would count as unknown until a reload.
+            _LOGGER.debug("Scene library for %s listed no scene codes", sku)
             self._scene_code_fetches.discard(sku)
             self._scene_code_retry_at[sku] = time.monotonic() + SCENE_LIBRARY_RETRY_SECONDS
             return
@@ -5950,14 +5978,17 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             and getattr(device, "music_mode_requires_rgb", False) is True
         ):
             command = dataclasses.replace(command, rgb_required=True)
-        # A scene report still waiting for its SKU's library predates this
-        # command, so applying it once the library arrives would undo it.
-        self._pending_scene_codes.pop(device_id, None)
         confirmer = self._command_confirmer
         # Before dispatch: a newer command makes a pending confirm stale, and
         # the confirm compares against the value from before this one (#245).
         pending = confirmer.prepare(device_id, command) if confirmer is not None else None
         success = await self._async_control_tracking_segments(device_id, command, confirm=pending)
+        if success and _ends_reported_scene(command):
+            # A scene report still waiting for its SKU's library predates this
+            # mode change, so applying it once the library arrives would undo
+            # it. A failed command, or one that leaves the mode alone (power,
+            # brightness), keeps the report: the scene may still be running.
+            self._pending_scene_codes.pop(device_id, None)
         device = self._devices.get(device_id)
         if success and device is not None and device.decodes_kettle_frames:
             self.kettles.schedule_followup(device_id)
