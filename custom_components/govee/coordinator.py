@@ -1906,6 +1906,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             device = self._devices.get(device_id)
             if device is None or device.sku.upper() != sku:
                 continue
+            if self._scene_report_hold_until.get(device_id) == math.inf:
+                # A mode change is in flight: keep the report until it is
+                # known whether it worked (see async_control_device).
+                continue
             del self._pending_scene_codes[device_id]
             state = self._states.get(device_id)
             # Only an HA mode change holds the report back: a power or
@@ -1915,6 +1919,19 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             if self._apply_scene_code(device, state, code):
                 changed = True
         if changed:
+            self.async_set_updated_data(self._states)
+
+    def _replay_pending_scene(self, device_id: str) -> None:
+        """Apply a report kept through a failed mode change, once its library is loaded."""
+        code = self._pending_scene_codes.get(device_id)
+        device = self._devices.get(device_id)
+        state = self._states.get(device_id)
+        if code is None or device is None or state is None or device.sku.upper() not in self._scene_codes:
+            return
+        if self._scene_reports_held(device_id):
+            return
+        del self._pending_scene_codes[device_id]
+        if self._apply_scene_code(device, state, code):
             self.async_set_updated_data(self._states)
 
     def _in_optimistic_grace(self, existing_state: GoveeDeviceState) -> bool:
@@ -6027,10 +6044,14 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             finally:
                 if success:
                     self._note_scene_superseded(device_id)
-                elif previous_hold is None:
-                    self._scene_report_hold_until.pop(device_id, None)
                 else:
-                    self._scene_report_hold_until[device_id] = previous_hold
+                    if previous_hold is None:
+                        self._scene_report_hold_until.pop(device_id, None)
+                    else:
+                        self._scene_report_hold_until[device_id] = previous_hold
+                    # The scene may still run: a report the library answered
+                    # while the command was in flight applies now.
+                    self._replay_pending_scene(device_id)
         device = self._devices.get(device_id)
         if success and device is not None and device.decodes_kettle_frames:
             self.kettles.schedule_followup(device_id)

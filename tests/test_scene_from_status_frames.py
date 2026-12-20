@@ -801,6 +801,42 @@ class TestLibraryFetch:
         assert seen == [None]
         assert time.monotonic() < coord._scene_report_hold_until[DEV] < math.inf
 
+    @pytest.mark.parametrize("success", [False, True])
+    async def test_library_arriving_during_in_flight_command(self, success: bool) -> None:
+        """should keep a waiting report through an in-flight mode change; apply it if the command fails."""
+        coord, _ = _coordinator()
+        state = _add(coord)
+        coord._command_confirmer = None
+        coord._pending_scene_codes = {DEV: 16460}
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+
+        async def dispatch(*_args: Any, **_kw: Any) -> bool:
+            await coord._async_fetch_scene_codes(SKU)
+            assert coord._pending_scene_codes == {DEV: 16460}
+            return success
+
+        coord._async_control_tracking_segments = dispatch  # type: ignore[method-assign]
+        assert await coord.async_control_device(DEV, ColorCommand(color=RGBColor(0, 255, 0))) is success
+        assert coord._pending_scene_codes == {}
+        assert state.active_scene == (None if success else "30493")
+
+    def test_replay_waits_for_library_and_hold(self) -> None:
+        """should leave a kept report alone without a loaded library or while a hold runs."""
+        coord, _ = _coordinator()
+        state = _add(coord)
+        coord._replay_pending_scene(DEV)
+        coord._pending_scene_codes = {DEV: 16460}
+        coord._replay_pending_scene(DEV)
+        assert coord._pending_scene_codes == {DEV: 16460}
+        coord._scene_codes[SKU] = dict(LIBRARY)
+        coord._scene_report_hold_until[DEV] = time.monotonic() + 60
+        coord._replay_pending_scene(DEV)
+        assert coord._pending_scene_codes == {DEV: 16460}
+        assert state.active_scene is None
+        del coord._scene_report_hold_until[DEV]
+        coord._replay_pending_scene(DEV)
+        assert state.active_scene == "30493"
+
     @pytest.mark.parametrize("previous", [None, 123.0])
     async def test_failed_or_raising_mode_change_restores_previous_hold(self, previous: float | None) -> None:
         coord, _ = _coordinator()
