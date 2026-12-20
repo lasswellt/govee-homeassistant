@@ -303,6 +303,11 @@ RIPPLE_FLOW_SKUS: Final = frozenset({"H60B0"})
 # (issue #213: the H66A0 kept HA's optimistic ON while the app ran another
 # mode). Add a model only once a capture confirms its report.
 DREAMVIEW_STATE_FROM_FRAMES_SKUS: Final = frozenset({"H66A0", "H6099"})
+# SKUs whose scene select follows the light's own ``aa 05`` mode report: mode
+# 04 carries the running scene's library code (also for a scene picked in the
+# Govee app), 0x13/0x15 end the scene. Captured on an H1AB1 (#332). Add a
+# model only once a capture confirms its report.
+SCENE_STATE_FROM_FRAMES_SKUS: Final = frozenset({"H1AB1"})
 
 # Colour-temperature range of those zones, the fixture's whole-device
 # colorTemperatureK range. The frame builder clamps to it.

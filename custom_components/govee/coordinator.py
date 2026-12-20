@@ -142,6 +142,7 @@ from .const import (
     MQTT_STATUS_QUERY_SPACING,
     OPTIMISTIC_GRACE_CAP_SECONDS,
     SCENE_LIBRARY_RETRY_SECONDS,
+    SCENE_STATE_FROM_FRAMES_SKUS,
     POWER_MONITORING_STATUS_INTERVAL,
     PROBE_LIMITS_READ_EVERY,
     PROBE_PACKET_SPACING,
@@ -572,7 +573,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self._goods_types: dict[str, int] = {}
         # SKU -> {sceneCode: (sceneId, paramId)} from the SKU's scene library,
         # used to name the scene a light reports in its ``aa 05 04`` frame.
-        self._scene_codes: dict[str, dict[int, tuple[int, int | None]]] = {}
+        self._scene_codes: dict[str, dict[int, tuple[tuple[int, int | None], ...]]] = {}
         # SKUs whose scene library is in flight or loaded (asked for once each).
         self._scene_code_fetches: set[str] = set()
         # SKU -> monotonic time before which a failed library fetch is not retried.
@@ -1761,6 +1762,121 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         rescan — the DHCP re-correlation of blocking #3 would never fire.
         """
         self._last_lan_rescan = float("-inf")
+
+    def _apply_mode_report(self, device: GoveeDevice, state: GoveeDeviceState, frames: list[bytes]) -> None:
+        """Follow a light's ``aa 05`` mode report: adopt a reported scene, or drop one a known mode ended."""
+        report = GoveeDeviceState.mode_report_from_frames(frames)
+        if report is None:
+            return
+        mode, code = report
+        if mode == MODE_REPORT_SCENE:
+            if code:
+                self._apply_scene_code(device, state, code)
+            return
+        if mode in MODE_REPORTS_WITHOUT_SCENE:
+            # A code still waiting for its library is stale now.
+            self._pending_scene_codes.pop(device.device_id, None)
+            if state.clear_reported_scene():
+                _LOGGER.debug("Light %s reports mode 0x%02x, scene cleared", device.name, mode)
+
+    def _apply_scene_code(self, device: GoveeDevice, state: GoveeDeviceState, code: int) -> bool:
+        """Adopt the scene a light reports by its library code; True if the state changed.
+
+        The code is looked up in the SKU's scene library, fetched once per load
+        on first need (the frame is kept and applied when it arrives). A code
+        the library does not list, such as the one some lights report for a
+        scene started through the Developer API, leaves the state alone. When
+        several scenes share the code and the active scene is one of them, it
+        stays; otherwise the first in library order is adopted. A code equal
+        to the active DIY scene's is left alone too: DIY and library codes are
+        not known to overlap, but a DIY must not turn into an unrelated scene.
+        """
+        sku = device.sku.upper()
+        codes = self._scene_codes.get(sku)
+        if codes is None:
+            self._pending_scene_codes[device.device_id] = code
+            self._schedule_scene_code_fetch(sku)
+            return False
+        candidates = codes.get(code)
+        if not candidates:
+            _LOGGER.debug("Scene code %s from %s is not in the %s library", code, device.name, sku)
+            return False
+        if state.active_diy_scene and state.active_diy_scene == str(code):
+            _LOGGER.debug("Scene code %s from %s matches its active DIY scene, kept", code, device.name)
+            return False
+        scene_id, param_id = next(
+            (
+                candidate
+                for candidate in candidates
+                if state.active_scene == str(candidate[0]) and state.active_scene_param_id == candidate[1]
+            ),
+            candidates[0],
+        )
+        name = self._scene_name(device.device_id, scene_id, param_id)
+        changed = state.apply_reported_scene(str(scene_id), name, param_id)
+        if changed:
+            _LOGGER.debug("Light %s reports scene %s (%s)", device.name, name or scene_id, code)
+        return changed
+
+    def _scene_name(self, device_id: str, scene_id: int, param_id: int | None) -> str | None:
+        """The cached Developer API name of a scene: exact (id, paramId) match, else the first with that id."""
+        fallback: str | None = None
+        for scene in self._scene_cache.cached_scenes(device_id):
+            value = scene.get("value")
+            if not isinstance(value, dict) or value.get("id") != scene_id:
+                continue
+            name = scene.get("name")
+            if not isinstance(name, str):
+                continue
+            if value.get("paramId") == param_id:
+                return name
+            fallback = fallback or name
+        return fallback
+
+    def _schedule_scene_code_fetch(self, sku: str) -> None:
+        """Fetch a SKU's scene library once per load, as a tracked background task."""
+        if sku in self._scene_code_fetches or not self._iot_credentials or self._shut_down:
+            return
+        if time.monotonic() < self._scene_code_retry_at.get(sku, 0.0):
+            return
+        self._scene_code_fetches.add(sku)
+        self._config_entry.async_create_background_task(
+            self.hass, self._async_fetch_scene_codes(sku), f"govee_scene_codes_{sku}"
+        )
+
+    async def _async_fetch_scene_codes(self, sku: str) -> None:
+        """Load a SKU's scene codes, then apply the codes its lights reported meanwhile; never raises."""
+        try:
+            codes = await self._async_bff_call(
+                lambda client, token: client.fetch_light_effect_library(token, sku),
+                "scene library",
+            )
+        except Exception as err:  # noqa: BLE001 - background task, scene names are best effort
+            _LOGGER.debug("Scene library for %s failed: %s", sku, type(err).__name__)
+            # Let a later report try again, but not before the retry delay.
+            self._scene_code_fetches.discard(sku)
+            self._scene_code_retry_at[sku] = time.monotonic() + SCENE_LIBRARY_RETRY_SECONDS
+            return
+        if codes is None:
+            # No account login right now (token rejected, re-login throttled or
+            # disabled): a later frame may try again, after the retry delay.
+            self._scene_code_fetches.discard(sku)
+            self._scene_code_retry_at[sku] = time.monotonic() + SCENE_LIBRARY_RETRY_SECONDS
+            return
+        self._scene_codes[sku] = codes
+        changed = False
+        for device_id, code in list(self._pending_scene_codes.items()):
+            device = self._devices.get(device_id)
+            if device is None or device.sku.upper() != sku:
+                continue
+            del self._pending_scene_codes[device_id]
+            state = self._states.get(device_id)
+            if state is None or self._in_optimistic_grace(state):
+                continue
+            if self._apply_scene_code(device, state, code):
+                changed = True
+        if changed:
+            self.async_set_updated_data(self._states)
 
     def _in_optimistic_grace(self, existing_state: GoveeDeviceState) -> bool:
         """Return ``True`` while a device is inside its optimistic grace window.
@@ -4266,6 +4382,17 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # same way — no capability exists for any of it (issue #200).
         if device is not None and device.supports_power_monitoring:
             state.update_power_monitoring_from_frames(self._op_frames_from(state_data), state_data.get("sta"))
+        # Lights report their mode in an ``aa 05`` frame: a scene with its
+        # library code (also one started in the Govee app), or a mode that
+        # ends the scene. Only models whose report a capture confirmed.
+        if (
+            device is not None
+            and device.sku.upper() in SCENE_STATE_FROM_FRAMES_SKUS
+            and device.supports_scenes
+            and not device.is_group
+            and not in_grace
+        ):
+            self._apply_mode_report(device, state, self._op_frames_from(state_data))
         # AQI monitors (H5106) carry live PM2.5 and a fresher temp/humidity
         # pair the same way — no Developer API field for PM2.5 at all
         # (issue #200).
@@ -4278,11 +4405,6 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # heating status and keep warm in frames.
         if device is not None and device.decodes_kettle_frames:
             self.kettles.on_push(device_id, state, state_data, self._op_frames_from(state_data))
-        # Lights report their mode in an ``aa 05`` frame: a scene with its
-        # library code (also one started in the Govee app), or a mode that
-        # ends the scene.
-        if device is not None and device.supports_scenes and not device.is_group and not in_grace:
-            self._apply_mode_report(device, state, self._op_frames_from(state_data))
 
         if was_offline:
             device = self._devices.get(device_id)
@@ -7430,105 +7552,6 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             coro.close()
             return
         self._config_entry.async_create_background_task(self.hass, coro, "govee_diy_probe")
-
-    def _apply_mode_report(self, device: GoveeDevice, state: GoveeDeviceState, frames: list[bytes]) -> None:
-        """Follow a light's ``aa 05`` mode report: adopt a reported scene, or drop one a known mode ended."""
-        report = GoveeDeviceState.mode_report_from_frames(frames)
-        if report is None:
-            return
-        mode, code = report
-        if mode == MODE_REPORT_SCENE:
-            if code:
-                self._apply_scene_code(device, state, code)
-            return
-        if mode in MODE_REPORTS_WITHOUT_SCENE:
-            # A code still waiting for its library is stale now.
-            self._pending_scene_codes.pop(device.device_id, None)
-            if state.clear_reported_scene():
-                _LOGGER.debug("Light %s reports mode 0x%02x, scene cleared", device.name, mode)
-
-    def _apply_scene_code(self, device: GoveeDevice, state: GoveeDeviceState, code: int) -> bool:
-        """Adopt the scene a light reports by its library code; True if the state changed.
-
-        The code is looked up in the SKU's scene library, fetched once per load
-        on first need (the frame is kept and applied when it arrives). A code
-        the library does not list, such as the one some lights report for a
-        scene started through the Developer API, leaves the state alone.
-        """
-        sku = device.sku.upper()
-        codes = self._scene_codes.get(sku)
-        if codes is None:
-            self._pending_scene_codes[device.device_id] = code
-            self._schedule_scene_code_fetch(sku)
-            return False
-        entry = codes.get(code)
-        if entry is None:
-            _LOGGER.debug("Scene code %s from %s is not in the %s library", code, device.name, sku)
-            return False
-        scene_id, param_id = entry
-        name = self._scene_name(device.device_id, scene_id, param_id)
-        changed = state.apply_reported_scene(str(scene_id), name, param_id)
-        if changed:
-            _LOGGER.debug("Light %s reports scene %s (%s)", device.name, name or scene_id, code)
-        return changed
-
-    def _scene_name(self, device_id: str, scene_id: int, param_id: int | None) -> str | None:
-        """The cached Developer API name of a scene: exact (id, paramId) match, else the first with that id."""
-        fallback: str | None = None
-        for scene in self._scene_cache.cached_scenes(device_id):
-            value = scene.get("value")
-            if not isinstance(value, dict) or value.get("id") != scene_id:
-                continue
-            name = scene.get("name")
-            if not isinstance(name, str):
-                continue
-            if value.get("paramId") == param_id:
-                return name
-            fallback = fallback or name
-        return fallback
-
-    def _schedule_scene_code_fetch(self, sku: str) -> None:
-        """Fetch a SKU's scene library once per load, as a tracked background task."""
-        if sku in self._scene_code_fetches or not self._iot_credentials or self._shut_down:
-            return
-        if time.monotonic() < self._scene_code_retry_at.get(sku, 0.0):
-            return
-        self._scene_code_fetches.add(sku)
-        self._config_entry.async_create_background_task(
-            self.hass, self._async_fetch_scene_codes(sku), f"govee_scene_codes_{sku}"
-        )
-
-    async def _async_fetch_scene_codes(self, sku: str) -> None:
-        """Load a SKU's scene codes, then apply the codes its lights reported meanwhile; never raises."""
-        try:
-            codes = await self._async_bff_call(
-                lambda client, token: client.fetch_light_effect_library(token, sku),
-                "scene library",
-            )
-        except Exception as err:  # noqa: BLE001 - background task, scene names are best effort
-            _LOGGER.debug("Scene library for %s failed: %s", sku, type(err).__name__)
-            # Let a later report try again, but not before the retry delay.
-            self._scene_code_fetches.discard(sku)
-            self._scene_code_retry_at[sku] = time.monotonic() + SCENE_LIBRARY_RETRY_SECONDS
-            return
-        if codes is None:
-            # No account login right now: allow a later frame to try again.
-            self._scene_code_fetches.discard(sku)
-            return
-        self._scene_codes[sku] = codes
-        changed = False
-        for device_id, code in list(self._pending_scene_codes.items()):
-            device = self._devices.get(device_id)
-            if device is None or device.sku.upper() != sku:
-                continue
-            del self._pending_scene_codes[device_id]
-            state = self._states.get(device_id)
-            if state is None or self._in_optimistic_grace(state):
-                continue
-            if self._apply_scene_code(device, state, code):
-                changed = True
-        if changed:
-            self.async_set_updated_data(self._states)
 
     async def _probe_account_diys(self, device_id: str, device: GoveeDevice) -> list[int] | None:
         """List the account's DIY codes for a device; None when it cannot be asked.

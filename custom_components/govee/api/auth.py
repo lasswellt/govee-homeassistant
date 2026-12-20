@@ -486,25 +486,27 @@ def _parse_diy_group_codes(data: Any) -> list[int]:
     return codes
 
 
-def _parse_light_effect_codes(data: Any) -> dict[int, tuple[int, int | None]]:
-    """Scene codes from a ``light-effect-libraries`` body: ``{sceneCode: (sceneId, scenceParamId)}``.
+def _parse_light_effect_codes(data: Any) -> dict[int, tuple[tuple[int, int | None], ...]]:
+    """Scene codes from a ``light-effect-libraries`` body: ``{sceneCode: ((sceneId, scenceParamId), ...)}``.
 
     ``data.categories[].scenes[]`` each carry a ``sceneId`` and a list of
     ``lightEffects``, one per variant, with the ``sceneCode`` the light
     reports and the ``scenceParamId`` (Govee's spelling) that pairs with the
-    ``sceneId`` in the Developer API's scene option value. A scene also has
-    its own ``sceneCode``; in the libraries seen so far it is 0 or repeats a
-    variant's code, so it only counts when no variant claimed it, paired with
-    the first variant's paramId. A code 0 or a missing id means no usable
-    link and is skipped, as is any malformed entry; the first scene to claim
-    a code keeps it. Never raises on shape.
+    ``sceneId`` in the Developer API's scene option value. Every variant that
+    reports a code is kept, in library order, since two scenes may share one.
+    A scene also has its own ``sceneCode``; in the libraries seen so far it is
+    0 or repeats a variant's code, so it only counts when no variant anywhere
+    claimed it, paired with the first variant's paramId. A code 0 or a missing
+    id means no usable link and is skipped, as is any malformed entry. Never
+    raises on shape.
     """
     inner = data.get("data") if isinstance(data, dict) else None
     categories = inner.get("categories") if isinstance(inner, dict) else None
     if not isinstance(categories, list):
         return {}
 
-    codes: dict[int, tuple[int, int | None]] = {}
+    codes: dict[int, list[tuple[int, int | None]]] = {}
+    fallbacks: list[tuple[int, tuple[int, int | None]]] = []
     for category in categories:
         scenes = category.get("scenes") if isinstance(category, dict) else None
         if not isinstance(scenes, list):
@@ -519,13 +521,24 @@ def _parse_light_effect_codes(data: Any) -> dict[int, tuple[int, int | None]]:
             variants = [effect for effect in effects if isinstance(effect, dict)] if isinstance(effects, list) else []
             for effect in variants:
                 code = _as_code(effect.get("sceneCode"))
-                if code and code not in codes:
-                    codes[code] = (scene_id, _as_code(effect.get("scenceParamId")))
+                if not code:
+                    continue
+                candidate = (scene_id, _as_code(effect.get("scenceParamId")))
+                claimed = codes.setdefault(code, [])
+                if candidate not in claimed:
+                    claimed.append(candidate)
             scene_code = _as_code(scene.get("sceneCode"))
-            if scene_code and scene_code not in codes:
+            if scene_code:
                 first_param = _as_code(variants[0].get("scenceParamId")) if variants else None
-                codes[scene_code] = (scene_id, first_param)
-    return codes
+                fallbacks.append((scene_code, (scene_id, first_param)))
+    variant_codes = set(codes)
+    for scene_code, candidate in fallbacks:
+        if scene_code in variant_codes:
+            continue
+        claimed = codes.setdefault(scene_code, [])
+        if candidate not in claimed:
+            claimed.append(candidate)
+    return {code: tuple(candidates) for code, candidates in codes.items()}
 
 
 def _derive_client_id(email: str) -> str:
@@ -966,7 +979,7 @@ class GoveeAuthClient:
         token: str,
         sku: str,
         client_id: str | None = None,
-    ) -> dict[int, tuple[int, int | None]]:
+    ) -> dict[int, tuple[tuple[int, int | None], ...]]:
         """Fetch a SKU's scene codes from ``appsku/v1/light-effect-libraries``.
 
         Args:
@@ -975,7 +988,8 @@ class GoveeAuthClient:
             client_id: Client ID for the headers. Defaults to the login's.
 
         Returns:
-            ``{sceneCode: (sceneId, scenceParamId)}`` for every scene variant.
+            ``{sceneCode: ((sceneId, scenceParamId), ...)}``: every scene variant
+            that reports each code, in library order.
 
         Raises:
             GoveeAuthError: HTTP 401 or an in-body 401 envelope.

@@ -45,9 +45,9 @@ COLOR_FRAME = "aa051500000000000000000000000000000000ba"
 MUSIC_FRAME = "aa051305630500ff000000000000000000000020"
 
 LIBRARY = {
-    16460: (30493, 42613),  # Aurora
-    16461: (30494, 42614),  # Forest
-    1: (30522, 42642),  # Sunset (built in)
+    16460: ((30493, 42613),),  # Aurora
+    16461: ((30494, 42614),),  # Forest
+    1: ((30522, 42642),),  # Sunset (built in)
 }
 SCENES = [
     {"name": "Aurora", "value": {"id": 30493, "paramId": 42613}},
@@ -86,16 +86,16 @@ def _library_body(*scenes: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_parse_codes_per_variant() -> None:
-    """should map every variant's sceneCode to (sceneId, scenceParamId)."""
+    """should map every variant's sceneCode to its (sceneId, scenceParamId) candidates."""
     body = _library_body(
         {"sceneId": 30493, "lightEffects": [{"sceneCode": 16460, "scenceParamId": 42613}]},
         {"sceneId": "7", "lightEffects": [{"sceneCode": "8", "scenceParamId": None}, {"sceneCode": 9}]},
     )
-    assert _parse_light_effect_codes(body) == {16460: (30493, 42613), 8: (7, None), 9: (7, None)}
+    assert _parse_light_effect_codes(body) == {16460: ((30493, 42613),), 8: ((7, None),), 9: ((7, None),)}
 
 
-def test_parse_skips_junk_and_keeps_first_claim() -> None:
-    """should skip malformed entries, code 0, and a code a later scene repeats."""
+def test_parse_skips_junk_and_keeps_every_claim() -> None:
+    """should skip malformed entries and code 0, and keep each scene that shares a code, in order."""
     body = {
         "data": {
             "categories": [
@@ -108,7 +108,13 @@ def test_parse_skips_junk_and_keeps_first_claim() -> None:
                         {"sceneId": 5, "lightEffects": "bad"},
                         {
                             "sceneId": 6,
-                            "lightEffects": [None, {"sceneCode": 0}, {"sceneCode": True}, {"sceneCode": 2}],
+                            "lightEffects": [
+                                None,
+                                {"sceneCode": 0},
+                                {"sceneCode": True},
+                                {"sceneCode": 2},
+                                {"sceneCode": 2},
+                            ],
                         },
                         {"sceneId": 7, "lightEffects": [{"sceneCode": 2}]},
                     ]
@@ -116,18 +122,27 @@ def test_parse_skips_junk_and_keeps_first_claim() -> None:
             ]
         }
     }
-    assert _parse_light_effect_codes(body) == {2: (6, None)}
+    assert _parse_light_effect_codes(body) == {2: ((6, None), (7, None))}
 
 
 def test_parse_scene_level_code_as_fallback() -> None:
-    """should use a scene's own sceneCode only when no variant claimed it."""
+    """should use a scene's own sceneCode only when no variant anywhere claimed it."""
     body = _library_body(
         {"sceneId": 1, "sceneCode": 11, "lightEffects": [{"sceneCode": 11, "scenceParamId": 101}]},
         {"sceneId": 2, "sceneCode": 22, "lightEffects": [{"sceneCode": 0, "scenceParamId": 202}]},
         {"sceneId": 3, "sceneCode": 33},
         {"sceneId": 4, "sceneCode": 0, "lightEffects": [{"sceneCode": 0}]},
+        {"sceneId": 5, "sceneCode": 44},
+        {"sceneId": 6, "lightEffects": [{"sceneCode": 44, "scenceParamId": 606}]},
+        {"sceneId": 7, "sceneCode": 33},
+        {"sceneId": 3, "sceneCode": 33},
     )
-    assert _parse_light_effect_codes(body) == {11: (1, 101), 22: (2, 202), 33: (3, None)}
+    assert _parse_light_effect_codes(body) == {
+        11: ((1, 101),),
+        22: ((2, 202),),
+        33: ((3, None), (7, None)),
+        44: ((6, 606),),
+    }
 
 
 @pytest.mark.parametrize("data", [None, [], {"data": None}, {"data": {}}, {"data": {"categories": "x"}}])
@@ -169,7 +184,7 @@ async def test_request_shape() -> None:
     body = _library_body({"sceneId": 30493, "lightEffects": [{"sceneCode": 16460, "scenceParamId": 42613}]})
     client = _auth(_response(200, body), captured)
 
-    assert await client.fetch_light_effect_library(TOKEN, SKU) == {16460: (30493, 42613)}
+    assert await client.fetch_light_effect_library(TOKEN, SKU) == {16460: ((30493, 42613),)}
 
     assert captured["url"] == GOVEE_LIGHT_EFFECT_LIBRARY_URL
     assert captured["params"] == {"sku": SKU}
@@ -433,6 +448,70 @@ class TestCoordinatorWithLibrary:
         assert plain.active_scene is None
         assert coord._pending_scene_codes == {}
 
+    @pytest.mark.parametrize("frame", [AURORA_FRAME, COLOR_FRAME, MUSIC_FRAME])
+    def test_unverified_model_is_left_alone(self, frame: str) -> None:
+        """should neither adopt nor clear a scene on a model whose report no capture confirmed."""
+        coord, pending = _coordinator()
+        state = _add(coord, OTHER, sku="H6199")
+        state.active_scene, state.active_scene_name, state.active_scene_param_id = "30494", "Forest", 42614
+        coord._scene_codes["H6199"] = dict(LIBRARY)
+        _push(coord, frame, OTHER)
+        assert (state.active_scene, state.active_scene_name) == ("30494", "Forest")
+        assert coord._pending_scene_codes == {}
+        assert pending == []
+
+    def test_shared_code_keeps_the_active_candidate(self) -> None:
+        """should keep the active scene when it is one of the scenes sharing the reported code."""
+        coord, state = self._ready()
+        coord._scene_codes[SKU] = {16460: ((30493, 42613), (30494, 42614))}
+        state.active_scene, state.active_scene_name, state.active_scene_param_id = "30494", "Forest", 42614
+        state.last_scene_id, state.last_scene_name, state.last_scene_param_id = "30494", "Forest", 42614
+        _push(coord, AURORA_FRAME)
+        assert (state.active_scene, state.active_scene_name, state.active_scene_param_id) == ("30494", "Forest", 42614)
+        assert state.last_scene_name == "Forest"
+
+    def test_shared_code_ends_other_modes_without_switching_scene(self) -> None:
+        """should end music mode yet keep the matching active scene."""
+        coord, state = self._ready()
+        coord._scene_codes[SKU] = {16460: ((30493, 42613), (30494, 42614))}
+        state.active_scene, state.active_scene_name, state.active_scene_param_id = "30494", "Forest", 42614
+        state.music_mode_enabled = True
+        _push(coord, AURORA_FRAME)
+        assert state.active_scene == "30494"
+        assert state.music_mode_enabled is False
+
+    def test_shared_code_adopts_first_when_active_is_not_a_candidate(self) -> None:
+        """should adopt the first scene in library order when the active scene does not share the code."""
+        coord, state = self._ready()
+        coord._scene_codes[SKU] = {16460: ((30493, 42613), (30494, 42614))}
+        state.active_scene, state.active_scene_name, state.active_scene_param_id = "30522", "Sunset", 42642
+        _push(coord, AURORA_FRAME)
+        assert (state.active_scene, state.active_scene_name) == ("30493", "Aurora")
+
+    def test_shared_code_other_variant_of_active_scene_is_not_a_match(self) -> None:
+        """should match on id and paramId, so a different variant of the active scene is a change."""
+        coord, state = self._ready()
+        coord._scene_codes[SKU] = {16460: ((30493, 42613), (30494, 42614))}
+        state.active_scene, state.active_scene_name, state.active_scene_param_id = "30494", "Forest", 99
+        _push(coord, AURORA_FRAME)
+        assert state.active_scene == "30493"
+
+    def test_code_matching_active_diy_scene_is_left_alone(self) -> None:
+        """should not turn an active DIY scene into a library scene that happens to share its code."""
+        coord, state = self._ready()
+        state.active_diy_scene = "16460"
+        _push(coord, AURORA_FRAME)
+        assert state.active_diy_scene == "16460"
+        assert state.active_scene is None
+
+    def test_library_scene_still_ends_an_unrelated_diy_scene(self) -> None:
+        """should adopt a reported library scene over an active DIY scene with another code."""
+        coord, state = self._ready()
+        state.active_diy_scene = "777"
+        _push(coord, AURORA_FRAME)
+        assert state.active_scene == "30493"
+        assert state.active_diy_scene is None
+
 
 class TestSceneName:
     def _coord(self, scenes: list[dict[str, Any]]) -> GoveeCoordinator:
@@ -503,8 +582,8 @@ class TestLibraryFetch:
 
         operation = coord._async_bff_call.await_args.args[0]
         auth = MagicMock()
-        auth.fetch_light_effect_library = AsyncMock(return_value={1: (2, 3)})
-        assert await operation(auth, "tok") == {1: (2, 3)}
+        auth.fetch_light_effect_library = AsyncMock(return_value={1: ((2, 3),)})
+        assert await operation(auth, "tok") == {1: ((2, 3),)}
         auth.fetch_light_effect_library.assert_awaited_once_with("tok", SKU)
 
     async def test_pending_code_of_other_sku_or_removed_device_kept_or_dropped(self) -> None:
@@ -548,16 +627,27 @@ class TestLibraryFetch:
         assert state.active_scene is None
         coord.async_set_updated_data.assert_not_called()
 
-    async def test_no_login_allows_a_later_try(self) -> None:
+    async def test_rejected_token_waits_for_the_retry_delay(self) -> None:
+        """should not fetch again on every report while the account login is unavailable."""
         coord, pending = _coordinator()
-        _add(coord)
+        state = _add(coord)
         coord._async_bff_call = AsyncMock(return_value=None)  # type: ignore[method-assign]
         _push(coord, AURORA_FRAME)
         await _drain(pending)
         assert SKU not in coord._scene_codes
+        assert coord._scene_code_retry_at[SKU] > time.monotonic() + 500
+
+        _push(coord, AURORA_FRAME)
+        _push(coord, AURORA_FRAME)
+        assert pending == []
+        assert coord._async_bff_call.await_count == 1
+
+        coord._scene_code_retry_at[SKU] = time.monotonic() - 1
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
         _push(coord, AURORA_FRAME)
         assert len(pending) == 1
         await _drain(pending)
+        assert state.active_scene == "30493"
 
     async def test_failure_is_swallowed_and_retried_after_delay(self) -> None:
         coord, pending = _coordinator()
