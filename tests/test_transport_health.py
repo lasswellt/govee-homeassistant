@@ -42,6 +42,7 @@ def _bare_coordinator() -> GoveeCoordinator:
     coord._scene_report_hold_until = {}
     coord._mode_changes_in_flight = {}
     coord._guessed_scenes = {}
+    coord._pending_scene_clears = {}
     return coord
 
 

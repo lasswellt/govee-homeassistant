@@ -627,6 +627,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # device_id -> the (sceneId, paramId) shown as a guess among scenes
         # sharing a reported code; a guess is never kept as last_scene_*.
         self._guessed_scenes: dict[str, tuple[int, int | None]] = {}
+        # device_id -> a colour or music mode report (its mode byte) received
+        # while a mode change was in flight, applied if every change fails.
+        self._pending_scene_clears: dict[str, int] = {}
 
         # BLE passthrough manager for MQTT-based commands
         self._ble_manager = BlePassthroughManager(
@@ -1857,9 +1860,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             (
                 candidate
                 for candidate in candidates
-                if candidate != guess
-                and state.active_scene == str(candidate[0])
-                and state.active_scene_param_id == candidate[1]
+                if state.active_scene == str(candidate[0]) and state.active_scene_param_id == candidate[1]
             ),
             None,
         )
@@ -1869,7 +1870,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # scene to restore later (turning Music Mode off restores last_scene),
         # also once its name loads: it stays marked as a guess until HA or a
         # unique code confirms a scene.
-        remember = active is not None or len(candidates) == 1
+        remember = len(candidates) == 1 or (active is not None and active != guess)
         if remember:
             self._guessed_scenes.pop(device.device_id, None)
         else:
@@ -1953,13 +1954,19 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             self.async_set_updated_data(self._states)
 
     def _replay_pending_scene(self, device_id: str) -> None:
-        """Apply a report kept through a failed mode change, once its library is loaded."""
-        code = self._pending_scene_codes.get(device_id)
+        """Apply a report kept through a failed mode change: a clear, or a scene once its library is loaded."""
         device = self._devices.get(device_id)
         state = self._states.get(device_id)
-        if code is None or device is None or state is None or device.sku.upper() not in self._scene_codes:
+        if device is None or state is None or self._scene_reports_held(device_id):
             return
-        if self._scene_reports_held(device_id):
+        mode = self._pending_scene_clears.pop(device_id, None)
+        if mode is not None:
+            self._guessed_scenes.pop(device_id, None)
+            if state.clear_reported_scene(music=mode == MODE_REPORT_MUSIC):
+                self.async_set_updated_data(self._states)
+            return
+        code = self._pending_scene_codes.get(device_id)
+        if code is None or device.sku.upper() not in self._scene_codes:
             return
         del self._pending_scene_codes[device_id]
         if self._apply_scene_code(device, state, code):
@@ -1997,6 +2004,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         mode changes are still in flight, the hold stays open until they end.
         """
         self._pending_scene_codes.pop(device_id, None)
+        self._pending_scene_clears.pop(device_id, None)
         self._guessed_scenes.pop(device_id, None)
         flight = self._mode_changes_in_flight.get(device_id)
         if flight is not None:
@@ -2026,17 +2034,39 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """Keep the newest mode report while a mode change is in flight, for replay if it fails.
 
         A scene code becomes the waiting report (its library is fetched if
-        needed); any other mode report makes a waiting one stale.
+        needed); a colour or music report becomes a waiting clear; any other
+        mode report only makes a waiting one stale.
         """
         report = GoveeDeviceState.mode_report_from_frames(frames)
         if report is None:
             return
         mode, code = report
+        device_id = device.device_id
+        self._pending_scene_clears.pop(device_id, None)
         if mode == MODE_REPORT_SCENE and code:
-            self._pending_scene_codes[device.device_id] = code
+            self._pending_scene_codes[device_id] = code
             sku = device.sku.upper()
             if sku not in self._scene_codes:
                 self._schedule_scene_code_fetch(sku)
+            return
+        self._pending_scene_codes.pop(device_id, None)
+        if mode in MODE_REPORTS_WITHOUT_SCENE:
+            self._pending_scene_clears[device_id] = mode
+
+    def _note_report_in_grace(self, device: GoveeDevice, frames: list[bytes]) -> None:
+        """Keep the waiting report current while an unrelated optimistic grace skips the state update.
+
+        A scene code is kept only while its library is still loading (the
+        fetch applies it); any other mode report makes a waiting code stale.
+        """
+        report = GoveeDeviceState.mode_report_from_frames(frames)
+        if report is None:
+            return
+        mode, code = report
+        sku = device.sku.upper()
+        if mode == MODE_REPORT_SCENE and code and sku not in self._scene_codes:
+            self._pending_scene_codes[device.device_id] = code
+            self._schedule_scene_code_fetch(sku)
             return
         self._pending_scene_codes.pop(device.device_id, None)
 
@@ -4537,10 +4567,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             and device.sku.upper() in SCENE_STATE_FROM_FRAMES_SKUS
             and device.supports_scenes
             and not device.is_group
-            and not in_grace
         ):
             if device_id in self._mode_changes_in_flight:
                 self._note_report_in_flight(device, self._op_frames_from(state_data))
+            elif in_grace:
+                self._note_report_in_grace(device, self._op_frames_from(state_data))
             elif not self._scene_reports_held(device_id):
                 self._apply_mode_report(device, state, self._op_frames_from(state_data))
         # AQI monitors (H5106) carry live PM2.5 and a fresher temp/humidity

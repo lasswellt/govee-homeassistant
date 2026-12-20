@@ -200,6 +200,7 @@ class TestDreamviewOffOnPassthrough:
         coordinator._scene_report_hold_until = {}
         coordinator._mode_changes_in_flight = {}
         coordinator._guessed_scenes = {}
+        coordinator._pending_scene_clears = {}
         coordinator.update_interval = None
         return coordinator
 

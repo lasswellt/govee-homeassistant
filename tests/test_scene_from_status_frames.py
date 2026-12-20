@@ -552,6 +552,20 @@ class TestCoordinatorWithLibrary:
         assert state.active_scene_name == "Aurora"
         assert (state.last_scene_id, state.last_scene_name) == ("30522", "Sunset")
 
+    def test_compatible_guess_stays_shown_for_another_shared_code(self) -> None:
+        """should keep a displayed guess that a later code also allows, still not remembering it."""
+        coord, state = self._ready()
+        coord._scene_codes[SKU] = {
+            16460: ((30493, 42613), (30494, 42614)),
+            1: ((30522, 42642), (30493, 42613)),
+        }
+        state.last_scene_id = "30522"
+        _push(coord, AURORA_FRAME)
+        _push(coord, _frame(1))
+        assert state.active_scene == "30493"
+        assert state.last_scene_id == "30522"
+        assert coord._guessed_scenes == {DEV: (30493, 42613)}
+
     async def test_ha_selection_confirms_a_guessed_scene(self) -> None:
         coord, state = self._ready()
         coord._scene_codes[SKU] = {16460: ((30493, 42613), (30494, 42614))}
@@ -899,6 +913,97 @@ class TestLibraryFetch:
         assert state.active_scene == ("30493" if kept else None)
         for coro in pending:
             coro.close()
+
+    @pytest.mark.parametrize("frame, music_stays", [(COLOR_FRAME, False), (MUSIC_FRAME, True)])
+    async def test_failed_change_replays_a_colour_or_music_report(self, frame: str, music_stays: bool) -> None:
+        """should clear a displayed scene after a failed command when the light reported colour or music meanwhile."""
+        coord, state = TestCoordinatorWithLibrary()._ready()
+        coord._command_confirmer = None
+        _push(coord, AURORA_FRAME)
+        state.music_mode_enabled = True
+
+        async def dispatch(*_args: Any, **_kw: Any) -> bool:
+            _push(coord, frame)
+            return False
+
+        coord._async_control_tracking_segments = dispatch  # type: ignore[method-assign]
+        assert await coord.async_control_device(DEV, ColorCommand(color=RGBColor(0, 255, 0))) is False
+        assert state.active_scene is None
+        assert state.music_mode_enabled is music_stays
+        assert coord._pending_scene_clears == {}
+
+    async def test_newer_scene_report_replaces_a_waiting_clear(self) -> None:
+        coord, state = TestCoordinatorWithLibrary()._ready()
+        coord._command_confirmer = None
+
+        async def dispatch(*_args: Any, **_kw: Any) -> bool:
+            _push(coord, COLOR_FRAME)
+            _push(coord, AURORA_FRAME)
+            return False
+
+        coord._async_control_tracking_segments = dispatch  # type: ignore[method-assign]
+        assert await coord.async_control_device(DEV, ColorCommand(color=RGBColor(0, 255, 0))) is False
+        assert state.active_scene == "30493"
+
+    async def test_successful_change_discards_a_waiting_clear(self) -> None:
+        coord, state = TestCoordinatorWithLibrary()._ready()
+        coord._command_confirmer = None
+        _push(coord, AURORA_FRAME)
+
+        async def dispatch(*_args: Any, **_kw: Any) -> bool:
+            _push(coord, COLOR_FRAME)
+            return True
+
+        coord._async_control_tracking_segments = dispatch  # type: ignore[method-assign]
+        assert await coord.async_control_device(DEV, SceneCommand(scene_id=30493, scene_name="Aurora", param_id=42613))
+        assert coord._pending_scene_clears == {}
+        assert state.active_scene == "30493"
+
+    def test_replay_of_a_clear_waits_for_the_hold_and_needs_state(self) -> None:
+        coord, state = TestCoordinatorWithLibrary()._ready()
+        _push(coord, AURORA_FRAME)
+        coord._pending_scene_clears[DEV] = 0x15
+        coord._scene_report_hold_until[DEV] = time.monotonic() + 60
+        coord._replay_pending_scene(DEV)
+        assert state.active_scene == "30493"
+        del coord._scene_report_hold_until[DEV]
+        coord._replay_pending_scene("missing")
+        coord._replay_pending_scene(DEV)
+        assert state.active_scene is None
+        coord._pending_scene_clears[DEV] = 0x15
+        coord._replay_pending_scene(DEV)
+        assert coord._pending_scene_clears == {}
+
+    @pytest.mark.parametrize("frame, kept", [(COLOR_FRAME, None), (AURORA_FRAME, 16460), (_frame(0), None)])
+    def test_report_in_unrelated_grace_keeps_the_waiting_report_current(
+        self, frame: bytes | str, kept: int | None
+    ) -> None:
+        """should update a waiting report during a power/brightness grace without changing what HA shows."""
+        coord, pending = _coordinator()
+        state = _add(coord)
+        coord._pending_scene_codes = {DEV: 1}
+        state.apply_optimistic_brightness(40)
+        _push(coord, frame)
+        assert coord._pending_scene_codes.get(DEV) == kept
+        assert state.active_scene is None
+        for coro in pending:
+            coro.close()
+
+    def test_push_without_mode_report_in_unrelated_grace_keeps_the_waiting_report(self) -> None:
+        coord, _ = _coordinator()
+        state = _add(coord)
+        coord._pending_scene_codes = {DEV: 1}
+        state.apply_optimistic_brightness(40)
+        _push(coord, "aa11001e0f0f00ff320000000000000000000068")
+        assert coord._pending_scene_codes == {DEV: 1}
+
+    def test_report_in_unrelated_grace_with_library_loaded_is_not_kept(self) -> None:
+        coord, state = TestCoordinatorWithLibrary()._ready()
+        coord._pending_scene_codes = {DEV: 1}
+        state.apply_optimistic_brightness(40)
+        _push(coord, AURORA_FRAME)
+        assert coord._pending_scene_codes == {}
+        assert state.active_scene is None
 
     def test_report_in_flight_without_library_schedules_fetch_and_ignores_other_frames(self) -> None:
         coord, pending = _coordinator()
