@@ -8,6 +8,7 @@ scene id and paramId. Golden frames below are from an H1AB1 (COB Strip Light 2).
 
 from __future__ import annotations
 
+import asyncio
 import math
 import time
 from contextlib import asynccontextmanager
@@ -24,6 +25,7 @@ from custom_components.govee.api.auth import (
     _parse_light_effect_codes,
 )
 from custom_components.govee.api.exceptions import GoveeApiError, GoveeAuthError
+from custom_components.govee import coordinator as coordinator_module
 from custom_components.govee.coordinator import GoveeCoordinator
 from custom_components.govee.models import GoveeCapability, GoveeDevice, GoveeDeviceState
 from custom_components.govee.models import RGBColor
@@ -544,6 +546,29 @@ class TestCoordinatorWithLibrary:
         assert state.active_scene == "30493"
         assert (state.last_scene_id, state.last_scene_name, state.last_scene_param_id) == ("30522", "Sunset", 42642)
 
+        # The name loads later; the same report must not promote the guess.
+        state.active_scene_name = None
+        _push(coord, AURORA_FRAME)
+        assert state.active_scene_name == "Aurora"
+        assert (state.last_scene_id, state.last_scene_name) == ("30522", "Sunset")
+
+    async def test_ha_selection_confirms_a_guessed_scene(self) -> None:
+        coord, state = self._ready()
+        coord._scene_codes[SKU] = {16460: ((30493, 42613), (30494, 42614))}
+        coord._command_confirmer = None
+        coord._async_control_tracking_segments = AsyncMock(return_value=True)  # type: ignore[method-assign]
+        _push(coord, AURORA_FRAME)
+        assert coord._guessed_scenes == {DEV: (30493, 42613)}
+        assert await coord.async_control_device(DEV, SceneCommand(scene_id=30493, scene_name="Aurora", param_id=42613))
+        assert coord._guessed_scenes == {}
+
+    def test_colour_report_forgets_a_guess(self) -> None:
+        coord, state = self._ready()
+        coord._scene_codes[SKU] = {16460: ((30493, 42613), (30494, 42614))}
+        _push(coord, AURORA_FRAME)
+        _push(coord, COLOR_FRAME)
+        assert coord._guessed_scenes == {}
+
     def test_shared_code_other_variant_of_active_scene_is_not_a_match(self) -> None:
         """should match on id and paramId, so a different variant of the active scene is a change."""
         coord, state = self._ready()
@@ -819,6 +844,82 @@ class TestLibraryFetch:
         assert await coord.async_control_device(DEV, ColorCommand(color=RGBColor(0, 255, 0))) is success
         assert coord._pending_scene_codes == {}
         assert state.active_scene == (None if success else "30493")
+
+    @pytest.mark.parametrize("results", [(True, False), (False, True), (False, False), (True, True)])
+    async def test_overlapping_mode_changes_settle_after_the_last(self, results: tuple[bool, bool]) -> None:
+        """should hold reports until both overlapping commands end; any success starts the timed hold."""
+        coord, _ = _coordinator()
+        state = _add(coord)
+        coord._scene_codes[SKU] = dict(LIBRARY)
+        coord._command_confirmer = None
+        release = [asyncio.Event(), asyncio.Event()]
+        calls = iter(range(2))
+
+        async def dispatch(*_args: Any, **_kw: Any) -> bool:
+            index = next(calls)
+            await release[index].wait()
+            return results[index]
+
+        coord._async_control_tracking_segments = dispatch  # type: ignore[method-assign]
+        command = ColorCommand(color=RGBColor(0, 255, 0))
+        first = asyncio.ensure_future(coord.async_control_device(DEV, command))
+        second = asyncio.ensure_future(coord.async_control_device(DEV, command))
+        await asyncio.sleep(0)
+        release[0].set()
+        assert await first is results[0]
+        assert coord._scene_report_hold_until[DEV] == math.inf
+        release[1].set()
+        assert await second is results[1]
+
+        assert coord._mode_changes_in_flight == {}
+        if any(results):
+            assert time.monotonic() < coord._scene_report_hold_until[DEV] < math.inf
+        else:
+            assert DEV not in coord._scene_report_hold_until
+            _push(coord, AURORA_FRAME)
+            assert state.active_scene == "30493"
+
+    @pytest.mark.parametrize("frame, kept", [(COLOR_FRAME, None), (AURORA_FRAME, 16460), (_frame(0), None)])
+    async def test_newest_report_in_flight_decides_the_replay(self, frame: bytes | str, kept: int | None) -> None:
+        """should let a report that arrives during an in-flight command replace or drop the waiting one."""
+        coord, pending = _coordinator()
+        state = _add(coord)
+        coord._command_confirmer = None
+        coord._pending_scene_codes = {DEV: 1}
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+
+        async def dispatch(*_args: Any, **_kw: Any) -> bool:
+            _push(coord, frame)
+            assert coord._pending_scene_codes.get(DEV) == kept
+            await coord._async_fetch_scene_codes(SKU)
+            return False
+
+        coord._async_control_tracking_segments = dispatch  # type: ignore[method-assign]
+        assert await coord.async_control_device(DEV, ColorCommand(color=RGBColor(0, 255, 0))) is False
+        assert state.active_scene == ("30493" if kept else None)
+        for coro in pending:
+            coro.close()
+
+    def test_report_in_flight_without_library_schedules_fetch_and_ignores_other_frames(self) -> None:
+        coord, pending = _coordinator()
+        _add(coord)
+        coord._mode_changes_in_flight[DEV] = coordinator_module._ModeChangeFlight(previous_hold=None, count=1)
+        coord._on_mqtt_state_update(DEV, {"onOff": 1})
+        assert coord._pending_scene_codes == {}
+        _push(coord, AURORA_FRAME)
+        assert coord._pending_scene_codes == {DEV: 16460}
+        assert len(pending) == 1
+        pending.pop().close()
+
+    async def test_passthrough_success_during_another_in_flight_change_keeps_the_hold_open(self) -> None:
+        coord, _ = _coordinator()
+        _add(coord)
+        flight = coordinator_module._ModeChangeFlight(previous_hold=None, count=1)
+        coord._mode_changes_in_flight[DEV] = flight
+        coord._scene_report_hold_until[DEV] = math.inf
+        coord._note_scene_superseded(DEV)
+        assert flight.succeeded is True
+        assert coord._scene_report_hold_until[DEV] == math.inf
 
     def test_replay_waits_for_library_and_hold(self) -> None:
         """should leave a kept report alone without a loaded library or while a hold runs."""

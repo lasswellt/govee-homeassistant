@@ -40,6 +40,8 @@ def _bare_coordinator() -> GoveeCoordinator:
     # async_control_device drops a scene report still waiting for its library.
     coord._pending_scene_codes = {}
     coord._scene_report_hold_until = {}
+    coord._mode_changes_in_flight = {}
+    coord._guessed_scenes = {}
     return coord
 
 
