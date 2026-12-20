@@ -8,6 +8,7 @@ scene id and paramId. Golden frames below are from an H1AB1 (COB Strip Light 2).
 
 from __future__ import annotations
 
+import math
 import time
 from contextlib import asynccontextmanager
 from typing import Any
@@ -534,6 +535,15 @@ class TestCoordinatorWithLibrary:
         _push(coord, AURORA_FRAME)
         assert (state.active_scene, state.active_scene_name) == ("30493", "Aurora")
 
+    def test_shared_code_guess_is_not_kept_to_restore(self) -> None:
+        """should show a guessed scene but keep the user's last scene as the one to restore."""
+        coord, state = self._ready()
+        coord._scene_codes[SKU] = {16460: ((30493, 42613), (30494, 42614))}
+        state.last_scene_id, state.last_scene_name, state.last_scene_param_id = "30522", "Sunset", 42642
+        _push(coord, AURORA_FRAME)
+        assert state.active_scene == "30493"
+        assert (state.last_scene_id, state.last_scene_name, state.last_scene_param_id) == ("30522", "Sunset", 42642)
+
     def test_shared_code_other_variant_of_active_scene_is_not_a_match(self) -> None:
         """should match on id and paramId, so a different variant of the active scene is a change."""
         coord, state = self._ready()
@@ -647,12 +657,13 @@ class TestLibraryFetch:
         assert coord._pending_scene_codes == {OTHER: 7, "GONE": 1}
         assert pending == []
 
-    async def test_pending_code_inside_grace_or_without_state_not_applied(self) -> None:
+    async def test_pending_code_inside_hold_or_without_state_not_applied(self) -> None:
         coord, _ = _coordinator()
         state = _add(coord)
         _add(coord, OTHER)
         del coord._states[OTHER]
         state.apply_optimistic_scene("30494", "Forest", 42614)
+        coord._scene_report_hold_until[DEV] = time.monotonic() + 60
         coord._pending_scene_codes = {DEV: 16460, OTHER: 1}
         coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
 
@@ -761,6 +772,73 @@ class TestLibraryFetch:
         assert coord._pending_scene_codes == {DEV: 16460}
         await _drain(pending)
         assert state.active_scene == "30493"
+
+    async def test_pending_code_applied_through_unrelated_optimistic_grace(self) -> None:
+        """should adopt a waiting code when only a power/brightness grace is open, not a scene hold."""
+        coord, _ = _coordinator()
+        state = _add(coord)
+        state.apply_optimistic_brightness(40)
+        coord._pending_scene_codes = {DEV: 16460}
+        coord._async_bff_call = AsyncMock(return_value=dict(LIBRARY))  # type: ignore[method-assign]
+        await coord._async_fetch_scene_codes(SKU)
+        assert state.active_scene == "30493"
+
+    async def test_scene_reports_held_while_mode_change_in_flight(self) -> None:
+        """should ignore a report that arrives while a mode-changing command is still being sent."""
+        coord, _ = _coordinator()
+        state = _add(coord)
+        coord._scene_codes[SKU] = dict(LIBRARY)
+        coord._command_confirmer = None
+        seen: list[str | None] = []
+
+        async def dispatch(*_args: Any, **_kw: Any) -> bool:
+            _push(coord, AURORA_FRAME)
+            seen.append(state.active_scene)
+            return True
+
+        coord._async_control_tracking_segments = dispatch  # type: ignore[method-assign]
+        assert await coord.async_control_device(DEV, ColorCommand(color=RGBColor(0, 255, 0)))
+        assert seen == [None]
+        assert time.monotonic() < coord._scene_report_hold_until[DEV] < math.inf
+
+    @pytest.mark.parametrize("previous", [None, 123.0])
+    async def test_failed_or_raising_mode_change_restores_previous_hold(self, previous: float | None) -> None:
+        coord, _ = _coordinator()
+        _add(coord)
+        coord._command_confirmer = None
+        if previous is not None:
+            coord._scene_report_hold_until[DEV] = previous
+        coord._async_control_tracking_segments = AsyncMock(return_value=False)  # type: ignore[method-assign]
+        assert await coord.async_control_device(DEV, ColorCommand(color=RGBColor(0, 255, 0))) is False
+        assert coord._scene_report_hold_until.get(DEV) == previous
+
+        coord._async_control_tracking_segments = AsyncMock(side_effect=RuntimeError("boom"))  # type: ignore[method-assign]
+        with pytest.raises(RuntimeError):
+            await coord.async_control_device(DEV, ColorCommand(color=RGBColor(0, 255, 0)))
+        assert coord._scene_report_hold_until.get(DEV) == previous
+
+    @pytest.mark.parametrize("path", ["diy", "music", "dreamview"])
+    async def test_passthrough_fallback_supersedes_waiting_report(self, path: str) -> None:
+        """should drop a waiting code and hold reports after a successful BLE passthrough mode change."""
+        coord, _ = _coordinator()
+        _add(coord)
+        coord._pending_scene_codes = {DEV: 16460}
+        ble = MagicMock()
+        ble.available = True
+        ble.async_send_diy_scene = AsyncMock(return_value=True)
+        ble.async_send_music_mode = AsyncMock(return_value=True)
+        ble.async_send_dreamview = AsyncMock(return_value=True)
+        coord._ble_manager = ble
+        coord.async_control_device = AsyncMock(return_value=False)  # type: ignore[method-assign]
+        coord._rest_disable_music_mode = AsyncMock(return_value=False)  # type: ignore[method-assign]
+        if path == "diy":
+            assert await coord.async_send_diy_scene(DEV, 9, "Mine") is True
+        elif path == "music":
+            assert await coord.async_send_music_mode(DEV, True) is True
+        else:
+            assert await coord.async_send_dreamview(DEV, True) is True
+        assert coord._pending_scene_codes == {}
+        assert coord._scene_reports_held(DEV)
 
     async def test_scene_reports_held_after_ha_mode_change_despite_unrelated_push(self) -> None:
         """should ignore reported scenes for the grace window after an HA mode change, even past other pushes."""

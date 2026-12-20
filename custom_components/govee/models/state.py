@@ -794,7 +794,9 @@ class GoveeDeviceState:
             changed = True
         return changed
 
-    def apply_reported_scene(self, scene_id: str, scene_name: str | None, param_id: int | None) -> bool:
+    def apply_reported_scene(
+        self, scene_id: str, scene_name: str | None, param_id: int | None, *, remember: bool = True
+    ) -> bool:
         """Adopt the scene the light itself reports as running.
 
         Unlike :meth:`apply_optimistic_scene` this is a confirmed value, so it
@@ -807,6 +809,9 @@ class GoveeDeviceState:
             scene_id: Developer API scene id, as a string like ``active_scene``.
             scene_name: Display name, when the scene catalog knows it.
             param_id: Developer API ``paramId`` of the reported variant.
+            remember: Also keep it as ``last_scene_*``, the scene to restore
+                later. False when the scene is a guess among several that
+                share the reported code.
 
         Returns:
             True if any scene or mode field changed.
@@ -824,9 +829,10 @@ class GoveeDeviceState:
         self.active_scene = scene_id
         self.active_scene_name = name
         self.active_scene_param_id = param_id
-        self.last_scene_id = scene_id
-        self.last_scene_name = name
-        self.last_scene_param_id = param_id
+        if remember:
+            self.last_scene_id = scene_id
+            self.last_scene_name = name
+            self.last_scene_param_id = param_id
         self.active_diy_scene = None
         self.music_mode_enabled = False
         self.music_mode_value = None

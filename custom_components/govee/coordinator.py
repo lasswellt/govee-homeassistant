@@ -9,6 +9,7 @@ import asyncio
 import copy
 import dataclasses
 import logging
+import math
 import time
 import zlib
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
@@ -1829,16 +1830,20 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if state.active_diy_scene and state.active_diy_scene == str(code):
             _LOGGER.debug("Scene code %s from %s matches its active DIY scene, kept", code, device.name)
             return False
-        scene_id, param_id = next(
+        active = next(
             (
                 candidate
                 for candidate in candidates
                 if state.active_scene == str(candidate[0]) and state.active_scene_param_id == candidate[1]
             ),
-            candidates[0],
+            None,
         )
+        scene_id, param_id = active or candidates[0]
         name = self._scene_name(device.device_id, scene_id, param_id)
-        changed = state.apply_reported_scene(str(scene_id), name, param_id)
+        # A guess among scenes sharing the code is shown, but not kept as the
+        # scene to restore later (turning Music Mode off restores last_scene).
+        remember = active is not None or len(candidates) == 1
+        changed = state.apply_reported_scene(str(scene_id), name, param_id, remember=remember)
         if changed:
             _LOGGER.debug("Light %s reports scene %s (%s)", device.name, name or scene_id, code)
         return changed
@@ -1903,7 +1908,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 continue
             del self._pending_scene_codes[device_id]
             state = self._states.get(device_id)
-            if state is None or self._in_optimistic_grace(state) or self._scene_reports_held(device_id):
+            # Only an HA mode change holds the report back: a power or
+            # brightness command's grace leaves the reported scene valid.
+            if state is None or self._scene_reports_held(device_id):
                 continue
             if self._apply_scene_code(device, state, code):
                 changed = True
@@ -1931,6 +1938,17 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """Length of the optimistic grace window: two poll intervals, capped."""
         poll_seconds = self.update_interval.total_seconds() if self.update_interval is not None else 60.0
         return min(2 * poll_seconds, OPTIMISTIC_GRACE_CAP_SECONDS)
+
+    def _note_scene_superseded(self, device_id: str) -> None:
+        """Record that HA just changed a light's mode, after any successful transport.
+
+        A scene report still waiting for its SKU's library predates the change,
+        so applying it once the library arrives would undo it; it is dropped.
+        Reports for the next grace window may predate the change too, so they
+        are held (an unrelated MQTT push does not end the hold).
+        """
+        self._pending_scene_codes.pop(device_id, None)
+        self._scene_report_hold_until[device_id] = time.monotonic() + self._optimistic_grace_seconds()
 
     def _scene_reports_held(self, device_id: str) -> bool:
         """Whether a light's scene reports are ignored after an HA mode change (see ``async_control_device``)."""
@@ -5994,15 +6012,25 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # Before dispatch: a newer command makes a pending confirm stale, and
         # the confirm compares against the value from before this one (#245).
         pending = confirmer.prepare(device_id, command) if confirmer is not None else None
-        success = await self._async_control_tracking_segments(device_id, command, confirm=pending)
-        if success and _ends_reported_scene(command):
-            # A scene report still waiting for its SKU's library predates this
-            # mode change, so applying it once the library arrives would undo
-            # it. A failed command, or one that leaves the mode alone (power,
-            # brightness), keeps the report: the scene may still be running.
-            # Reports for the next grace window may predate the change too.
-            self._pending_scene_codes.pop(device_id, None)
-            self._scene_report_hold_until[device_id] = time.monotonic() + self._optimistic_grace_seconds()
+        if not _ends_reported_scene(command):
+            success = await self._async_control_tracking_segments(device_id, command, confirm=pending)
+        else:
+            # Hold scene reports while the mode change is in flight: one sent
+            # before it must not undo the state it writes. A failed command, or
+            # one that leaves the mode alone (power, brightness), keeps the
+            # waiting report and the previous hold: the scene may still run.
+            previous_hold = self._scene_report_hold_until.get(device_id)
+            self._scene_report_hold_until[device_id] = math.inf
+            success = False
+            try:
+                success = await self._async_control_tracking_segments(device_id, command, confirm=pending)
+            finally:
+                if success:
+                    self._note_scene_superseded(device_id)
+                elif previous_hold is None:
+                    self._scene_report_hold_until.pop(device_id, None)
+                else:
+                    self._scene_report_hold_until[device_id] = previous_hold
         device = self._devices.get(device_id)
         if success and device is not None and device.decodes_kettle_frames:
             self.kettles.schedule_followup(device_id)
@@ -7058,6 +7086,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             state = self._states.get(device_id)
             if state:
                 state.apply_optimistic_music_mode(enabled)
+            self._note_scene_superseded(device_id)
             _LOGGER.debug(
                 "Sent music mode %s (sensitivity=%d) to %s via BLE",
                 "ON" if enabled else "OFF",
@@ -7238,6 +7267,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             state = self._states.get(device_id)
             if state:
                 state.apply_optimistic_dreamview(enabled)
+            self._note_scene_superseded(device_id)
             _LOGGER.debug(
                 "Sent DreamView %s to %s via BLE passthrough",
                 "ON" if enabled else "OFF",
@@ -7301,6 +7331,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             state = self._states.get(device_id)
             if state:
                 state.apply_optimistic_diy_scene(str(scene_id))
+            self._note_scene_superseded(device_id)
             _LOGGER.debug(
                 "Activated DIY scene '%s' on %s via BLE passthrough",
                 scene_name,

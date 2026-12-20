@@ -195,6 +195,10 @@ class TestDreamviewOffOnPassthrough:
         coordinator._ble_manager = MagicMock()
         coordinator._ble_manager.available = True
         coordinator._ble_manager.async_send_dreamview = AsyncMock(return_value=True)
+        # A successful DreamView send holds scene reports (scene-from-frames).
+        coordinator._pending_scene_codes = {}
+        coordinator._scene_report_hold_until = {}
+        coordinator.update_interval = None
         return coordinator
 
     @pytest.mark.asyncio
