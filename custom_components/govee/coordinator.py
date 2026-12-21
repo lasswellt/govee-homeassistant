@@ -169,6 +169,7 @@ from .const import (
     REACHABLE_PUSH_WINDOW,
     PTREAL_DREAMVIEW_SKUS,
     DREAMVIEW_STATE_FROM_FRAMES_SKUS,
+    SCENE_STATE_FROM_FRAMES_SKUS,
     LIGHT_ZONE_FRAME_SKUS,
     PTREAL_LIGHT_ZONE_SKUS,
     PTREAL_MAIN_PANEL_BIT,
@@ -4703,9 +4704,15 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
 
     @staticmethod
     def _reports_scene_mode(device: GoveeDevice) -> bool:
-        """Whether a device's ``aa 05`` mode report is read for its scene / DIY state."""
+        """Whether a device's ``aa 05`` mode report is read for its scene / DIY state.
+
+        Limited to ``SCENE_STATE_FROM_FRAMES_SKUS``, the models whose frames were captured.
+        """
         return (
-            device.is_light_device and not device.is_group and (device.supports_scenes or device.supports_diy_scenes)
+            device.sku.upper() in SCENE_STATE_FROM_FRAMES_SKUS
+            and device.is_light_device
+            and not device.is_group
+            and (device.supports_scenes or device.supports_diy_scenes)
         )
 
     def _apply_scene_mode_report(self, device: GoveeDevice, state: GoveeDeviceState, frames: list[bytes]) -> None:

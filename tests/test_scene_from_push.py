@@ -25,7 +25,7 @@ from custom_components.govee.api.auth import (
     GoveeAuthClient,
 )
 from custom_components.govee.api.exceptions import GoveeApiError
-from custom_components.govee.const import CONF_ENABLE_SCENES
+from custom_components.govee.const import CONF_ENABLE_SCENES, SCENE_STATE_FROM_FRAMES_SKUS
 from custom_components.govee.light import GoveeLightEntity
 from custom_components.govee.models import GoveeCapability, GoveeDevice, GoveeDeviceState, RGBColor
 from custom_components.govee.models.device import (
@@ -647,6 +647,22 @@ class TestCoordinatorPush:
         assert client.fetch_scene_library.await_count == 1
         assert (state.active_scene, state.active_scene_name) == ("1", "Aurora")
         assert state.online is True
+
+
+class TestSceneStateSkuGate:
+    """Only models with captured ``aa 05`` frames follow the mode report (#337)."""
+
+    def test_uncaptured_model_ignores_the_mode_report(self) -> None:
+        coord = _coordinator()
+        state = _add(coord, _light("H6072"))
+        coord._scene_library._libraries["H6072"] = parse_scene_library(_library("H16B0"))
+        coord._scene_library._attempted["H6072"] = time.monotonic()
+        coord._scene_cache._scene_cache[DEV] = (time.monotonic(), DEVELOPER_SCENES)
+        _push(coord, FIREFLY)
+        assert state.active_scene is None
+
+    def test_allow_list_names_the_captured_models(self) -> None:
+        assert {"H16B0", "H6022", "H1AB1", "H60A1", "H1A43"} <= SCENE_STATE_FROM_FRAMES_SKUS
 
 
 class TestDreamViewLampsUnaffected:

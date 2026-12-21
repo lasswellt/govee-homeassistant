@@ -384,6 +384,13 @@ SIDE_LIGHT_SKUS: Final = frozenset({"H60B0"})
 # mode). Add a model only once a capture confirms its report.
 DREAMVIEW_STATE_FROM_FRAMES_SKUS: Final = frozenset({"H66A0", "H6099"})
 
+# Lights whose ``aa 05`` mode report in the AWS IoT push sets their scene / DIY
+# state (#337, PR #365): a scene or DIY started in the Govee app then shows in
+# Home Assistant. Only models with captured frames: H16B0 and H6022 (PR #365),
+# H1AB1 (PR #332), H60A1 and H1A43 (#337), and the H66A0, whose aa 05 frames
+# already drive its DreamView state.
+SCENE_STATE_FROM_FRAMES_SKUS: Final = frozenset({"H16B0", "H6022", "H1AB1", "H60A1", "H1A43", "H66A0"})
+
 # Colour-temperature range of those zones, the fixture's whole-device
 # colorTemperatureK range. The frame builder clamps to it.
 PTREAL_ZONE_MIN_KELVIN: Final = 2700
