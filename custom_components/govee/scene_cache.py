@@ -523,6 +523,16 @@ class SceneCacheManager:
         _LOGGER.debug("Fetched and cached %d DIY scenes for %s", len(scenes), device.name)
         return scenes
 
+    def cached_scenes(self, device_id: str) -> list[dict[str, Any]]:
+        """The device's last fetched scene catalog, however old; empty when never fetched. No I/O."""
+        entry = self._scene_cache.get(device_id)
+        return entry[1] if entry else []
+
+    def knows_diy(self, device_id: str, diy_id: str) -> bool:
+        """Whether ``diy_id`` (as ``active_diy_scene`` holds it) is in the device's cached DIY list. No I/O."""
+        entry = self._diy_scene_cache.get(device_id)
+        return entry is not None and any(str(scene.get("value")) == diy_id for scene in entry[1])
+
     def account_diy(self, device_id: str, code: int) -> AccountDiy | None:
         """The account DIY behind an option the Developer list did not have, or None."""
         return self._account_diys.get(device_id, {}).get(code)

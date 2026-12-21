@@ -1531,7 +1531,7 @@ firmware appears to only accept this mode change from local state transitions.
 |----------|---------|-------------|
 | `0x01` | Power | `[on]` |
 | `0x04` | Brightness | `[level]` |
-| `0x05` | Mode info | `[mode_byte, …]` |
+| `0x05` | Mode info | `[mode_byte, …]`; mode bytes as in §6.4. Lights with scenes: `04 <code 2B LE>` is the running scene by its BLE scene code (resolved through the §4.4 scene library), `0a <code 4B LE>` a DIY, `02` / `15` a plain colour or colour temperature (`update_scene_from_frames` in `models/state.py`) |
 | `0x07` | Sleep timer | `[hours, minutes]` |
 | `0x11` | Settings | Device settings packet |
 | `0x12` | Extended settings | Additional config |

@@ -8,7 +8,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any, Protocol
 
 from functools import reduce
@@ -16,6 +16,7 @@ from operator import xor
 
 from .energy_counter import answers_other_client, uptime_from_sta
 from .ice_maker import H8120_LIGHT_STYLES, decode_ice_maker_status
+from .scene_library import ReportedScene
 
 # Candidate keys a thermometer/hygrometer reading may hide behind. The Govee
 # state shape varies by SKU and transport: REST returns either a plain number
@@ -59,6 +60,28 @@ _SENSOR_HUMIDITY_MQTT_KEYS = (
 _PM25_FRAME_IGNORED_PREFIXES = frozenset(
     {"0000", "0003", "0100", "0101", "0102", "0103", "331a", "3315", "aa0d", "aa0e"}
 )
+
+
+# Mode bytes of a light's ``aa 05 <mode>`` report (docs/govee-protocol-reference.md
+# §6.4, the same values as the ``33 05 <mode>`` commands): a scene by its BLE
+# scene code, a DIY by its code, and the plain colour / colour temperature modes
+# (single-zone ``02``, segmented ``15``).
+MODE_REPORT_SCENE = 0x04
+MODE_REPORT_DIY = 0x0A
+MODE_REPORT_PLAIN_COLOUR = frozenset({0x02, 0x15})
+
+
+def _mode_report(frames: Iterable[bytes]) -> bytes | None:
+    """The first ``aa 05`` mode report among ``op.command`` frames: 20 bytes with a valid XOR checksum."""
+    for raw in frames:
+        if len(raw) != 20 or raw[0] != 0xAA or raw[1] != 0x05:
+            continue
+        checksum = 0
+        for byte in raw[:19]:
+            checksum ^= byte
+        if checksum == raw[19]:
+            return raw
+    return None
 
 
 def _coerce_int(value: Any) -> int | None:
@@ -761,19 +784,100 @@ class GoveeDeviceState:
         Returns:
             True if ``dreamview_enabled`` changed.
         """
-        for raw in frames:
-            if len(raw) != 20 or raw[0] != 0xAA or raw[1] != 0x05:
-                continue
-            checksum = 0
-            for byte in raw[:19]:
-                checksum ^= byte
-            if checksum != raw[19]:
-                continue
-            enabled = raw[2] == 0x00
-            changed = self.dreamview_enabled != enabled
-            self.dreamview_enabled = enabled
-            return changed
-        return False
+        report = _mode_report(frames)
+        if report is None:
+            return False
+        enabled = report[2] == 0x00
+        changed = self.dreamview_enabled != enabled
+        self.dreamview_enabled = enabled
+        return changed
+
+    def update_scene_from_frames(
+        self,
+        frames: Iterable[bytes],
+        resolve_scene: Callable[[int], ReportedScene | None],
+        known_diy: Callable[[str], bool],
+    ) -> bool:
+        """Apply a light's own ``aa 05 <mode>`` report to its scene and DIY state.
+
+        The Developer API never reports a running scene, so a scene started
+        in the Govee app or by the light's own schedule left the effect empty.
+        The mode report travels in every AWS IoT status push:
+
+        - ``aa 05 04 <code, 2 bytes LE>``: a scene, by its BLE scene code.
+          ``resolve_scene`` returns the scene, or None when it cannot tell
+          (no scene library loaded yet, or a code the library does not list),
+          which keeps the catalog scene as it was rather than give it a
+          made-up name. Any DIY ends, and so does music mode.
+        - ``aa 05 0a <code, 4 bytes LE>``: a DIY, by the code the ``33 05 0a``
+          DIY command carries. The catalog scene and music mode end. A code
+          ``known_diy`` does not recognise is stored only while no DIY is
+          shown, since a DIY started from Home Assistant may be listed under
+          another number.
+        - ``aa 05 02`` / ``aa 05 15``: a plain colour or colour temperature,
+          so neither a scene nor a DIY runs.
+
+        Video mode (``00``, DreamView, see :meth:`update_dreamview_from_frames`)
+        and the music modes are left alone, and so is the colour. Only a full
+        20-byte frame with a valid XOR checksum counts.
+
+        Args:
+            frames: Decoded (not base64) frames from ``op.command``.
+            resolve_scene: Scene code to scene, or None when unknown.
+            known_diy: Whether a DIY id (as ``active_diy_scene`` holds it) is
+                one of the device's DIY scenes.
+
+        Returns:
+            True if the scene, DIY or music state changed.
+        """
+        report = _mode_report(frames)
+        if report is None:
+            return False
+        before = self._scene_fields()
+        mode = report[2]
+        if mode == MODE_REPORT_SCENE:
+            scene = resolve_scene(int.from_bytes(report[3:5], "little"))
+            self.active_diy_scene = None
+            self._end_music_mode()
+            if scene is not None:
+                self.active_scene = scene.scene_id
+                self.active_scene_param_id = scene.param_id
+                self.active_scene_name = scene.name
+        elif mode == MODE_REPORT_DIY:
+            diy_id = str(int.from_bytes(report[3:7], "little"))
+            self._clear_catalog_scene()
+            self._end_music_mode()
+            if not self.active_diy_scene or known_diy(diy_id):
+                self.active_diy_scene = diy_id
+        elif mode in MODE_REPORT_PLAIN_COLOUR:
+            self._clear_catalog_scene()
+            self.active_diy_scene = None
+        return self._scene_fields() != before
+
+    def _scene_fields(self) -> tuple[Any, ...]:
+        """The fields a mode report can change, for change detection."""
+        return (
+            self.active_scene,
+            self.active_scene_name,
+            self.active_scene_param_id,
+            self.active_diy_scene,
+            self.music_mode_enabled,
+            self.music_mode_value,
+            self.music_mode_name,
+        )
+
+    def _clear_catalog_scene(self) -> None:
+        """Forget the active catalog scene."""
+        self.active_scene = None
+        self.active_scene_name = None
+        self.active_scene_param_id = None
+
+    def _end_music_mode(self) -> None:
+        """Music mode is over, if it was on: another mode is running."""
+        if self.music_mode_enabled:
+            self.music_mode_enabled = False
+            self.music_mode_value = None
+            self.music_mode_name = None
 
     def update_ceiling_fan_from_frames(self, frames: Iterable[bytes]) -> bool:
         """Apply the status frames a ceiling-fan combo carries in its AWS push.
