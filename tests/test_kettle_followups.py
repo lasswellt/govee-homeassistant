@@ -56,6 +56,20 @@ def _device(sku: str = "H7175") -> GoveeDevice:
     return GoveeDevice.from_api_response({**H7175_DEVICE, "sku": sku})
 
 
+def _bare_kettle(device_id: str = DEVICE_ID) -> GoveeDevice:
+    """A kettle declaring neither ``sliderTemperature`` nor ``workMode``: no kettle controls."""
+    return GoveeDevice.from_api_response(
+        {
+            **H7175_DEVICE,
+            "sku": "H7171",
+            "device": device_id,
+            "capabilities": [
+                c for c in H7175_DEVICE["capabilities"] if c["instance"] not in ("sliderTemperature", "workMode")
+            ],
+        }
+    )
+
+
 def _polled(api=H7175_STATE, **fields) -> GoveeDeviceState:
     state = GoveeDeviceState.create_empty(DEVICE_ID)
     state.update_from_api(api)
@@ -138,7 +152,7 @@ class TestBrewModeSelect:
         entity._handle_coordinator_update()
         assert entity.current_option == "custom_2"
 
-    def test_only_h7175_kettles_with_modes(self):
+    def test_only_kettles_with_modes(self):
         no_modes = GoveeDevice.from_api_response(
             {
                 **H7175_DEVICE,
@@ -146,9 +160,10 @@ class TestBrewModeSelect:
                 "capabilities": [c for c in H7175_DEVICE["capabilities"] if c["instance"] != "workMode"],
             }
         )
-        devices = [_device(), no_modes, GoveeDevice.from_api_response({**H7175_DEVICE, "sku": "H717A", "device": "y"})]
+        h717a = GoveeDevice.from_api_response({**H7175_DEVICE, "sku": "H7171", "device": "y"})
+        devices = [_device(), no_modes, h717a, _bare_kettle("z")]
         coordinator = MagicMock(devices={d.device_id: d for d in devices})
-        assert [e._device.device_id for e in kettle_selects(coordinator)] == [DEVICE_ID]
+        assert [e._device.device_id for e in kettle_selects(coordinator)] == [DEVICE_ID, "y"]
 
 
 # --------------------------------------------------------------------------- #
@@ -228,8 +243,9 @@ class TestProtection:
         assert state.kettle_target_temperature == 205.0  # no preset known: unchanged
         coordinator.kettles.async_shutdown()
 
-    async def test_other_kettles_are_unchanged(self, hass: HomeAssistant):
-        coordinator = _coordinator(hass, "H717A")
+    async def test_kettles_without_controls_are_unchanged(self, hass: HomeAssistant):
+        coordinator = _coordinator(hass)
+        coordinator._devices[DEVICE_ID] = _bare_kettle()
         await coordinator.async_control_device(DEVICE_ID, WorkModeCommand(work_mode=2, mode_value=0))
         state = coordinator._states[DEVICE_ID]
         assert (state.work_mode, state.kettle_mode_value) == (2, None)

@@ -250,11 +250,12 @@ def _device_diag(
         # rest or packet; None if none was (#314, #298).
         "app_diy_activation": coordinator.app_diy_activation(device_id),
     }
-    # H7175 kettles: recent distinct pushed frames, command echoes included.
+    # Kettles: recent distinct pushed frames, command echoes included (the
+    # H717A's are recorded but not decoded).
     ble_client = coordinator._ble_devices.get(device_id)
     if device.sku == "H6104" and ble_client is not None and ble_client.supports_readback is True:
         record["ble_readback"] = ble_client.readback_diagnostics
-    if device.decodes_kettle_frames:
+    if device.is_kettle:
         record["recent_frames"] = coordinator.kettles.recent_frames(device_id)
     return record
 
