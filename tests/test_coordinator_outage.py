@@ -55,6 +55,7 @@ def coordinator(light_capabilities):
     coord._mqtt_client = None
     coord._ble_devices = {}
     coord._bff_thermometer_ids = set()
+    coord._ble_only_ids = set()
     coord._lan_client = None
     coord._lan_devices = {}
     coord.last_update_success = True

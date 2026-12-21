@@ -221,6 +221,7 @@ class TestCoordinatorAppliesTemperatureFromAnMqttPush:
         coordinator.async_set_updated_data = MagicMock()
         coordinator._config_entry = MagicMock(options={})
         coordinator._bff_thermometer_ids = set()
+        coordinator._ble_only_ids = set()
         coordinator._display_fahrenheit = {}
         return coordinator
 
