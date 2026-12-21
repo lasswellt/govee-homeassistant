@@ -66,7 +66,7 @@ def _h7152() -> GoveeDevice:
 
 
 def _h7150() -> GoveeDevice:
-    """Non-pump variant — must NOT get the frame-based readings."""
+    """Tank-only variant: same packed reading, but as ``aa 10 01`` (see test_h7150_frames.py)."""
     return GoveeDevice(
         device_id="11:66:C0:EB:1D:75:5C:E8",
         sku="H7150",
@@ -105,18 +105,18 @@ class TestSupportsTemperatureSensorOnPumpDehumidifier:
     def test_h7152_supports_temperature_sensor(self):
         assert _h7152().supports_temperature_sensor is True
 
-    def test_h7150_does_not_support_temperature_sensor(self):
-        """No sensorTemperature capability and not confirmed on H7150 frames."""
-        assert _h7150().supports_temperature_sensor is False
+    def test_h7150_supports_temperature_sensor(self):
+        """No sensorTemperature capability, but its ``aa 10 01`` frame carries one."""
+        assert _h7150().supports_temperature_sensor is True
 
 
 class TestSupportsHumiditySensorOnPumpDehumidifier:
     def test_h7152_supports_humidity_sensor(self):
         assert _h7152().supports_humidity_sensor is True
 
-    def test_h7150_does_not_support_humidity_sensor(self):
-        """No sensorHumidity capability and not confirmed on H7150 frames."""
-        assert _h7150().supports_humidity_sensor is False
+    def test_h7150_supports_humidity_sensor(self):
+        """No sensorHumidity capability, but its ``aa 10 01`` frame carries one."""
+        assert _h7150().supports_humidity_sensor is True
 
 
 class TestH7151FrameClimate:

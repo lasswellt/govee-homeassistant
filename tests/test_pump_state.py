@@ -221,6 +221,9 @@ class TestCoordinatorAppliesBothFieldsFromAnMqttPush:
         state = coordinator._states[other_id]
         assert state.pump_state is None
         assert state.dehumidifier_mode is None
+        # The H7150's own bucket flag sits in ``aa 17 01``; the H7152's
+        # ``aa 17 00`` pump frame must not be read as one.
+        assert state.water_full is None
 
 
 class TestPreservedAcrossDeveloperPoll:
