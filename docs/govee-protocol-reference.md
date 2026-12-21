@@ -941,7 +941,7 @@ All MQTT commands follow this envelope:
 
 Some devices only respond to `color`, not `colorwc`. The govee-cloud implementation tries `colorwc` first, watches for a state update confirmation on the GA/ topic within 5 seconds, then falls back to legacy `color` if no confirmation.
 
-**Color temperature**: Similarly `colorwc` with `colorTemInKelvin > 0` vs legacy `colorTem` (percentage-based 0-100) (community-reported; not confirmed in submitted diagnostics). The integration has no native MQTT form for colour temperature: `command_to_mqtt` (`api/mqtt_control.py`) returns nothing for it and the command goes over REST. Only the LAN path sends colour temperature as `colorwc` (`api/lan_control.py`).
+**Color temperature**: Similarly `colorwc` with `colorTemInKelvin > 0` vs legacy `colorTem` (percentage-based 0-100) (community-reported; not confirmed in submitted diagnostics). The integration sends colour temperature as `colorwc` over LAN (`api/lan_control.py`). Over AWS IoT, `command_to_mqtt` (`api/mqtt_control.py`) maps it only for `LOCAL_COLOR_TEMP_SKUS` (H80A1, whose Platform API listing omits `colorTemperatureK`; 2700-6500 K); other SKUs send it over REST.
 
 ### 3.8 Device-Specific Quirks
 

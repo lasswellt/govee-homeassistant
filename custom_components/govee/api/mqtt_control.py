@@ -13,9 +13,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..const import LOCAL_COLOR_TEMP_SKUS
 from ..models.commands import (
     BrightnessCommand,
     ColorCommand,
+    ColorTempCommand,
     DeviceCommand,
     PowerCommand,
 )
@@ -101,8 +103,9 @@ def command_to_mqtt(
     """Map a command to ``(cmd, data, cmd_version)`` for native MQTT control.
 
     Returns ``None`` for commands that have no native MQTT representation
-    (color temperature, scenes, segments, etc.), signalling the caller to
-    fall back to the REST control path. ``brightness_range`` is the device's
+    (scenes, segments, etc.), signalling the caller to fall back to the REST
+    control path. Colour temperature maps only for ``LOCAL_COLOR_TEMP_SKUS``,
+    which the REST API does not list it for. ``brightness_range`` is the device's
     native range, used to put brightness on the 1-100 MQTT scale.
     """
     if isinstance(command, PowerCommand):
@@ -116,4 +119,6 @@ def command_to_mqtt(
     if isinstance(command, ColorCommand):
         color = command.color
         return ("colorwc", build_color_data(color.r, color.g, color.b), 0)
+    if isinstance(command, ColorTempCommand) and sku.upper() in LOCAL_COLOR_TEMP_SKUS:
+        return ("colorwc", {"color": {"r": 0, "g": 0, "b": 0}, "colorTemInKelvin": command.kelvin}, 0)
     return None
