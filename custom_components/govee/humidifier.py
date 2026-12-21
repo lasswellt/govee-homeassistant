@@ -236,6 +236,11 @@ class GoveeHumidifierEntity(GoveeEntity, HumidifierEntity, RestoreEntity):
         if state is None:
             return None
         if self._auto_modevalue_is_setpoint:
+            # The setpoint the unit itself reported (H7150 ``aa 05 03`` frame,
+            # from the push or a local Bluetooth read) is the live value.
+            frame_target = state.frame_target_humidity
+            if frame_target is not None and self._attr_min_humidity <= frame_target <= self._attr_max_humidity:
+                return int(frame_target)
             auto_work_mode = self._mode_to_work_mode.get(MODE_AUTO)
             if (
                 auto_work_mode is not None
@@ -284,11 +289,17 @@ class GoveeHumidifierEntity(GoveeEntity, HumidifierEntity, RestoreEntity):
             # to the last user-set target, then the device's minimum, so the
             # unit has a sensible setpoint to aim at.
             state = self.device_state
-            mode_value = (
-                state.mode_value
-                if state and state.work_mode == work_mode and state.mode_value
-                else (self._optimistic_target or self._attr_min_humidity)
-            )
+            mode_value: int | float
+            if self._auto_modevalue_is_setpoint and self.target_humidity is not None:
+                # The unit's own setpoint when it reported one, else the last
+                # user-set target, else the range minimum (see target_humidity).
+                mode_value = self.target_humidity
+            else:
+                mode_value = (
+                    state.mode_value
+                    if state and state.work_mode == work_mode and state.mode_value
+                    else (self._optimistic_target or self._attr_min_humidity)
+                )
         else:
             mode_value = self._mode_to_mode_value.get(mode, 0)
 
@@ -331,12 +342,13 @@ class GoveeHumidifierEntity(GoveeEntity, HumidifierEntity, RestoreEntity):
                 translation_placeholders={"device": self._device.name},
             )
 
-        mode_ok = await self.coordinator.async_control_device(
-            self._device_id,
-            WorkModeCommand(work_mode=auto_work_mode, mode_value=int(clamped)),
-        )
+        mode_command = WorkModeCommand(work_mode=auto_work_mode, mode_value=int(clamped))
+        mode_ok = await self.coordinator.async_control_device(self._device_id, mode_command)
         range_ok = False
-        if self._has_humidity_range:
+        # A local Bluetooth write (H7150) is confirmed by reading the unit
+        # back, so the cloud range hedge is not needed after one.
+        carried_locally = mode_ok and self.coordinator.command_carried_locally(self._device_id, mode_command) is True
+        if self._has_humidity_range and not carried_locally:
             range_ok = await self.coordinator.async_control_device(
                 self._device_id,
                 RangeCommand(range_instance=INSTANCE_HUMIDITY, value=int(clamped)),
@@ -347,7 +359,7 @@ class GoveeHumidifierEntity(GoveeEntity, HumidifierEntity, RestoreEntity):
             self._device.name,
             self._device.sku,
             "ok" if mode_ok else "failed",
-            ("ok" if range_ok else "failed") if self._has_humidity_range else "skipped",
+            ("ok" if range_ok else "failed") if self._has_humidity_range and not carried_locally else "skipped",
         )
         if not (mode_ok or range_ok):
             raise self._command_failed()

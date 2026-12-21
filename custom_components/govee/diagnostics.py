@@ -257,6 +257,9 @@ def _device_diag(
         record["ble_readback"] = ble_client.readback_diagnostics
     if device.is_kettle:
         record["recent_frames"] = coordinator.kettles.recent_frames(device_id)
+    # H7150: local Bluetooth reads and writes (dehumidifier_ble.py).
+    if device.supports_ble_local:
+        record["dehumidifier_ble"] = coordinator.dehumidifier_ble.diagnostics(device_id)
     return record
 
 

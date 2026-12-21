@@ -14,6 +14,7 @@ import time
 import zlib
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from datetime import datetime, timedelta, timezone
+from functools import cached_property
 from typing import Any, Final, Literal, NamedTuple
 
 from homeassistant.config_entries import ConfigEntry
@@ -48,6 +49,7 @@ from .api.openapi_events import GoveeOpenApiEventClient
 from .api.projector import DIRECTION_RISING, build_projector_frames, parse_projector_status
 from .ble_passthrough import BlePassthroughManager
 from .command_confirm import CommandConfirmer, PendingConfirm
+from .dehumidifier_ble import DehumidifierBleManager
 from .kettle.manager import KettleManager
 from .models.one_click import OneClick, OneClickParseResult
 from .status_burst import StatusBurst
@@ -1214,9 +1216,19 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 if client.supports_readback is True and client.is_connected is True
             },
             presence_available={
-                did: self._ble_write_eligible(did)
-                for did in self._ble_devices
-                if did in self._devices and self._devices[did].sku in BLE_STATIC_ADVERT_SKUS
+                **{
+                    did: self._ble_write_eligible(did)
+                    for did in self._ble_devices
+                    if did in self._devices and self._devices[did].sku in BLE_STATIC_ADVERT_SKUS
+                },
+                # Dehumidifiers read over their own connect-read-disconnect
+                # session (dehumidifier_ble.py), not a registered BLE client;
+                # one never heard over Bluetooth keeps the default handling.
+                **{
+                    did: self.dehumidifier_ble.is_live(did)
+                    for did in self.dehumidifier_ble.device_ids()
+                    if self.dehumidifier_ble.heard(did)
+                },
             },
         )
 
@@ -4641,19 +4653,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             frames = self._op_frames_from(state_data)
             state.update_pump_state_from_frames(frames)
             state.update_dehumidifier_mode_from_frames(frames)
-        # Frame-climate dehumidifiers (H7152, H7151 #283, H7150) carry live
-        # temperature/humidity only in these BLE-format status frames — no
-        # capability exists for either (issue #114 follow-up).
-        climate_subtype = device.frame_climate_subtype if device is not None else None
-        if device is not None and climate_subtype is not None:
-            if state.update_temperature_from_frames(self._op_frames_from(state_data), climate_subtype):
-                self._store_frame_temperature_in_entity_unit(device_id, device.sku, state)
-        # The H7150 reports its bucket switch as a live flag in every status
-        # push, which both sets and clears the water-tank sensor; the OpenAPI
-        # waterFullEvent stays as the instant path when it arrives.
-        if device is not None and device.supports_tank_frame:
-            if state.update_water_full_from_frames(self._op_frames_from(state_data)):
-                self._note_tank_frame(device_id, before.water_full, state.water_full)
+        if device is not None:
+            self._apply_dehumidifier_frames(device_id, device, state, self._op_frames_from(state_data), before)
         # Smart outlets (H5086) carry live voltage/current/power/energy the
         # same way — no capability exists for any of it (issue #200).
         if device is not None and device.supports_power_monitoring:
@@ -4710,6 +4711,80 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             state.presence,
             state_data.get("triSta"),
         )
+
+    def _apply_dehumidifier_frames(
+        self,
+        device_id: str,
+        device: GoveeDevice,
+        state: GoveeDeviceState,
+        frames: list[bytes],
+        before: GoveeDeviceState,
+    ) -> None:
+        """Apply dehumidifier status frames from the AWS IoT push or a local BLE read.
+
+        Both transports carry the same BLE-format frames, so one decoder path
+        serves both (``dehumidifier_ble.py`` reads the H7150 locally).
+
+        Args:
+            device_id: Device identifier.
+            device: The device.
+            state: State to update in place.
+            frames: Decoded status frames.
+            before: Snapshot of ``state`` from before this update.
+        """
+        # Frame-climate dehumidifiers (H7152, H7151 #283, H7150) carry live
+        # temperature/humidity only in these BLE-format status frames — no
+        # capability exists for either (issue #114 follow-up).
+        climate_subtype = device.frame_climate_subtype
+        if climate_subtype is not None and state.update_temperature_from_frames(frames, climate_subtype):
+            self._store_frame_temperature_in_entity_unit(device_id, device.sku, state)
+        # The H7150 reports its bucket switch as a live flag in every status
+        # push, which both sets and clears the water-tank sensor; the OpenAPI
+        # waterFullEvent stays as the instant path when it arrives.
+        if device.supports_tank_frame and state.update_water_full_from_frames(frames):
+            self._note_tank_frame(device_id, before.water_full, state.water_full)
+        # Its Auto setpoint, which the Developer poll never reports, and its power.
+        if device.supports_ble_local:
+            state.update_target_humidity_from_frames(frames)
+            state.update_power_from_frames(frames)
+
+    @callback
+    def apply_local_frames(self, device_id: str, frames: list[bytes], *, read: bool = False) -> None:
+        """Apply status frames a local BLE read returned (``dehumidifier_ble.py``).
+
+        ``read`` marks the minute read (not a command's read-back): inside the
+        optimistic grace window of a command it leaves power and the setpoint
+        alone, as the LAN overlay does (#57), since the unit may not have the
+        change from the cloud yet. Notifies listeners only when a value
+        changed, as the push path does.
+        """
+        device = self._devices.get(device_id)
+        if device is None or not frames:
+            return
+        state = self._states.get(device_id)
+        if state is None:
+            state = GoveeDeviceState.create_empty(device_id)
+            self._states[device_id] = state
+        if read and self._in_optimistic_grace(state):
+            frames = [frame for frame in frames if frame[:2] != b"\xaa\x01" and frame[:3] != b"\xaa\x05\x03"]
+        before = copy.deepcopy(state)
+        self._apply_dehumidifier_frames(device_id, device, state, frames, before)
+        self._transport.record_read(device_id, "ble")
+        if state != before:
+            self.async_set_updated_data(self._states)
+        else:
+            # Nothing new, but the read itself moved the Bluetooth timestamp and
+            # transport health; refresh entities without rescheduling the poll.
+            self.async_update_listeners()
+
+    @cached_property
+    def dehumidifier_ble(self) -> DehumidifierBleManager:
+        """H7150 local Bluetooth reads and power/setpoint/mode writes (dehumidifier_ble.py)."""
+        return DehumidifierBleManager(self)
+
+    def command_carried_locally(self, device_id: str, command: DeviceCommand) -> bool:
+        """Whether ``command`` was this device's last command and went over the local BLE path."""
+        return self.dehumidifier_ble.carried(device_id, command)
 
     @staticmethod
     def _reports_scene_mode(device: GoveeDevice) -> bool:
@@ -5781,6 +5856,21 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     state.power_state = existing_state.power_state
                     state.brightness = existing_state.brightness
                     state.source = existing_state.source
+                elif (
+                    existing_state.power_state != state.power_state
+                    and device.supports_ble_local is True
+                    and self.dehumidifier_ble.is_live(device_id)
+                ):
+                    # The H7150 answered its own Bluetooth read within the stale
+                    # window; the cloud can lag it, or keep an old value while the
+                    # unit is off Wi-Fi (same rule as LAN, #345).
+                    _LOGGER.debug(
+                        "Keeping Bluetooth power for %s over the cloud poll (API=%s BLE=%s)",
+                        device_id,
+                        state.power_state,
+                        existing_state.power_state,
+                    )
+                    state.power_state = existing_state.power_state
 
                 # Log state transitions from API for debugging stale-state issues
                 if existing_state.power_state != state.power_state:
@@ -5882,6 +5972,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     state.pump_state = existing_state.pump_state
                 if existing_state.dehumidifier_mode is not None and state.dehumidifier_mode is None:
                     state.dehumidifier_mode = existing_state.dehumidifier_mode
+                # The H7150's live Auto setpoint comes only from status frames
+                # (push or local BLE read); the poll reports modeValue 0.
+                if existing_state.frame_target_humidity is not None and state.frame_target_humidity is None:
+                    state.frame_target_humidity = existing_state.frame_target_humidity
+                    state.frame_target_flag = existing_state.frame_target_flag
                 # Power monitoring (H5086) is decoded only from AWS IoT push
                 # frames, same reasoning as the pump/hose fields above (#200).
                 if existing_state.voltage is not None and state.voltage is None:
@@ -6505,6 +6600,15 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     # failure behind a REST toggle that can be a no-op.
                     return False
                 # BLE failed — fall through to LAN/MQTT/REST
+
+            # H7150 power, setpoint and gear/Auto mode: local BLE write confirmed by a
+            # read-back; anything unconfirmed goes on to the cloud below.
+            if HAS_BLUETOOTH and device.supports_ble_local is True:
+                if await self.dehumidifier_ble.async_try_command(device_id, command):
+                    self._record_transport_send(device_id, "ble")
+                    self._apply_optimistic_update(device_id, command)
+                    self.async_set_updated_data(self._states)
+                    return True
 
             if (
                 device.sku == "H6104"
@@ -8788,6 +8892,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             self._one_click_refresh_task.cancel()
         self._one_click_refresh_task = None
         self.kettles.async_shutdown()
+        self.dehumidifier_ble.async_shutdown()
         self.status_burst.async_shutdown()
         # Cancel BFF polling
         if self._bff_poll_unsub:

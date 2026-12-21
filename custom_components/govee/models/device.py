@@ -74,6 +74,13 @@ FRAME_CLIMATE_DEHUMIDIFIER_SKUS = frozenset(FRAME_CLIMATE_DEHUMIDIFIER_SUBTYPES)
 # fault at byte 12 of the same frame).
 TANK_FRAME_DEHUMIDIFIER_SKUS = frozenset({"H7150"})
 
+# Dehumidifiers read and controlled locally over Bluetooth LE (see
+# dehumidifier_ble.py). Field-tested on an H7150 (firmware 1.00.15): plaintext
+# GATT, no session handshake; status queries return the same frames as the AWS
+# IoT push, and ``33 05 01``/``33 05 03`` writes were acknowledged and read back.
+# The same SKUs report their Auto setpoint in the ``aa 05 03`` frame.
+BLE_LOCAL_DEHUMIDIFIER_SKUS = frozenset({"H7150"})
+
 # Kettles whose AWS IoT push (``sta`` temperatures and BLE-format status
 # frames, see kettle/frames.py) is decoded. Verified on the H7175 and the
 # H7170 (#278, same frames, correct 104-212 F on hardware). H7173 uses the same
@@ -929,6 +936,15 @@ class GoveeDevice:
         silent for days. SKU-locked (``TANK_FRAME_DEHUMIDIFIER_SKUS``).
         """
         return self.sku.upper() in TANK_FRAME_DEHUMIDIFIER_SKUS
+
+    @property
+    def supports_ble_local(self) -> bool:
+        """Check if device is read and controlled locally over Bluetooth LE (H7150).
+
+        Its status frames also carry the live Auto setpoint (``aa 05 03``),
+        decoded on both transports. SKU-locked (``BLE_LOCAL_DEHUMIDIFIER_SKUS``).
+        """
+        return self.sku.upper() in BLE_LOCAL_DEHUMIDIFIER_SKUS
 
     @property
     def frame_climate_subtype(self) -> int | None:

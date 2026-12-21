@@ -242,6 +242,9 @@
       "mqtt_last_received_device": {
         "default": "mdi:cloud-sync-outline"
       },
+      "ble_last_read_device": {
+        "default": "mdi:bluetooth-connect"
+      },
       "connection_mode": {
         "default": "mdi:lan-pending",
         "state": {
