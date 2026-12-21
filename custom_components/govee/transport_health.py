@@ -129,6 +129,7 @@ class TransportHealthTracker:
         self,
         device_ids: Iterable[str],
         lan_active_ids: set[str],
+        stale_seconds: float = LAN_STALE_SECONDS,
     ) -> None:
         """Mark LAN unavailable for absent or stale devices (issue #57).
 
@@ -142,7 +143,8 @@ class TransportHealthTracker:
           ``no_lan_presence`` — it never participated in LAN at all (the common
           case for groups, sensors and BLE-only devices).
         * A LAN-active device whose last successful exchange is older than
-          :data:`~custom_components.govee.const.LAN_STALE_SECONDS` is marked
+          ``stale_seconds`` (default
+          :data:`~custom_components.govee.const.LAN_STALE_SECONDS`) is marked
           unavailable with reason ``stale_lan`` — it was reachable but has gone
           quiet, so the write-health gate must stop routing writes to it.
 
@@ -164,6 +166,9 @@ class TransportHealthTracker:
         Args:
             device_ids: Every known device (LAN-active or not).
             lan_active_ids: The subset currently correlated in the LAN map.
+            stale_seconds: Age past which a LAN-active device's last success
+                counts as stale. The coordinator scales it with the current
+                poll interval, since reads only happen once per poll.
         """
         now = datetime.now(timezone.utc)
         for device_id in device_ids:
@@ -176,6 +181,6 @@ class TransportHealthTracker:
             last = lan.last_success_ts
             if last is None:
                 continue
-            if (now - last).total_seconds() > LAN_STALE_SECONDS:
+            if (now - last).total_seconds() > stale_seconds:
                 lan.is_available = False
                 lan.last_failure_reason = "stale_lan"

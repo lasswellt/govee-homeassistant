@@ -416,6 +416,52 @@ class TestLanStaleness:
         assert h2 is not None and h2.is_available is False
         assert h2.last_failure_reason == "no_lan_presence"
 
+    def test_custom_stale_seconds_is_respected(self):
+        """An explicit threshold replaces the LAN_STALE_SECONDS default."""
+        tracker = TransportHealthTracker()
+        tracker.ensure("dev1")
+        old = datetime.now(timezone.utc) - timedelta(seconds=LAN_STALE_SECONDS + 30)
+        tracker.get("dev1", "lan").mark_success(old)
+
+        tracker.refresh_lan_staleness(["dev1"], {"dev1"}, stale_seconds=LAN_STALE_SECONDS + 60)
+        assert tracker.get("dev1", "lan").is_available is True
+
+        tracker.refresh_lan_staleness(["dev1"], {"dev1"}, stale_seconds=LAN_STALE_SECONDS + 10)
+        assert tracker.get("dev1", "lan").last_failure_reason == "stale_lan"
+
+    @pytest.mark.parametrize(
+        ("interval", "age", "stale"),
+        [
+            # Budget pacing stretched the poll to 119s: one missed read (one
+            # poll's age) is tolerated, two missed reads are stale.
+            (119, 125, False),
+            (119, 245, True),
+            # A fast poll never lowers the threshold below LAN_STALE_SECONDS.
+            (30, LAN_STALE_SECONDS - 5, False),
+            (30, LAN_STALE_SECONDS + 5, True),
+            # The default poll keeps the old behavior.
+            (60, LAN_STALE_SECONDS - 5, False),
+            (60, LAN_STALE_SECONDS + 5, True),
+        ],
+    )
+    def test_coordinator_scales_staleness_with_poll_interval(self, interval, age, stale):
+        """The stale threshold follows the current (paced) poll interval."""
+        coord = _bare_coordinator()
+        coord.update_interval = timedelta(seconds=interval)
+        coord._original_update_interval = timedelta(seconds=60)
+        coord._devices["dev1"] = MagicMock()
+        coord._lan_devices = {"dev1": MagicMock()}
+        coord._transport.ensure("dev1")
+        last = datetime.now(timezone.utc) - timedelta(seconds=age)
+        coord._transport.get("dev1", "lan").mark_success(last)
+
+        coord._refresh_lan_staleness()
+
+        health = coord.get_transport_health("dev1", "lan")
+        assert health is not None
+        assert health.is_available is (not stale)
+        assert (health.last_failure_reason == "stale_lan") is stale
+
     def test_apply_lan_read_records_lan_success(self):
         """An applied devStatus read marks 'lan' health available (read=>success)."""
         from custom_components.govee.api.lan_client import LanDevStatus
