@@ -118,7 +118,9 @@ from .const import (
     KEY_IOT_CREDENTIALS,
     KEY_IOT_LOGIN_FAILED,
     LAN_CORRELATION_TTL_SECONDS,
+    LAN_PTREAL_EXCLUDED_SKUS,
     LAN_READ_MISS_DEMOTE_THRESHOLD,
+    LAN_READ_RETRY_WINDOW,
     LAN_RESCAN_INTERVAL,
     LAN_SETUP_RETRY_MAX_INTERVAL,
     LAN_WRITE_CONFIRM_TIMEOUT,
@@ -813,6 +815,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self._lan_unmatched: list[Mapping[str, Any]] = []
         # Consecutive solicited-read misses per device, for demotion (LAN-011).
         self._lan_read_misses: dict[str, int] = {}
+        # Devices demoted out of _lan_devices by read misses. Still read every
+        # poll, and promoted back on their first reply instead of waiting for
+        # the next rescan (#361).
+        self._lan_demoted: dict[str, LanDeviceInfo] = {}
         # Consecutive LAN write-confirm failures (value mismatch / no reply) per
         # device. Drives WRITE suppression only — never transport health, which
         # is read-driven — so a device that reports a write late never flaps the
@@ -1808,6 +1814,22 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         grace_window = min(2 * poll_seconds, OPTIMISTIC_GRACE_CAP_SECONDS)
         return (time.monotonic() - optimistic_ts) < grace_window
 
+    def _lan_read_is_fresh(self, device_id: str) -> bool:
+        """Return ``True`` when a LAN read was applied within the last two polls (#345).
+
+        A device that answered its own ``devStatus`` that recently is a better
+        source for power and brightness than the cloud poll, which can report
+        the state from before a change for minutes.
+        """
+        if device_id not in self._lan_devices:
+            return False
+        health = self._transport.get(device_id, "lan")
+        if health is None or not health.is_available or health.last_read_ts is None:
+            return False
+        poll_seconds = self.update_interval.total_seconds() if self.update_interval is not None else 60.0
+        age = (datetime.now(timezone.utc) - health.last_read_ts).total_seconds()
+        return age < 2 * poll_seconds
+
     def _apply_lan_read(self, device_id: str, status: LanDevStatus, *, notify: bool = True) -> None:
         """Overlay a parsed LAN ``devStatus`` onto a device's existing state.
 
@@ -1888,10 +1910,14 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         ``async_set_updated_data``: ``_async_update_data`` returns ``self._states``
         so HA fires listeners. A device that answers resets its miss counter; a
         device silent for ``LAN_READ_MISS_DEMOTE_THRESHOLD`` consecutive polls is
-        demoted out of the LAN map so reads AND writes fall back to MQTT/REST
-        until a rescan re-promotes it.
+        demoted out of the LAN map so reads AND writes fall back to MQTT/REST.
+
+        A device that misses the first read is asked once more in the same
+        poll with a longer window, since Wi-Fi power saving delays some replies
+        by hundreds of milliseconds. A demoted device is still read every poll
+        and is promoted back on its first reply (#361).
         """
-        if self._lan_client is None or not self._lan_devices:
+        if self._lan_client is None or not (self._lan_devices or self._lan_demoted):
             return
 
         ip_to_device = {
@@ -1902,10 +1928,29 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             # of _lan_devices every LAN_READ_MISS_DEMOTE_THRESHOLD cycles.
             if info.ip and device_id not in self._lan_write_only
         }
-        if not ip_to_device:
+        demoted_ips = {
+            info.ip: device_id
+            for device_id, info in self._lan_demoted.items()
+            if info.ip and info.ip not in ip_to_device and device_id not in self._lan_devices
+        }
+        if not ip_to_device and not demoted_ips:
             return
 
-        replies = await self._lan_client.async_read_batch(list(ip_to_device))
+        replies = await self._lan_client.async_read_batch([*ip_to_device, *demoted_ips])
+        missed = [ip for ip in ip_to_device if ip not in replies]
+        if missed and self._lan_client is not None:
+            replies.update(await self._lan_client.async_read_batch(missed, window=LAN_READ_RETRY_WINDOW))
+
+        for ip, device_id in demoted_ips.items():
+            status = replies.get(ip)
+            info = self._lan_demoted.get(device_id)
+            if status is None or info is None:
+                continue
+            del self._lan_demoted[device_id]
+            self._lan_devices[device_id] = info
+            self._lan_read_misses[device_id] = 0
+            self._apply_lan_read(device_id, status, notify=False)
+            _LOGGER.debug("Govee LAN: %s answered a read again — back on LAN", device_id)
 
         demoted: list[str] = []
         for ip, device_id in ip_to_device.items():
@@ -1921,13 +1966,15 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     demoted.append(device_id)
 
         for device_id in demoted:
-            self._lan_devices.pop(device_id, None)
+            demoted_info = self._lan_devices.pop(device_id, None)
+            if demoted_info is not None:
+                self._lan_demoted[device_id] = demoted_info
             self._lan_read_misses.pop(device_id, None)
             self._lan_write_misses.pop(device_id, None)
             self._lan_write_suppressed_until.pop(device_id, None)
             _LOGGER.debug(
                 "Govee LAN: demoting %s after %d consecutive read misses — reads "
-                "and writes fall back to MQTT/REST until a rescan re-promotes it",
+                "and writes fall back to MQTT/REST until it answers a read again",
                 device_id,
                 LAN_READ_MISS_DEMOTE_THRESHOLD,
             )
@@ -2031,6 +2078,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             rebuilt[device_id] = info
             self._lan_read_misses[device_id] = 0
         self._lan_devices = rebuilt
+        self._lan_demoted = {
+            device_id: info
+            for device_id, info in self._lan_demoted.items()
+            if device_id not in rebuilt and info.ip not in claimed_ips
+        }
         self._lan_unmatched = list(unmatched)
 
     async def _discover_devices(self) -> None:
@@ -5380,6 +5432,19 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     state.brightness = existing_state.brightness
                     state.source = "optimistic"
                     state.last_optimistic_update = existing_state.last_optimistic_update
+                elif existing_state.power_state != state.power_state and self._lan_read_is_fresh(device_id):
+                    # The device itself answered over LAN within the last two
+                    # polls; the cloud's power report lags it after a change and
+                    # would flip the light back on for minutes (#345).
+                    _LOGGER.debug(
+                        "Keeping LAN power for %s over the cloud poll (API=%s LAN=%s)",
+                        device_id,
+                        state.power_state,
+                        existing_state.power_state,
+                    )
+                    state.power_state = existing_state.power_state
+                    state.brightness = existing_state.brightness
+                    state.source = existing_state.source
 
                 # Log state transitions from API for debugging stale-state issues
                 if existing_state.power_state != state.power_state:
@@ -7395,9 +7460,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
 
         Same gates as a LAN control write: LAN client up, a correlated
         non-group device, read-proven LAN health (or a write-only override)
-        and no active write suppression.
+        and no active write suppression. SKUs in ``LAN_PTREAL_EXCLUDED_SKUS``
+        always use AWS IoT (#346).
         """
         if self._lan_client is None or device.is_group or looks_like_group_id(device_id):
+            return None
+        if device.sku.upper() in LAN_PTREAL_EXCLUDED_SKUS:
             return None
         info = self._lan_devices.get(device_id)
         if info is None:

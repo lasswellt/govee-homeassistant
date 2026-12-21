@@ -3525,6 +3525,75 @@ class TestLanReadPath:
         await coord._refresh_lan_reads()  # K-th miss -> demote
         assert self.DEVICE_ID not in coord._lan_devices
         assert self.DEVICE_ID not in coord._lan_read_misses
+        assert coord._lan_demoted[self.DEVICE_ID].ip == self.IP  # kept for re-promotion (#361)
+
+    @pytest.mark.asyncio
+    async def test_refresh_retries_a_miss_once_with_a_longer_window(self):
+        """A slow reply (Wi-Fi power saving) gets a second chance in the same poll (#361)."""
+        from custom_components.govee.const import LAN_READ_RETRY_WINDOW
+
+        coord, _ = self._coord()
+        coord._states[self.DEVICE_ID] = GoveeDeviceState.create_empty(self.DEVICE_ID)
+        coord._lan_devices[self.DEVICE_ID] = self._info()
+        coord._lan_read_misses[self.DEVICE_ID] = 2
+        status = self._status(on=True)
+        windows: list[float] = []
+
+        class _SlowClient(_FakeReadClient):
+            async def async_read_batch(self, ips, window=1.0):
+                windows.append(window)
+                self.read_calls.append(list(ips))
+                return {self_ip: status for self_ip in ips} if len(self.read_calls) > 1 else {}
+
+        coord._lan_client = _SlowClient()
+
+        await coord._refresh_lan_reads()
+
+        assert windows == [1.0, LAN_READ_RETRY_WINDOW]
+        assert coord._lan_read_misses[self.DEVICE_ID] == 0
+        assert self.DEVICE_ID in coord._lan_devices
+
+    @pytest.mark.asyncio
+    async def test_demoted_device_comes_back_on_its_first_reply(self):
+        """A demoted device is still read each poll and promoted on a reply, without a rescan (#361)."""
+        coord, _ = self._coord()
+        state = GoveeDeviceState.create_empty(self.DEVICE_ID)
+        state.power_state = False
+        coord._states[self.DEVICE_ID] = state
+        coord._lan_demoted[self.DEVICE_ID] = self._info()
+        coord._lan_client = _FakeReadClient(batch={})
+
+        await coord._refresh_lan_reads()  # still silent: stays demoted, no retry for it
+        assert coord._lan_client.read_calls == [[self.IP]]
+        assert self.DEVICE_ID not in coord._lan_devices
+
+        coord._lan_client.batch = {self.IP: self._status(on=True)}
+        await coord._refresh_lan_reads()
+
+        assert self.DEVICE_ID not in coord._lan_demoted
+        assert coord._lan_devices[self.DEVICE_ID].ip == self.IP
+        assert coord._lan_read_misses[self.DEVICE_ID] == 0
+        assert state.power_state is True
+
+    def test_rescan_drops_demoted_entries_it_resolves(self):
+        """A rescan that re-correlates a demoted device, or gives its IP away, clears the entry (#361)."""
+        coord, _ = self._coord()
+        other = "BB:BB:BB:BB:BB:BB:BB:BB"
+        gone = "DD:DD:DD:DD:DD:DD:DD:DD"
+        waiting = "EE:EE:EE:EE:EE:EE:EE:EE"
+        coord._lan_demoted = {
+            self.DEVICE_ID: self._info(),
+            gone: self._info(ip="10.0.0.7", device_id=gone),
+            waiting: self._info(ip="10.0.0.8", device_id=waiting),
+        }
+        matched = {
+            self.DEVICE_ID: self._info(),
+            other: self._info(ip="10.0.0.7", device_id=other),
+        }
+
+        coord._merge_lan_correlation(matched, [])
+
+        assert set(coord._lan_demoted) == {waiting}
 
     @pytest.mark.asyncio
     async def test_refresh_reply_resets_misses_and_overlays(self):

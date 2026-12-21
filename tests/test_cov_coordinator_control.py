@@ -14,6 +14,7 @@ import asyncio
 import base64
 import time
 from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1539,6 +1540,15 @@ class TestRawPtreal:
 
         assert coord._lan_ptreal_ip(DEV, coord._devices[DEV]) == IP
 
+    def test_lan_ptreal_excluded_sku_rides_aws_iot(self):
+        """The H60A6 ignores raw ptReal over LAN, so it always goes over AWS IoT (#346)."""
+        coord = _coordinator()
+        _add(coord, _device())
+        _lan_ready(coord, MagicMock())
+
+        assert coord._lan_ptreal_ip(DEV, replace(coord._devices[DEV], sku="h60a6")) is None
+        assert coord._lan_ptreal_ip(DEV, coord._devices[DEV]) == IP
+
     def test_group_never_rides_lan(self):
         coord = _coordinator()
         _add(coord, _device())
@@ -2285,3 +2295,69 @@ class TestAsyncSetMainPanel:
         coord._ble_manager = _ble_manager(result=False)
 
         assert await coord.async_set_main_panel(DEV, brightness=50) is False
+
+
+class TestFreshLanPowerBeatsCloudPoll:
+    """A recent LAN read keeps power and brightness when the cloud poll lags (#345)."""
+
+    @staticmethod
+    def _poll_state(power: bool, brightness: int) -> GoveeDeviceState:
+        state = GoveeDeviceState.create_empty(DEV)
+        state.power_state = power
+        state.brightness = brightness
+        return state
+
+    def _setup(self) -> tuple[GoveeCoordinator, GoveeDeviceState]:
+        coord = _coordinator()
+        existing = _add(coord, _device())
+        existing.power_state = False
+        existing.brightness = 40
+        existing.source = "lan"
+        _lan_ready(coord, MagicMock())
+        coord._api_client.get_device_state = AsyncMock(return_value=self._poll_state(True, 80))
+        return coord, existing
+
+    @pytest.mark.asyncio
+    async def test_recent_lan_read_keeps_power(self):
+        coord, _ = self._setup()
+        coord._transport.record_read(DEV, "lan")
+
+        result = await coord._fetch_device_state(DEV, coord._devices[DEV])
+
+        assert result.power_state is False
+        assert result.brightness == 40
+        assert result.source == "lan"
+
+    @pytest.mark.asyncio
+    async def test_old_lan_read_takes_the_cloud_state(self):
+        coord, _ = self._setup()
+        coord._transport.record_read(DEV, "lan")
+        health = coord._transport.get(DEV, "lan")
+        health.last_read_ts = health.last_read_ts - timedelta(seconds=121)
+
+        result = await coord._fetch_device_state(DEV, coord._devices[DEV])
+
+        assert result.power_state is True
+        assert result.brightness == 80
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("gate", ["never_read", "not_on_lan", "unhealthy"])
+    async def test_without_a_trusted_lan_read_the_cloud_wins(self, gate):
+        coord, _ = self._setup()
+        if gate != "never_read":
+            coord._transport.record_read(DEV, "lan")
+        if gate == "not_on_lan":
+            coord._lan_devices.clear()
+        elif gate == "unhealthy":
+            coord._record_transport_failure(DEV, "lan", "stale")
+
+        result = await coord._fetch_device_state(DEV, coord._devices[DEV])
+
+        assert result.power_state is True
+
+    def test_freshness_falls_back_to_a_sixty_second_poll(self):
+        coord, _ = self._setup()
+        coord._transport.record_read(DEV, "lan")
+        coord.update_interval = None
+
+        assert coord._lan_read_is_fresh(DEV) is True

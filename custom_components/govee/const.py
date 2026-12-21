@@ -139,6 +139,11 @@ MQTT_COLOR_SKUS: Final = frozenset({"H7073"})
 # the exclusion. Power-on and every other LAN command still go over LAN.
 LAN_POWER_OFF_EXCLUDED_SKUS: Final[dict[str, str]] = {"H60A6": "1.00.48"}
 
+# SKUs whose raw ptReal frames (``govee.send_raw_ptreal``) the device ignores
+# over LAN but applies over AWS IoT (#346, H60A6 firmware 1.00.49: the UDP send
+# succeeds and the colour never changes; the same frames work with LAN off).
+LAN_PTREAL_EXCLUDED_SKUS: Final = frozenset({"H60A6"})
+
 # SKUs whose reported brightness (REST poll and AWS IoT push) is on a raw
 # (low, high) scale instead of the 1-100 the API advertises: the H6054 reports
 # 20-254 (set 50 -> reported 136, set 100 -> 254), so the coordinator maps the
@@ -255,7 +260,14 @@ SKU_SEGMENT_OVERRIDES: Final = {
 # right: the account's BFF ``deviceSettings.segmentCount`` is authoritative and
 # ranks above SKU_SEGMENT_OVERRIDES (``GoveeDevice.bff_segment_count``).
 # H3A53: count follows the install length (9 -> 11), read from BFF deviceSettings (issue #301).
-BFF_SEGMENT_COUNT_SKUS: Final = frozenset({"H3A53"})
+# H706A / H706C Permanent Outdoor Lights Pro: the API advertises 15 for every
+# length, the account and the status frames say 12 (100 ft) and 21 (200 ft) (#368).
+BFF_SEGMENT_COUNT_SKUS: Final = frozenset({"H3A53", "H706A", "H706C"})
+
+# Lowest account segment count the orphan cleanup acts on. A count below it is
+# more likely a placeholder than a real install, and acting on it would delete
+# live segment entities (#368).
+BFF_SEGMENT_COUNT_CLEANUP_FLOOR: Final = 2
 
 # SKUs whose RGBIC ring segments are addressable past the Platform API's
 # advertised count via masked ptReal frames (``build_segment_color_ptreal`` /
@@ -552,6 +564,9 @@ DEVICE_REDISCOVERY_INTERVAL: Final = 300
 # Wall-clock window (seconds) for one shared solicited read-batch collection.
 # Bounds how long async_read_batch waits to gather devStatus replies.
 LAN_READ_WINDOW: Final = 1.0
+# Window (seconds) for the one retry of the devices that missed the first read
+# in a poll. Wi-Fi power saving delays some replies past LAN_READ_WINDOW (#361).
+LAN_READ_RETRY_WINDOW: Final = 2.0
 # Timeout (seconds) for the verify-by-read confirm after a LAN write. A reply
 # within this window confirms the write; otherwise the command falls through
 # to MQTT/REST so a device is never stranded.

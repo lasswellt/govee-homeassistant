@@ -277,7 +277,7 @@ async def test_cleanup_applies_feature_toggles(hass: HomeAssistant, mock_light_d
     assert registry.async_get(ids[f"{device_id}{SUFFIX_GROUPED_SEGMENT}"]) is not None
 
 
-@pytest.mark.parametrize("segment_source", ["override", "size_max"])
+@pytest.mark.parametrize("segment_source", ["override", "size_max", "bff"])
 async def test_cleanup_removes_segments_beyond_the_segment_count(
     hass: HomeAssistant, mock_light_device, segment_source
 ) -> None:
@@ -319,6 +319,7 @@ async def test_cleanup_removes_segments_beyond_the_segment_count(
         (3, "api", False),  # a parser-only count may be a bad API response
         (3, None, False),  # no resolution recorded at all
         (3, "override", True),  # a startup discovery step failed
+        (1, "bff", False),  # an account count below the floor may be a placeholder (#368)
     ],
 )
 async def test_cleanup_keeps_segments_when_the_count_is_not_trusted(

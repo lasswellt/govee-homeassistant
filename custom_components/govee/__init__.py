@@ -34,6 +34,7 @@ from .api import (
 )
 from .api.auth import GoveeAuthClient, _derive_client_id, is_connection_error
 from .const import (
+    BFF_SEGMENT_COUNT_CLEANUP_FLOOR,
     CONF_API_KEY,
     CONF_EMAIL,
     CONF_ENABLE_DIY_SCENES,
@@ -527,13 +528,21 @@ def _async_migrate_hub_device(hass: HomeAssistant, entry: GoveeConfigEntry) -> N
 def _segment_index_out_of_range(suffix: str, device: Any) -> bool:
     """True when a ``_segment_N`` suffix names a segment the device no longer has.
 
-    Only a count lowered deliberately (a SKU override or the size.max clamp)
-    is trusted. A zero count or one taken straight from the API parser may be
-    a transient bad response, and acting on it would delete live entities.
+    Only a count lowered deliberately (a SKU override, the size.max clamp or
+    the account's count for an allow-listed SKU) is trusted. A zero count or
+    one taken straight from the API parser may be a transient bad response,
+    and acting on it would delete live entities. An account count below
+    ``BFF_SEGMENT_COUNT_CLEANUP_FLOOR`` is ignored for the same reason (#368).
     """
     segment_count = device.segment_count
     resolution = device.segment_count_resolution
-    if segment_count <= 0 or not resolution or resolution.get("source") not in ("override", "size_max"):
+    if segment_count <= 0 or not resolution:
+        return False
+    source = resolution.get("source")
+    if source == "bff":
+        if segment_count < BFF_SEGMENT_COUNT_CLEANUP_FLOOR:
+            return False
+    elif source not in ("override", "size_max"):
         return False
     index = suffix[len(SUFFIX_SEGMENT) :]
     return index.isdigit() and int(index) >= segment_count

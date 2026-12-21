@@ -153,6 +153,14 @@ class TestBffSegmentCount:
         assert device.segment_count == 9
         assert device.segment_count_resolution["source"] == "api"
 
+    @pytest.mark.parametrize(("sku", "bff"), [("H706A", 12), ("H706C", 21)])
+    def test_permanent_outdoor_pro_uses_the_account_count(self, sku, bff):
+        """The API says 15 for every H706 length; the account count is the install's (#368)."""
+        assert sku in BFF_SEGMENT_COUNT_SKUS
+        device = self._make(sku, bff)
+        assert device.segment_count == bff
+        assert device.segment_count_resolution["source"] == "bff"
+
     def test_other_skus_ignore_bff_count(self):
         sku, expected = next(iter(SKU_SEGMENT_OVERRIDES.items()))
         assert self._make(sku, 11).segment_count == expected
