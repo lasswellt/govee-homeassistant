@@ -52,10 +52,11 @@ FRAME_CLIMATE_DEHUMIDIFIER_SKUS = frozenset({"H7152", "H7151"})
 
 # Kettles whose AWS IoT push (``sta`` temperatures and BLE-format status
 # frames, see kettle/frames.py) is decoded. Verified on the H7175 and the
-# H7170 (#278, same frames, correct 104-212 F on hardware): the H717A shares
-# the capability family but its frames are unknown, so its pushes are handled
-# as before.
-KETTLE_FRAME_SKUS = frozenset({"H7170", "H7175"})
+# H7170 (#278, same frames, correct 104-212 F on hardware). H7173 uses the same
+# capability family and AA frames; added for target temperature + presets.
+# The H717A shares the capability family but its frames are unknown, so its
+# pushes are handled as before.
+KETTLE_FRAME_SKUS = frozenset({"H7170", "H7175", "H7173"})
 
 # Smart outlets that report live voltage/current/power/energy over AWS IoT
 # push frames rather than any capability (issue #200). Detection is
