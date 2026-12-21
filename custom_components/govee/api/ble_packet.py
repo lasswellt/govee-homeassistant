@@ -442,6 +442,30 @@ def build_bottom_brightness_ptreal(pct: int) -> list[int]:
     return [MUSIC_PACKET_PREFIX, 0x05, 0x2C, 0x03, 0x02, max(1, min(100, pct))]
 
 
+# Glide Lively side switch (H610A, #355): ``33 33 <val>``, low nibble = left,
+# high nibble = right.
+SIDE_SWITCH_PTREAL_COMMAND = 0x33
+SIDE_SWITCH_LEFT_ON = 0x01
+SIDE_SWITCH_RIGHT_ON = 0x10
+
+
+def build_side_switch_ptreal(left: bool, right: bool) -> list[int]:
+    """Build the H610A side-switch frame data: ``33 33 <val>`` (#355).
+
+    Verified on an H610A over LAN ptReal: ``33 33 10`` switched the left side
+    off, ``33 33 01`` the right side, and ``33 33 11`` brought both back.
+
+    Args:
+        left: True to light the left side.
+        right: True to light the right side.
+
+    Returns:
+        Packet data bytes (before ``build_packet`` padding/checksum).
+    """
+    value = (SIDE_SWITCH_LEFT_ON if left else 0) | (SIDE_SWITCH_RIGHT_ON if right else 0)
+    return [MUSIC_PACKET_PREFIX, SIDE_SWITCH_PTREAL_COMMAND, value]
+
+
 def build_ripple_flow_ptreal(speed: int) -> list[int]:
     """Build the H60B0 ripple flow-speed frame data: ``33 05 2c 01 03 <speed>``.
 

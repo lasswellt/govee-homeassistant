@@ -407,6 +407,12 @@
       "govee_right_light": {
         "name": "Right light"
       },
+      "govee_left_side": {
+        "name": "Left side"
+      },
+      "govee_right_side": {
+        "name": "Right side"
+      },
       "govee_back_light": {
         "name": "Back light"
       },

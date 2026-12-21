@@ -319,6 +319,12 @@
       "govee_right_light": {
         "name": "Luz derecha"
       },
+      "govee_left_side": {
+        "name": "Lado izquierdo"
+      },
+      "govee_right_side": {
+        "name": "Lado derecho"
+      },
       "govee_back_light": {
         "name": "Luz trasera"
       },

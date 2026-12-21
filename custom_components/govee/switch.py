@@ -11,7 +11,7 @@ import logging
 from typing import Any
 
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
-from homeassistant.const import STATE_ON, EntityCategory
+from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -33,7 +33,9 @@ from .const import (
     SUFFIX_MUSIC_MODE,
     SUFFIX_NEBULA_LIGHT,
     SUFFIX_LEFT_LIGHT,
+    SUFFIX_LEFT_SIDE,
     SUFFIX_RIGHT_LIGHT,
+    SUFFIX_RIGHT_SIDE,
     SUFFIX_BACK_LIGHT,
     SUFFIX_PILLAR_LIGHT,
     SUFFIX_BASE_LIGHT,
@@ -43,6 +45,8 @@ from .const import (
     SUFFIX_MQTT_OUTLET,
     SUFFIX_SOCKET,
     SUFFIX_WALL_WASHING_LIGHT,
+    TOGGLE_LEFT_SIDE,
+    TOGGLE_RIGHT_SIDE,
 )
 from .coordinator import GoveeConfigEntry, GoveeCoordinator
 from .entity import GoveeEntity
@@ -92,6 +96,13 @@ NAMED_LIGHT_TOGGLE_SPECS: dict[str, tuple[str, str]] = {
     "backLightToggle": ("govee_back_light", SUFFIX_BACK_LIGHT),
     "pillarLightToggle": ("govee_pillar_light", SUFFIX_PILLAR_LIGHT),
     "baseLightToggle": ("govee_base_light", SUFFIX_BASE_LIGHT),
+}
+
+
+# H610A side switches (#355): ``state.toggles`` key -> (translation_key, unique_id suffix).
+SIDE_SWITCH_SPECS: dict[str, tuple[str, str]] = {
+    TOGGLE_LEFT_SIDE: ("govee_left_side", SUFFIX_LEFT_SIDE),
+    TOGGLE_RIGHT_SIDE: ("govee_right_side", SUFFIX_RIGHT_SIDE),
 }
 
 
@@ -241,6 +252,13 @@ async def async_setup_entry(
                 translation_key, suffix = spec
                 entities.append(GoveeNamedLightSwitchEntity(coordinator, device, instance, translation_key, suffix))
                 _LOGGER.debug("Created named light switch %s for %s", instance, device.name)
+
+        # Glide Lively left/right sides, switched with the app's ``33 33``
+        # ptReal frame (#355).
+        if device.supports_side_switch:
+            for side in SIDE_SWITCH_SPECS:
+                entities.append(GoveeSideSwitchEntity(coordinator, device, side))
+            _LOGGER.debug("Created left/right side switches for %s", device.name)
 
     # Ice makers: pre-cool (#329).
     entities.extend(ice_maker_switches(coordinator))
@@ -642,6 +660,59 @@ class GoveeNamedLightSwitchEntity(GoveeEntity, SwitchEntity, RestoreEntity):
         )
         self._is_on = False
         self.async_write_ha_state()
+
+
+class GoveeSideSwitchEntity(GoveeEntity, SwitchEntity, RestoreEntity):
+    """One side (left or right) of a Glide Lively light (H610A, #355).
+
+    Both sides share one ``33 33`` frame, so the coordinator keeps the two
+    values together in ``state.toggles`` and resends the other side's value
+    with every write. The light never reports them (``aa 33`` gets no reply),
+    so the state is optimistic, restored across restarts, and on by default
+    (the light's normal state).
+    """
+
+    _attr_assumed_state = True
+
+    def __init__(self, coordinator: GoveeCoordinator, device: GoveeDevice, side: str) -> None:
+        """Initialize the side switch entity."""
+        super().__init__(coordinator, device)
+        self._side = side
+        translation_key, suffix = SIDE_SWITCH_SPECS[side]
+        self._attr_translation_key = translation_key
+        self._attr_unique_id = f"{device.device_id}{suffix}"
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last value into the shared state when nothing was sent yet."""
+        await super().async_added_to_hass()
+        state = self.device_state
+        last = await self.async_get_last_state()
+        if state is None or last is None or self._side in state.toggles:
+            return
+        if last.state in (STATE_ON, STATE_OFF):
+            state.toggles[self._side] = last.state == STATE_ON
+
+    @property
+    def is_on(self) -> bool:
+        """Return True if the side is lit (on until set or restored)."""
+        state = self.device_state
+        if state is None:
+            return True
+        return state.toggles.get(self._side, True)
+
+    async def _set(self, enabled: bool) -> None:
+        """Send the side's new value; raise if the frame was not sent."""
+        if not await self.coordinator.async_set_side_switch(self._device_id, self._side, enabled):
+            raise self._command_failed()
+        self.async_write_ha_state()
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Light the side."""
+        await self._set(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Switch the side off."""
+        await self._set(False)
 
 
 class GoveeMusicModeSwitchEntity(GoveeEntity, SwitchEntity):

@@ -27,6 +27,7 @@ from ..const import (
     RIPPLE_FLOW_SKUS,
     RIPPLE_LIGHT_SKUS,
     SIDE_LIGHT_SKUS,
+    SIDE_SWITCH_SKUS,
     SKU_SEGMENT_OVERRIDES,
     SOUND_VOLUME_SKUS,
 )
@@ -625,6 +626,14 @@ class GoveeDevice:
         Groups have no ptReal channel.
         """
         return not self.is_group and self.sku.upper() in SOUND_VOLUME_SKUS
+
+    @property
+    def supports_side_switch(self) -> bool:
+        """Whether the left and right sides switch with ``33 33`` (``SIDE_SWITCH_SKUS``, #355).
+
+        Groups have no ptReal channel.
+        """
+        return not self.is_group and self.sku.upper() in SIDE_SWITCH_SKUS
 
     @property
     def supports_ripple_light(self) -> bool:

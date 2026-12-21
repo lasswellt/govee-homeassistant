@@ -384,6 +384,20 @@ SIDE_LIGHT_SKUS: Final = frozenset({"H60B0"})
 # that report it in byte 6 of the ``aa 34`` push frame; the Platform API has
 # no capability for it. Verified on an H6093 over AWS IoT (#366, 2026-12).
 SOUND_VOLUME_SKUS: Final = frozenset({"H6093"})
+
+# SKUs whose left and right sides the app switches with ``33 33 <val>`` over
+# ptReal (#355, Glide Lively wall lights): low nibble = left, high nibble =
+# right, so 0x11 is both on (the light's normal state), 0x01 left only, 0x10
+# right only. Verified on an H610A over LAN ptReal. The status read ``aa 33``
+# gets no reply, so the side switches are optimistic, restored, and default
+# to on. The app swaps left and right when the light-position setting
+# (``33 31``) is non-zero; HA does not read that setting, so the sides here
+# are as seen with the default position.
+SIDE_SWITCH_SKUS: Final = frozenset({"H610A"})
+# ``GoveeDeviceState.toggles`` keys holding each side's last sent value: one
+# shared place, so switching one side resends the other's current value.
+TOGGLE_LEFT_SIDE: Final = "leftSideSwitch"
+TOGGLE_RIGHT_SIDE: Final = "rightSideSwitch"
 # SKUs whose DreamView switch follows the light's own ``aa 05 <mode>`` report
 # (issue #213: the H66A0 kept HA's optimistic ON while the app ran another
 # mode). Add a model only once a capture confirms its report.
@@ -874,6 +888,9 @@ SUFFIX_RIGHT_LIGHT: Final = "_right_light"
 SUFFIX_BACK_LIGHT: Final = "_back_light"
 SUFFIX_PILLAR_LIGHT: Final = "_pillar_light"
 SUFFIX_BASE_LIGHT: Final = "_base_light"
+# H610A left/right side switches (#355).
+SUFFIX_LEFT_SIDE: Final = "_left_side"
+SUFFIX_RIGHT_SIDE: Final = "_right_side"
 SUFFIX_MUSIC_MODE: Final = "_music_mode"
 SUFFIX_MUSIC_SENSITIVITY: Final = "_music_sensitivity"
 SUFFIX_BUBBLE_FLOW: Final = "_bubble_flow"

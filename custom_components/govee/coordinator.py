@@ -183,6 +183,8 @@ from .const import (
     PTREAL_ZONE_MAX_KELVIN,
     PTREAL_ZONE_MIN_KELVIN,
     RECENT_COMMAND_WINDOW_SECONDS,
+    TOGGLE_LEFT_SIDE,
+    TOGGLE_RIGHT_SIDE,
     resolve_fahrenheit_conversion,
 )
 from .request_budget import (
@@ -238,6 +240,7 @@ from .api.ble_packet import (
     build_segment_brightness_ptreal,
     build_segment_color_ptreal,
     build_segment_color_temp_ptreal,
+    build_side_switch_ptreal,
     build_sound_volume_ptreal,
     calculate_checksum,
     encode_packet_base64,
@@ -8273,6 +8276,39 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if (state := self._states.get(device_id)) is not None:
             state.sound_volume = frame[2]
             self.async_update_listeners()
+        return True
+
+    async def async_set_side_switch(self, device_id: str, side: str, enabled: bool) -> bool:
+        """Switch the left or right side of a ``SIDE_SWITCH_SKUS`` light (#355).
+
+        One ``33 33`` frame carries both sides, so the other side's value is
+        resent from ``state.toggles`` (on until one is set or restored). The
+        frame goes over LAN when healthy, else the AWS IoT passthrough.
+        Nothing reads the sides back, so the result is kept optimistically.
+
+        Args:
+            device_id: Device identifier.
+            side: ``TOGGLE_LEFT_SIDE`` or ``TOGGLE_RIGHT_SIDE``.
+            enabled: True to light that side.
+
+        Returns:
+            True if the frame was sent.
+        """
+        device = self._devices.get(device_id)
+        state = self._states.get(device_id)
+        if device is None or state is None or not device.supports_side_switch:
+            _LOGGER.debug("Side switch is not supported on %s", device_id)
+            return False
+        if side not in (TOGGLE_LEFT_SIDE, TOGGLE_RIGHT_SIDE):
+            _LOGGER.debug("Unknown side %s for %s", side, device_id)
+            return False
+        sides = {key: state.toggles.get(key, True) for key in (TOGGLE_LEFT_SIDE, TOGGLE_RIGHT_SIDE)}
+        sides[side] = enabled
+        frame = build_side_switch_ptreal(left=sides[TOGGLE_LEFT_SIDE], right=sides[TOGGLE_RIGHT_SIDE])
+        if not await self.async_send_raw_ptreal(device_id, bytes(frame)):
+            return False
+        state.toggles.update(sides)
+        self.async_set_updated_data(self._states)
         return True
 
     async def async_send_raw_ptreal(self, device_id: str, frame: bytes | list[bytes]) -> bool:

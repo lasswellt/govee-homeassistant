@@ -344,6 +344,12 @@
       "govee_right_light": {
         "default": "mdi:dock-right"
       },
+      "govee_left_side": {
+        "default": "mdi:dock-left"
+      },
+      "govee_right_side": {
+        "default": "mdi:dock-right"
+      },
       "govee_back_light": {
         "default": "mdi:television-ambient-light"
       },

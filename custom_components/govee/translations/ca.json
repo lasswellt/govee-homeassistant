@@ -319,6 +319,12 @@
       "govee_right_light": {
         "name": "Llum dreta"
       },
+      "govee_left_side": {
+        "name": "Costat esquerre"
+      },
+      "govee_right_side": {
+        "name": "Costat dret"
+      },
       "govee_back_light": {
         "name": "Llum posterior"
       },
