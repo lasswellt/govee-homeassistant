@@ -10,8 +10,11 @@ from dataclasses import dataclass, field
 from collections.abc import Iterable
 from typing import Any, Protocol
 
+from functools import reduce
+from operator import xor
+
 from .energy_counter import answers_other_client, uptime_from_sta
-from .ice_maker import decode_ice_maker_status
+from .ice_maker import H8120_LIGHT_STYLES, decode_ice_maker_status
 
 # Candidate keys a thermometer/hygrometer reading may hide behind. The Govee
 # state shape varies by SKU and transport: REST returns either a plain number
@@ -307,10 +310,13 @@ class GoveeDeviceState:
     # the AWS IoT ``sta.stc`` status; full bin and water shortage also from
     # the OpenAPI event pushes. All are push-only, so the Developer poll
     # carries them over.
+    ice_production_grams: int | None = None
+    ice_cleaning_hours: int | None = None
     ice_maker_run_state: str | None = None
     ice_full: bool | None = None
     water_shortage: bool | None = None
     ice_bin_removed: bool | None = None
+    ice_nightlight_style: str | None = None
     ice_maker_off_reasons: tuple[str, ...] | None = None
 
     # Hose-connection mode for pump-model dehumidifiers (H7152 "Max"),
@@ -1135,6 +1141,27 @@ class GoveeDeviceState:
             self.active_scene_name = None
             self.active_scene_param_id = None
             self.active_diy_scene = None
+
+    def update_ice_maker_from_frames(self, frames: list[bytes]) -> None:
+        """Apply independently reported H8120 telemetry values from checksum-valid frames."""
+        valid = {frame for frame in frames if len(frame) == 20 and reduce(xor, frame) == 0}
+        masses = {int.from_bytes(frame[3:5], "big") for frame in valid if frame.startswith(b"\xaa\xc1\x02")}
+        if masses:
+            self.ice_production_grams = masses.pop() if len(masses) == 1 else None
+        hours = {frame[5] for frame in valid if frame.startswith(b"\xaa\x27")}
+        if hours:
+            self.ice_cleaning_hours = hours.pop() if len(hours) == 1 else None
+
+        lights = [frame for frame in valid if frame.startswith(b"\xaa\x1b")]
+        toggles = {frame[3] for frame in lights}
+        if len(toggles) == 1 and toggles <= {0, 1}:
+            self.toggles["nightlightToggle"] = bool(toggles.pop())
+        levels = {frame[4] for frame in lights}
+        if len(levels) == 1 and (level := levels.pop()) <= 100:
+            self.brightness = level
+        styles = {frame[10] for frame in valid if frame.startswith(b"\xac\x00\x04")}
+        if styles:
+            self.ice_nightlight_style = H8120_LIGHT_STYLES.get(styles.pop()) if len(styles) == 1 else None
 
     def update_ice_maker_from_status(self, sta: object) -> bool:
         """Apply an ice maker's ``sta.stc`` status (#329); True if it decoded."""

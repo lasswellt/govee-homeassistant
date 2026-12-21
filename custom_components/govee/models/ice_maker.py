@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+H8120_LIGHT_STYLES = {0x01: "flow", 0x06: "cyberpunk", 0x07: "cadence", 0x09: "fire", 0x18: "paloma"}
+
 ICE_MAKER_MAKING = "making"
 ICE_MAKER_FULL = "full"
 ICE_MAKER_NO_WATER = "no_water"
