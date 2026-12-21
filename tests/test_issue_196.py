@@ -9,6 +9,7 @@ instance, took the unknown-toggle branch, and skipped the entity.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -81,16 +82,27 @@ class TestH60B0NamedLightToggles:
         await switch_mod.async_setup_entry(MagicMock(), entry, lambda ents: added.extend(ents))
 
         named = {e._toggle_instance: e for e in added if type(e).__name__ == "GoveeNamedLightSwitchEntity"}
-        assert sorted(named) == ["bottomLightToggle", "rippleLightToggle", "sideLightToggle"]
-        # The reporter's registry already held a ``_ripple_light`` identity;
-        # the mapping has to land on it rather than mint a second entity.
-        assert named["rippleLightToggle"]._attr_unique_id == "AA:BB:CC:DD:EE:FF:60:B0_ripple_light"
-        assert named["rippleLightToggle"]._attr_translation_key == "govee_ripple_light"
-        assert named["sideLightToggle"]._attr_unique_id == "AA:BB:CC:DD:EE:FF:60:B0_side_light"
-        assert named["bottomLightToggle"]._attr_unique_id == "AA:BB:CC:DD:EE:FF:60:B0_bottom_light"
+        # The Ripple, Side and Bottom lights (light platform) replace those switches.
+        assert named == {}
 
     def test_strings_and_icons_carry_the_ripple_key(self):
         strings = json.loads((_GOVEE_ROOT / "strings.json").read_text())
         assert strings["entity"]["switch"]["govee_ripple_light"]["name"] == "Ripple light"
         icons = json.loads((_GOVEE_ROOT / "icons.json").read_text())
         assert icons["entity"]["switch"]["govee_ripple_light"]["default"] == "mdi:waves"
+
+    @pytest.mark.asyncio
+    async def test_a_lamp_without_the_ripple_light_keeps_the_ripple_switch(self):
+        from custom_components.govee import switch as switch_mod
+
+        device = dataclasses.replace(_h60b0(), sku="H60XX")
+        coordinator = MagicMock()
+        coordinator.devices = {device.device_id: device}
+        added: list = []
+        await switch_mod.async_setup_entry(MagicMock(), MagicMock(runtime_data=coordinator), added.extend)
+
+        (ripple,) = [e for e in added if getattr(e, "_toggle_instance", None) == "rippleLightToggle"]
+        # The reporter's registry already held a ``_ripple_light`` identity;
+        # the mapping has to land on it rather than mint a second entity.
+        assert ripple._attr_unique_id == "AA:BB:CC:DD:EE:FF:60:B0_ripple_light"
+        assert ripple._attr_translation_key == "govee_ripple_light"
