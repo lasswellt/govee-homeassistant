@@ -33,6 +33,15 @@ def test_light_availability(mock_light_device, mock_device_state, cloud_ok, lan_
     assert light.available is expected
 
 
+def test_write_only_light_stays_available_without_cloud(mock_light_device, mock_device_state):
+    coord = MagicMock()
+    coord.last_update_success = False
+    coord.get_state.return_value = mock_device_state
+    coord.get_transport_health.return_value = TransportHealth(transport="lan", is_available=False)
+    coord.lan_write_only = {mock_light_device.device_id}
+    assert GoveeLightEntity(coord, mock_light_device).available is True
+
+
 @pytest.mark.parametrize("entity_class", [GoveeMainLightEntity, GoveeNightLightEntity])
 def test_auxiliary_lights_keep_cloud_availability(mock_light_device, mock_device_state, entity_class):
     coord = MagicMock()

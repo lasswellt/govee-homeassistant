@@ -226,7 +226,9 @@ class GoveeLightEntity(GoveeEntity, LightEntity, RestoreEntity):
         """Keep the whole-device light usable while its LAN transport is healthy."""
         if self._allow_lan_availability and not self._device.is_group:
             lan = self.coordinator.get_transport_health(self._device_id, "lan")
-            if lan is not None and lan.is_available and self.device_state is not None:
+            # A write-only target never answers reads, so its LAN health goes stale between commands.
+            lan_ok = self._device_id in self.coordinator.lan_write_only or (lan is not None and lan.is_available)
+            if lan_ok and self.device_state is not None:
                 return True
         return super().available
 
