@@ -2361,3 +2361,24 @@ class TestFreshLanPowerBeatsCloudPoll:
         coord.update_interval = None
 
         assert coord._lan_read_is_fresh(DEV) is True
+
+
+class TestColorTempRange:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("asked", "sent"), [(1500, 2000), (9500, 9000), (4000, 4000)])
+    async def test_kelvin_is_held_to_the_device_range(self, asked, sent):
+        coord = _coordinator()
+        _add(coord, _device())
+
+        assert await coord.async_control_device(DEV, ColorTempCommand(kelvin=asked)) is True
+
+        assert _sent(coord) == [ColorTempCommand(kelvin=sent)]
+
+    @pytest.mark.asyncio
+    async def test_kelvin_passes_through_when_the_device_reports_no_range(self):
+        coord = _coordinator()
+        _add(coord, _device(caps=(_POWER, _BRIGHTNESS, _RGB)))
+
+        await coord.async_control_device(DEV, ColorTempCommand(kelvin=1500))
+
+        assert _sent(coord) == [ColorTempCommand(kelvin=1500)]
