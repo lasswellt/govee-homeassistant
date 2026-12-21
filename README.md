@@ -295,7 +295,7 @@ With the Govee account login, the H1811 gets Segments 1–5 (the ambient lights,
 - **Scenes / DIY scenes** — activated through per‑device select dropdowns (toggle in options); scenes are also offered as **effects** on the light entity, so `light.turn_on` with `effect:` works in automations. The API doesn't reliably report the active scene, so the selection is preserved optimistically and cleared when you switch to another mode (color, color temp, music, etc.).
 - **Music mode** — exposed as a switch on capable lights. Turning it on sends the first mode the device advertises, then remembers the one you last picked from the **Music Mode** select. The available modes are whatever Govee's API lists for the model — app‑only music scenes cannot be selected from HA.
 - **DreamView / video sync** — exposed as a switch on capable backlights. On models whose cloud toggle is rejected (e.g. H605C), the switch engages video mode over the AWS IoT session; turning it off restores your last colour, which is how the device leaves video mode.
-- Use the **`govee.refresh_scenes`** service to re‑pull the scene catalog (optionally for one `device_id`).
+- Use the **`govee.refresh_scenes`** service, or a device's **Refresh scenes** button, to re‑pull its scenes and DIY scenes without a reload (the service takes an optional `device_id`).
 
 ### Tap-to-Run
 
