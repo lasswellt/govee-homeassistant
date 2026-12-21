@@ -379,6 +379,11 @@ BOTTOM_LIGHT_SKUS: Final = frozenset({"H60B0"})
 # and brightness for all its segments at once over ptReal, with the segment
 # frames of PTREAL_BATCH_SEGMENT_SKUS and every segment in the mask.
 SIDE_LIGHT_SKUS: Final = frozenset({"H60B0"})
+
+# SKUs whose speaker volume the app sets with ``33 32 <1-100>`` over ptReal and
+# that report it in byte 6 of the ``aa 34`` push frame; the Platform API has
+# no capability for it. Verified on an H6093 over AWS IoT (#366, 2026-12).
+SOUND_VOLUME_SKUS: Final = frozenset({"H6093"})
 # SKUs whose DreamView switch follows the light's own ``aa 05 <mode>`` report
 # (issue #213: the H66A0 kept HA's optimistic ON while the app ran another
 # mode). Add a model only once a capture confirms its report.
@@ -867,6 +872,7 @@ SUFFIX_MUSIC_SENSITIVITY: Final = "_music_sensitivity"
 SUFFIX_BUBBLE_FLOW: Final = "_bubble_flow"
 SUFFIX_BUBBLE_DIRECTION: Final = "_bubble_direction"
 SUFFIX_RIPPLE_FLOW: Final = "_ripple_flow"
+SUFFIX_SOUND_VOLUME: Final = "_sound_volume"
 SUFFIX_DREAMVIEW: Final = "_dreamview"
 SUFFIX_HEATER_TEMPERATURE: Final = "_heater_temperature"
 SUFFIX_HEATER_FAN_SPEED: Final = "_heater_fan_speed"

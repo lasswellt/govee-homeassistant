@@ -446,6 +446,11 @@ class GoveeDeviceState:
     ceiling_fan_reverse: bool | None = None
     ceiling_fan_swing: bool | None = None
 
+    # Speaker volume of a sound projector (H6093, #366), 1-100. The Developer
+    # API has no field for it: set only from the ``aa 34`` push frame
+    # (:meth:`update_sound_volume_from_frames`) or an optimistic write.
+    sound_volume: int | None = None
+
     # Last activated scene (for restoring after music mode off)
     last_scene_id: str | None = None
     last_scene_name: str | None = None
@@ -766,6 +771,33 @@ class GoveeDeviceState:
                 continue
             self.toggles["mainLightToggle"] = raw[2] == 0x01
             self.toggles["backgroundLightToggle"] = raw[3] == 0x01
+            return True
+        return False
+
+    def update_sound_volume_from_frames(self, frames: Iterable[bytes]) -> bool:
+        """Apply the speaker volume from an ``aa 34`` status frame (H6093, #366).
+
+        Layout: ``aa 34 .. .. <play> .. <volume> ..``. Byte 6 is the volume
+        in percent, but only while byte 4 bit 7 says the sound is playing:
+        once stopped the device reports ``01`` there whatever the slider
+        says, so a stopped frame leaves the last volume. Only a full 20-byte
+        frame with a valid XOR checksum and a volume of 1-100 counts.
+
+        Args:
+            frames: Decoded (not base64) frames from ``op.command``.
+
+        Returns:
+            True if a volume frame was applied.
+        """
+        for raw in frames:
+            if len(raw) != 20 or raw[0] != 0xAA or raw[1] != 0x34:
+                continue
+            checksum = 0
+            for byte in raw[:19]:
+                checksum ^= byte
+            if checksum != raw[19] or not raw[4] & 0x80 or not 1 <= raw[6] <= 100:
+                continue
+            self.sound_volume = raw[6]
             return True
         return False
 

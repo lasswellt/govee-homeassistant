@@ -457,6 +457,26 @@ def build_ripple_flow_ptreal(speed: int) -> list[int]:
     return [MUSIC_PACKET_PREFIX, 0x05, 0x2C, 0x01, 0x03, max(0, min(100, int(speed)))]
 
 
+SOUND_VOLUME_MIN = 1
+SOUND_VOLUME_MAX = 100
+
+
+def build_sound_volume_ptreal(volume: int) -> list[int]:
+    """Build the H6093 speaker volume frame data: ``33 32 <volume>``.
+
+    Verified on an H6093 over AWS IoT ptReal (#366): 10 made the app show
+    10 % and the device then reported ``0a`` in its ``aa 34`` frame. The
+    app's lowest setting is 1 %.
+
+    Args:
+        volume: Volume 1-100; clamped to that range.
+
+    Returns:
+        Packet data bytes (before ``build_packet`` padding/checksum).
+    """
+    return [MUSIC_PACKET_PREFIX, 0x32, max(SOUND_VOLUME_MIN, min(SOUND_VOLUME_MAX, int(volume)))]
+
+
 def build_dreamview_packet(sku: str | None = None, sync_mode: str | None = None) -> bytes:
     """Build the DreamView (video/camera sync) activation packet.
 

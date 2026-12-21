@@ -28,6 +28,7 @@ from ..const import (
     RIPPLE_LIGHT_SKUS,
     SIDE_LIGHT_SKUS,
     SKU_SEGMENT_OVERRIDES,
+    SOUND_VOLUME_SKUS,
 )
 from .state import _coerce_int
 
@@ -616,6 +617,14 @@ class GoveeDevice:
             and self.sku.upper() in RIPPLE_FLOW_SKUS
             and "rippleLightToggle" in self.named_light_toggle_instances
         )
+
+    @property
+    def supports_sound_volume(self) -> bool:
+        """Whether the speaker volume can be set and read (``SOUND_VOLUME_SKUS``).
+
+        Groups have no ptReal channel.
+        """
+        return not self.is_group and self.sku.upper() in SOUND_VOLUME_SKUS
 
     @property
     def supports_ripple_light(self) -> bool:

@@ -181,6 +181,9 @@
       "govee_ripple_flow": {
         "name": "Flux ondulant"
       },
+      "govee_sound_volume": {
+        "name": "Volum"
+      },
       "govee_music_sensitivity": {
         "name": "Sensibilitat del mode música"
       },

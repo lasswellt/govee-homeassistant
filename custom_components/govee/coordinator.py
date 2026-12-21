@@ -237,6 +237,7 @@ from .api.ble_packet import (
     build_segment_brightness_ptreal,
     build_segment_color_ptreal,
     build_segment_color_temp_ptreal,
+    build_sound_volume_ptreal,
     calculate_checksum,
     encode_packet_base64,
     music_v3_effect_code,
@@ -4618,6 +4619,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # only in an ``aa 30`` frame.
         if device is not None and device.sku.upper() in LIGHT_ZONE_FRAME_SKUS:
             state.update_light_zones_from_frames(self._op_frames_from(state_data))
+        # Sound projectors (H6093, #366) report their speaker volume only in
+        # an ``aa 34`` frame.
+        if device is not None and device.supports_sound_volume:
+            state.update_sound_volume_from_frames(self._op_frames_from(state_data))
         # The H66A0 reports its mode in an ``aa 05`` frame; that real report
         # replaces HA's optimistic DreamView flag (issue #213).
         if device is not None and device.sku.upper() in DREAMVIEW_STATE_FROM_FRAMES_SKUS and device.supports_dreamview:
@@ -5933,6 +5938,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     state.ceiling_fan_reverse = existing_state.ceiling_fan_reverse
                 if existing_state.ceiling_fan_swing is not None and state.ceiling_fan_swing is None:
                     state.ceiling_fan_swing = existing_state.ceiling_fan_swing
+                # Speaker volume (H6093, #366): push-only, never in the poll.
+                if existing_state.sound_volume is not None and state.sound_volume is None:
+                    state.sound_volume = existing_state.sound_volume
                 for toggle_instance, toggle_value in existing_state.toggles.items():
                     state.toggles.setdefault(toggle_instance, toggle_value)
 
@@ -8219,6 +8227,33 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             _LOGGER.debug("Ripple flow is not supported on %s", device_id)
             return False
         return await self.async_send_raw_ptreal(device_id, bytes(build_ripple_flow_ptreal(speed)))
+
+    async def async_set_sound_volume(self, device_id: str, volume: int) -> bool:
+        """Set the speaker volume (1-100) on a ``SOUND_VOLUME_SKUS`` device.
+
+        The Platform API has no capability for it, so the app's ptReal frame
+        goes over LAN when healthy, else the AWS IoT passthrough. The device
+        reports the new value in its next ``aa 34`` push frame; until then
+        the state holds the value sent.
+
+        Args:
+            device_id: Device identifier.
+            volume: Volume in percent; clamped to 1-100.
+
+        Returns:
+            True if the frame was sent.
+        """
+        device = self._devices.get(device_id)
+        if device is None or not device.supports_sound_volume:
+            _LOGGER.debug("Sound volume is not supported on %s", device_id)
+            return False
+        frame = build_sound_volume_ptreal(volume)
+        if not await self.async_send_raw_ptreal(device_id, bytes(frame)):
+            return False
+        if (state := self._states.get(device_id)) is not None:
+            state.sound_volume = frame[2]
+            self.async_update_listeners()
+        return True
 
     async def async_send_raw_ptreal(self, device_id: str, frame: bytes | list[bytes]) -> bool:
         """Send raw ptReal BLE frame(s) to a device (developer/debug aid).

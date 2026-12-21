@@ -241,6 +241,9 @@
       "govee_ripple_flow": {
         "name": "Ripple flow"
       },
+      "govee_sound_volume": {
+        "name": "Volume"
+      },
       "govee_music_sensitivity": {
         "name": "Music sensitivity"
       },
