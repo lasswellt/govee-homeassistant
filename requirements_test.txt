@@ -10,6 +10,10 @@ coveralls
 dacite
 events
 flake8
+# habluetooth 10 dropped habluetooth.util.recover_adapter, which the Home Assistant
+# test fixtures pinned by pytest-homeassistant-custom-component still patch; 7.3.0 is
+# the last version CI passed with.
+habluetooth<8
 homeassistant
 jinja2
 markupsafe
