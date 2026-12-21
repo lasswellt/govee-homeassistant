@@ -20,8 +20,8 @@ from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from ..brightness import ha_to_device_brightness
-from ..const import SUFFIX_SEGMENT
+from ..brightness import device_to_ha_brightness, ha_to_device_brightness
+from ..const import BUBBLE_LIGHT_SEGMENT_INDEX, SUFFIX_SEGMENT
 from ..coordinator import GoveeCoordinator
 from ..entity import GoveeEntity
 from ..models import GoveeDevice, RGBColor, SegmentBrightnessCommand, SegmentColorCommand
@@ -71,6 +71,9 @@ class GoveeSegmentEntity(GoveeEntity, LightEntity, RestoreEntity):
         self._attr_translation_placeholders = {
             "segment_index": str(segment_index + 1),
         }
+
+        if BUBBLE_LIGHT_SEGMENT_INDEX.get(device.sku.upper()) == segment_index:
+            self._attr_translation_key = "govee_bubble_light"
 
         # Optimistic state (API doesn't return per-segment state)
         self._is_on = True
@@ -228,3 +231,72 @@ class GoveeSegmentEntity(GoveeEntity, LightEntity, RestoreEntity):
         self._brightness = brightness
         self._rgb_color = rgb_color
         self.async_write_ha_state()
+
+
+class GoveeProjectorLightEntity(GoveeSegmentEntity):
+    """One light of a projector that reports its lights back (H1811, #326).
+
+    The base entity's optimistic values are overwritten by what the projector
+    reports. Off is black, so the last real colour is kept for turning on. A
+    powered-off projector still reports its colours, so every light is also off
+    while the projector is.
+    """
+
+    @property
+    def is_on(self) -> bool:
+        """Return True if the projector is powered and this light is not black."""
+        state = self.coordinator.get_state(self._device_id)
+        return self._is_on and (state is None or state.power_state)
+
+    @callback
+    def _sync_from_device(self) -> None:
+        """Adopt the light's known colour and brightness, if any."""
+        state = self.coordinator.get_state(self._device_id)
+        light = state.projector_lights.get(self._segment_index) if state else None
+        if light is None:
+            return
+        self._is_on = light.color.as_tuple != (0, 0, 0)
+        if self._is_on:
+            self._rgb_color = light.color.as_tuple
+        self._brightness = device_to_ha_brightness(self._brightness_range, light.brightness)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Power on the projector if needed, then set colour and brightness together.
+
+        The base entity sends one after the other, which would take two
+        uploads. Afterwards the entity shows what was actually sent (the
+        bubble light's near-white becomes white).
+        """
+        send_brightness = self._brightness_supported and ATTR_BRIGHTNESS in kwargs
+        rgb_color = tuple(kwargs.get(ATTR_RGB_COLOR, self._rgb_color))
+        indices = (self._segment_index,)
+
+        commands: list[SegmentColorCommand | SegmentBrightnessCommand] = []
+        # An off light is black and needs its colour back. A lit one keeps its
+        # colour while the projector is off, so powering on is enough: unlike the
+        # base entity, a plain turn-on uploads nothing, which would otherwise
+        # still be in flight if the room is switched straight off again.
+        if ATTR_RGB_COLOR in kwargs or not self._is_on:
+            commands.append(SegmentColorCommand(segment_indices=indices, color=RGBColor(*rgb_color)))
+        if send_brightness:
+            device_brightness = ha_to_device_brightness(self._brightness_range, kwargs[ATTR_BRIGHTNESS])
+            commands.append(SegmentBrightnessCommand(segment_indices=indices, brightness=device_brightness))
+        state = self.coordinator.get_state(self._device_id)
+        if state is not None and not state.power_state:
+            if not await self.coordinator.async_power_on_projector(self._device_id):
+                raise self._command_failed()
+        await asyncio.gather(*(self._async_send_command(command) for command in commands))
+
+        self._sync_from_device()
+        self.async_write_ha_state()
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the previous state, then prefer the projector's own."""
+        await super().async_added_to_hass()
+        self._sync_from_device()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Show changes the projector reports."""
+        self._sync_from_device()
+        super()._handle_coordinator_update()

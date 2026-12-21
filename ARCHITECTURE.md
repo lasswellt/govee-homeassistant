@@ -74,6 +74,7 @@ custom_components/govee/
     ├── lan.py, lan_client.py, lan_control.py   # LAN discovery, client, command mapping
     ├── ble.py, ble_packet.py, ble_crypto.py    # Direct BLE transport, frames, encrypted handshake
     ├── probe_thermometer.py # Probe thermometer frame decoding and encoding
+    ├── projector.py         # H1811 projector light upload and status frames
     └── exceptions.py        # GoveeApiError hierarchy
 ```
 

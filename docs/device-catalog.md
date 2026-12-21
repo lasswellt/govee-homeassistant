@@ -163,6 +163,35 @@ Developer API presence unknown (seen only in the account list; the capture holds
 
 Account (BFF) list: yes (census row only; the capture has no key dump for it).
 
+## H1811
+
+Developer API type `devices.types.light`; seen in #326.
+
+Capabilities:
+
+- `color_setting/colorRgb` — range 0–16777215
+- `dynamic_scene/diyScene`
+- `dynamic_scene/lightScene`
+- `dynamic_scene/snapshot` — user-named options only
+- `on_off/powerSwitch` — options on=1, off=0
+- `range/brightness` — range 1–100; unit.percent
+
+No segment capability is advertised, although the app sets five ambient lights and a bubble light one by one (see the `PTREAL_ONLY_SEGMENT_SKUS` row in `govee-protocol-reference.md` §9.8).
+
+State readback: `brightness`=14/31/100, `colorRgb`=3482866/16752371/16776954, `online`=true, `powerSwitch`=1; returns `""` for `diyScene`, `lightScene`, `snapshot`.
+
+Account (BFF) list: yes — the common Wi-Fi key set plus `subDevices`; `ic` is 5 (the ambient lights); `lastDeviceData` keys: `online`.
+
+AWS IoT push `state` keys: `brightness`, `color`, `colorTemInKelvin`, `mode`, `onOff`, `result`, `sta`; `op.command` frame headers: `aa05`, `aa11`, `aa12`, `aa23`, `aa34`, `aaa5`.
+
+Rejected commands: `segmentedColorRgb` sent directly → code 400 "devices not support this instance".
+
+Rejected or unconfirmed commands (`recent_commands`):
+
+- lan power, brightness and colour → device reported a different value than was sent (the cloud send that followed returned success)
+
+Firmware 1.00.07 added a bubble direction byte to the light upload and status (`<flow> <direction> 01`, `00` sinking, `01` rising); the earlier layout stores the lights but leaves them dark on it.
+
 ## H1A42
 
 Developer API type `devices.types.light`; seen in #261.

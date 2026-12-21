@@ -169,6 +169,13 @@
       }
     },
     "select": {
+      "govee_bubble_direction": {
+        "name": "Direcció de les bombolles",
+        "state": {
+          "rising": "Ascendent",
+          "sinking": "Descendent"
+        }
+      },
       "govee_scene_select": {
         "name": "Escena"
       },

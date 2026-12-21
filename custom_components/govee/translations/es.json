@@ -169,6 +169,13 @@
       }
     },
     "select": {
+      "govee_bubble_direction": {
+        "name": "Dirección de las burbujas",
+        "state": {
+          "rising": "Ascendente",
+          "sinking": "Descendente"
+        }
+      },
       "govee_scene_select": {
         "name": "Escena"
       },
