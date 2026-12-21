@@ -658,6 +658,13 @@ LAN_READ_RETRY_WINDOW: Final = 2.0
 # within this window confirms the write; otherwise the command falls through
 # to MQTT/REST so a device is never stranded.
 LAN_WRITE_CONFIRM_TIMEOUT: Final = 0.5
+# Pause (seconds) before the one re-read that follows a confirm read which
+# answered with a different value (#347). Some controllers (H61E6 COB strips)
+# keep reporting the pre-command power state for a moment after the write, so
+# a single early readback counted a miss on every toggle and tripped write
+# suppression. A reply that still mismatches (or a silent re-read) counts the
+# miss as before.
+LAN_WRITE_CONFIRM_RETRY_DELAY: Final = 0.5
 # How often (seconds) to re-run the LAN discovery scan and re-correlate scan
 # MACs to device_ids. Re-promotes demoted devices and picks up new ones / IP
 # reassignments. Mirrors DEVICE_REDISCOVERY_INTERVAL throttling.

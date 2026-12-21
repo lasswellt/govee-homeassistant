@@ -138,6 +138,7 @@ from .const import (
     LAN_SETUP_RETRY_MAX_INTERVAL,
     LAN_STALE_POLL_FACTOR,
     LAN_STALE_SECONDS,
+    LAN_WRITE_CONFIRM_RETRY_DELAY,
     LAN_WRITE_CONFIRM_TIMEOUT,
     LAN_WRITE_SUPPRESS_SECONDS,
     LAN_WRITE_SUPPRESS_THRESHOLD,
@@ -7127,7 +7128,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         within-tolerance (brightness) match. Anything that cannot be confirmed —
         LAN disabled, a group / numeric id, an uncorrelated device, an
         unavailable LAN read-health, a write-suppression cooldown, a non-LAN
-        command, a failed send, no reply, or a value mismatch — returns ``False``
+        command, a failed send, no reply, or a value mismatch that a single
+        re-read after ``LAN_WRITE_CONFIRM_RETRY_DELAY`` does not clear (#347) — returns ``False``
         so the caller falls through to MQTT/REST, which re-applies the optimistic
         state and actually delivers the write. A device is therefore never
         stranded on a LAN write the firmware ignored.
@@ -7256,7 +7258,25 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             )
             return False
 
-        if not self._lan_write_confirmed(device, command, reply):
+        confirmed = self._lan_write_confirmed(device, command, reply)
+        if not confirmed:
+            # [8.5] Lagging readback (#347): the device answered but still
+            #     reports its pre-command value (H61E6 COB strips echo the old
+            #     power state for a moment). Re-read once after a short pause
+            #     before treating it as a miss, so a slow-to-update controller
+            #     does not trip write suppression on every few toggles. Skipped
+            #     when the LAN client went away during the pause (teardown or
+            #     LAN shut down); a silent or still-mismatching re-read falls to
+            #     the mismatch path below, exactly as a first-read mismatch did.
+            await asyncio.sleep(LAN_WRITE_CONFIRM_RETRY_DELAY)
+            client = self._lan_client
+            if client is not None:
+                retry = await client.async_read_one(ip, LAN_WRITE_CONFIRM_TIMEOUT)
+                if retry is not None and self._lan_write_confirmed(device, command, retry):
+                    reply = retry
+                    confirmed = True
+
+        if not confirmed:
             # The device ANSWERED — so LAN is alive — but reports a value other
             # than the one we sent. This is almost always power-on reporting lag
             # (the controller briefly echoes its pre-command state), NOT a

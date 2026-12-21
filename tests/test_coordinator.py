@@ -3797,10 +3797,19 @@ class _FakeWriteClient:
     verify-by-read ``async_read_one`` returns (``None`` = no confirmation).
     """
 
-    def __init__(self, *, send_result: bool = True, read_reply: Any = None) -> None:
+    def __init__(
+        self,
+        *,
+        send_result: bool = True,
+        read_reply: Any = None,
+        read_replies: list[Any] | None = None,
+    ) -> None:
         self.available = True
         self.send_result = send_result
         self.read_reply = read_reply
+        # When set, successive reads pop from this list (then fall back to
+        # read_reply) so a test can script a lagging readback (#347).
+        self.read_replies = list(read_replies) if read_replies is not None else None
         self.send_calls: list[tuple[str, str, dict[str, Any]]] = []
         self.read_calls: list[tuple[str, float]] = []
 
@@ -3810,6 +3819,8 @@ class _FakeWriteClient:
 
     async def async_read_one(self, ip: str, timeout: float = 0.5) -> Any:
         self.read_calls.append((ip, timeout))
+        if self.read_replies:
+            return self.read_replies.pop(0)
         return self.read_reply
 
 
@@ -3819,6 +3830,19 @@ class TestTryLanCommand:
 
     DEVICE_ID = "AA:BB:CC:DD:EE:FF:00:11"
     IP = "10.0.0.5"
+    sleeps: list[float]
+
+    @pytest.fixture(autouse=True)
+    def _no_retry_sleep(self, monkeypatch):
+        """Skip the #347 confirm re-read pause; record the requested delays."""
+        import custom_components.govee.coordinator as coord_mod
+
+        self.sleeps = []
+
+        async def _sleep(delay):
+            self.sleeps.append(delay)
+
+        monkeypatch.setattr(coord_mod.asyncio, "sleep", _sleep)
 
     def _status(self, **kw):
         from custom_components.govee.api.lan_client import LanDevStatus
@@ -4061,6 +4085,136 @@ class TestTryLanCommand:
         health = coord._transport.get(self.DEVICE_ID, "lan")
         assert health is not None and health.is_available is True
         assert coord._lan_write_misses[self.DEVICE_ID] == 1
+
+    # ---- lagging readback re-read (#347) -----------------------------------
+
+    @pytest.mark.asyncio
+    async def test_lagging_power_readback_confirmed_on_reread(self):
+        """H61E6: first read echoes the old power state, the re-read matches (#347)."""
+        from custom_components.govee.const import (
+            LAN_WRITE_CONFIRM_RETRY_DELAY,
+            LAN_WRITE_CONFIRM_TIMEOUT,
+        )
+
+        coord, _ = self._ready_coord()
+        client = _FakeWriteClient(read_replies=[self._status(on=False), self._status(on=True)])
+        coord._lan_client = client
+
+        result = await coord._try_lan_command(
+            self.DEVICE_ID, coord._devices[self.DEVICE_ID], PowerCommand(power_on=True)
+        )
+
+        assert result is True
+        assert client.read_calls == [
+            (self.IP, LAN_WRITE_CONFIRM_TIMEOUT),
+            (self.IP, LAN_WRITE_CONFIRM_TIMEOUT),
+        ]
+        assert self.sleeps == [LAN_WRITE_CONFIRM_RETRY_DELAY]
+        assert self.DEVICE_ID not in coord._lan_write_misses
+        health = coord._transport.get(self.DEVICE_ID, "lan")
+        assert health is not None
+        assert health.is_available is True
+        assert health.last_send_ts is not None
+        # The confirming (second) reply is the one applied to state.
+        assert health.last_read_ts is not None
+        assert coord._states[self.DEVICE_ID].power_state is True
+
+    @pytest.mark.asyncio
+    async def test_lagging_readbacks_never_suppress_writes(self):
+        """Repeated lagging toggles no longer trip write suppression (#347)."""
+        from custom_components.govee.const import LAN_WRITE_SUPPRESS_THRESHOLD
+
+        coord, _ = self._ready_coord()
+        dev = coord._devices[self.DEVICE_ID]
+        for i in range(LAN_WRITE_SUPPRESS_THRESHOLD + 2):
+            want = i % 2 == 0
+            coord._lan_client = _FakeWriteClient(read_replies=[self._status(on=not want), self._status(on=want)])
+            assert await coord._try_lan_command(self.DEVICE_ID, dev, PowerCommand(power_on=want)) is True
+        assert coord._lan_writes_suppressed(self.DEVICE_ID) is False
+        assert self.DEVICE_ID not in coord._lan_write_misses
+
+    @pytest.mark.asyncio
+    async def test_persistent_mismatch_counts_one_miss(self):
+        """Both reads mismatch: exactly one miss, one re-read, no extra reads (#347)."""
+        coord, _ = self._ready_coord()
+        client = _FakeWriteClient(read_reply=self._status(on=False))
+        coord._lan_client = client
+
+        result = await coord._try_lan_command(
+            self.DEVICE_ID, coord._devices[self.DEVICE_ID], PowerCommand(power_on=True)
+        )
+
+        assert result is False
+        assert len(client.read_calls) == 2
+        assert len(self.sleeps) == 1
+        assert coord._lan_write_misses[self.DEVICE_ID] == 1
+        health = coord._transport.get(self.DEVICE_ID, "lan")
+        assert health is not None
+        assert health.is_available is True
+        assert health.last_failure_reason is None
+        assert health.last_read_ts is None  # neither stale reply was applied
+
+    @pytest.mark.asyncio
+    async def test_mismatch_then_silent_reread_counts_one_miss(self):
+        """A re-read that gets no reply still counts the mismatch miss (#347)."""
+        coord, _ = self._ready_coord()
+        client = _FakeWriteClient(read_replies=[self._status(on=False), None])
+        coord._lan_client = client
+
+        result = await coord._try_lan_command(
+            self.DEVICE_ID, coord._devices[self.DEVICE_ID], PowerCommand(power_on=True)
+        )
+
+        assert result is False
+        assert len(client.read_calls) == 2
+        assert coord._lan_write_misses[self.DEVICE_ID] == 1
+        # The first read answered, so LAN stays available (#57).
+        health = coord._transport.get(self.DEVICE_ID, "lan")
+        assert health is not None
+        assert health.is_available is True
+        assert health.last_failure_reason is None
+
+    @pytest.mark.asyncio
+    async def test_no_reply_first_read_skips_reread(self):
+        """No reply at all keeps today's single-read behaviour (#347)."""
+        coord, _ = self._ready_coord()
+        client = _FakeWriteClient(read_reply=None)
+        coord._lan_client = client
+
+        result = await coord._try_lan_command(
+            self.DEVICE_ID, coord._devices[self.DEVICE_ID], PowerCommand(power_on=True)
+        )
+
+        assert result is False
+        assert len(client.read_calls) == 1
+        assert self.sleeps == []
+        assert coord._lan_write_misses[self.DEVICE_ID] == 1
+
+    @pytest.mark.asyncio
+    async def test_client_gone_during_retry_pause_skips_reread(self, monkeypatch):
+        """LAN torn down during the pause: no re-read, the mismatch miss counts (#347)."""
+        import custom_components.govee.coordinator as coord_mod
+
+        coord, _ = self._ready_coord()
+        client = _FakeWriteClient(read_replies=[self._status(on=False), self._status(on=True)])
+        coord._lan_client = client
+
+        async def _teardown_sleep(_delay):
+            coord._lan_client = None
+
+        monkeypatch.setattr(coord_mod.asyncio, "sleep", _teardown_sleep)
+
+        result = await coord._try_lan_command(
+            self.DEVICE_ID, coord._devices[self.DEVICE_ID], PowerCommand(power_on=True)
+        )
+
+        assert result is False
+        assert len(client.read_calls) == 1  # the re-read never went out
+        assert coord._lan_write_misses[self.DEVICE_ID] == 1
+        health = coord._transport.get(self.DEVICE_ID, "lan")
+        assert health is not None
+        assert health.is_available is True
+        assert health.last_failure_reason is None
 
     # ---- write suppression vs. read-driven health (#57) --------------------
 
