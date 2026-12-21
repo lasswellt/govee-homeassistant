@@ -60,9 +60,20 @@ class TestWorkflow:
         assert "secrets." not in json.dumps(alert)
 
     def test_claude_runs_only_in_the_draft_job(self, jobs: dict[str, Any]) -> None:
-        assert len(_claude_steps(jobs["draft"])) == 2
+        assert len(_claude_steps(jobs["draft"])) == 4
         for name in ("gate", "preview", "publish"):
             assert _claude_steps(jobs[name]) == []
+
+    def test_each_draft_step_is_retried_once_when_its_file_is_missing(self, jobs: dict[str, Any]) -> None:
+        """A drafting step that ends without its file runs once more, unchanged (2026-12-21 dry run)."""
+        steps = {s["name"]: s for s in jobs["draft"]["steps"] if "name" in s}
+        for name, check in (("Write release notes", "notes_check"), ("Draft replies", "replies_check")):
+            first, retry = steps[name], steps[f"{name} (retry)"]
+            assert retry["if"] == f"steps.{check}.outputs.missing == 'true'"
+            assert {k: v for k, v in retry.items() if k not in ("name", "if")} == {
+                k: v for k, v in first.items() if k != "name"
+            }
+            assert any(s.get("id") == check for s in jobs["draft"]["steps"])
 
     def test_no_personal_access_token(self) -> None:
         assert "RELEASE_TOKEN" not in WORKFLOW.read_text(encoding="utf-8")
