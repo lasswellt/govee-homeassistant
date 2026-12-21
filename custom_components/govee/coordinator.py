@@ -105,6 +105,7 @@ from .const import (
     KETTLE_FOLLOWUP_MIN_REMAINING,
     DEFAULT_ENABLE_MQTT_CONTROL,
     BFF_SEGMENT_COUNT_SKUS,
+    LOCAL_COLOR_TEMP_SKUS,
     MQTT_COLOR_SKUS,
     DEFAULT_MQTT_STATUS_INTERVAL,
     DEFAULT_PROBE_POLL_INTERVAL,
@@ -2130,6 +2131,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 if self._iot_credentials and device.sku.upper() in MQTT_COLOR_SKUS:
                     # #240: the Platform API omits colorRgb for these SKUs; colour is sent over AWS IoT.
                     device = device.with_synthetic_color_rgb()
+
+                kelvin_range = LOCAL_COLOR_TEMP_SKUS.get(device.sku.upper())
+                lan_off = str(self._config_entry.options.get(CONF_LAN_TARGETS, "")).strip().lower() == "off"
+                if kelvin_range and not device.is_group and (self._iot_credentials or not lan_off):
+                    # The Platform API omits colorTemperatureK for these SKUs; it is sent over LAN / AWS IoT.
+                    device = device.with_synthetic_color_temp(*kelvin_range)
 
                 _LOGGER.debug("Adding device to coordinator: %s", device.device_id)
                 self._devices[device.device_id] = device
@@ -6150,11 +6157,13 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             # answered on AWS IoT this session qualify: some firmware (H6163)
             # never listens there, and its commands would vanish (#198).
             # MQTT_COLOR_SKUS (#240) have no REST colour at all, so their colour
-            # goes over AWS IoT even with the control option off.
+            # goes over AWS IoT even with the control option off. The same holds
+            # for colour temperature on LOCAL_COLOR_TEMP_SKUS.
             if (
                 (
                     self._enable_mqtt_control
                     or (isinstance(command, ColorCommand) and device.sku.upper() in MQTT_COLOR_SKUS)
+                    or (isinstance(command, ColorTempCommand) and device.sku.upper() in LOCAL_COLOR_TEMP_SKUS)
                 )
                 and self.mqtt_connected
                 and not device.is_group

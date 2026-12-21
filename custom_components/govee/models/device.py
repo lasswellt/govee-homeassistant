@@ -1606,6 +1606,26 @@ class GoveeDevice:
         )
         return replace(self, capabilities=(*self.capabilities, cap))
 
+    def with_synthetic_color_temp(self, min_kelvin: int, max_kelvin: int) -> GoveeDevice:
+        """Return a copy with a colorTemperatureK capability added when the API omitted it.
+
+        Args:
+            min_kelvin: Lowest colour temperature the device accepts.
+            max_kelvin: Highest colour temperature the device accepts.
+
+        Returns:
+            This device unchanged when it already has colorTemperatureK, else
+            a copy with a synthesised capability for that range.
+        """
+        if self.supports_color_temp:
+            return self
+        cap = GoveeCapability(
+            type=CAPABILITY_COLOR_SETTING,
+            instance=INSTANCE_COLOR_TEMP,
+            parameters={"dataType": "INTEGER", "range": {"min": min_kelvin, "max": max_kelvin}},
+        )
+        return replace(self, capabilities=(*self.capabilities, cap))
+
     @classmethod
     def from_api_response(cls, data: dict[str, Any]) -> GoveeDevice:
         """Create GoveeDevice from API response data.

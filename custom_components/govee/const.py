@@ -132,6 +132,14 @@ CONF_API_TEMPERATURE_UNIT: Final = "api_temperature_unit"
 # coordinator synthesises the capability and sends colour over AWS IoT.
 MQTT_COLOR_SKUS: Final = frozenset({"H7073"})
 
+# SKUs whose Platform API listing omits colorTemperatureK although the device has
+# white temperature (H80A1: only colorRgb is listed, yet ``colorwc`` with
+# ``colorTemInKelvin`` over LAN is applied and read back). The value is the
+# (min, max) Kelvin the device reports: requests outside it read back as the
+# nearest bound. The coordinator synthesises the capability and sends colour
+# temperature over LAN, falling back to AWS IoT.
+LOCAL_COLOR_TEMP_SKUS: Final[dict[str, tuple[int, int]]] = {"H80A1": (2700, 6500)}
+
 # SKUs whose power-off must not go over LAN up to and including the given
 # firmware (#308, H60A6: 1.00.48 reboots on LAN ``turn`` value 0 and comes back
 # on; 1.00.49 turns off normally, confirmed by two owners). The version is the
