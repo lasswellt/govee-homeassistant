@@ -105,6 +105,7 @@
           "expose_transport_entities": "Exposa sensors de connectivitat de transport per dispositiu",
           "enable_mqtt_control": "Envia l'encesa, la brillantor i el color per MQTT (més ràpid, experimental)",
           "lan_targets": "Adreces IP o subxarxes LAN dels dispositius (avançat)",
+          "enable_h6604_hdmi_signal": "Informa del senyal HDMI de l'H6604 per Bluetooth",
           "ble_only_devices": "Dispositius només Bluetooth (avançat)"
         },
         "data_description": {
@@ -113,6 +114,7 @@
           "enable_groups": "Mostra els grups de dispositius que has creat a l'aplicació de Govee com a entitats de llum úniques. Una ordre a un grup s'envia una sola vegada i el núvol de Govee la sincronitza amb tots els membres, de manera que es sincronitza millor que agrupar les llums amb helpers de Home Assistant. L'estat és aproximat (els grups no es poden sondejar) i les llums en grup només admeten encesa, brillantor i color.",
           "enable_mqtt_control": "Envia les ordres d'encesa, brillantor i color pel canal MQTT de Govee en lloc de l'API REST al núvol, cosa que redueix la latència i evita els límits de freqüència de REST. Requereix inici de sessió amb correu i contrasenya (credencials MQTT). Si MQTT no està disponible, torna automàticament a REST. Experimental: utilitza un canal no documentat; desactiva'l si les ordres es comporten de manera inesperada.",
           "lan_targets": "Només cal quan els dispositius Govee compatibles amb LAN estan en una subxarxa o VLAN diferent de la de Home Assistant, de manera que l'escaneig de descoberta local no hi arriba. Introdueix una llista separada per comes amb adreces IP de dispositius (10.20.0.51), adreces de difusió (10.20.0.255) o subxarxes en CIDR (10.20.0.0/24, /24 o més específic). Les subxarxes s'escanegen dispositiu per dispositiu, ja que la majoria dels encaminadors descarten els broadcasts entre VLAN. Deixa-ho en blanc si tots els dispositius comparteixen la xarxa de Home Assistant. Avançat: si un dispositiu segueix sense trobar-se perquè la seva resposta d'escaneig no pot creuar la VLAN, fixa'l amb device_id=ip (AA:BB:CC:DD:EE:FF:00:11=10.20.0.51) per ometre el descobriment per a aquest dispositiu. Afegeix un ! al final (=10.20.0.51!) només per a firmware que accepta ordres LAN però mai respon a una lectura d'estat — això desactiva totes les comprovacions d'estat LAN del dispositiu, de manera que una IP incorrecta semblarà que funciona mentre el dispositiu mai respon. Introdueix off per desactivar completament la descoberta LAN i el control local.",
+          "enable_h6604_hdmi_signal": "Afegeix un sensor de senyal HDMI a cada AI Sync Box 2 (H6604), llegit per Bluetooth aproximadament un cop per consulta. Indica si l'entrada HDMI seleccionada té imatge; la caixa es manté encesa en mode vídeo quan no en té. Una connexió oberta només per a una lectura es tanca immediatament. Cal un adaptador o proxy Bluetooth connectable a l'abast de la caixa.",
           "ble_only_devices": "Només per a una AI Sync Box H6604 que el núvol de Govee ja no llista, per exemple després de vincular-la a Matter. Introduïu el seu ID de dispositiu Govee (AA:BB:CC:DD:EE:FF:00:11) o la MAC Bluetooth (AA:BB:CC:DD:EE:FF), separats per comes. Obté un interruptor DreamView que la torna a la sincronització de vídeo per Bluetooth, a través d'un adaptador connectable o un proxy Bluetooth d'ESPHome a l'abast. Deixeu-ho en blanc en cas contrari."
         }
       },
@@ -468,6 +470,9 @@
       },
       "govee_occupancy": {
         "name": "Ocupació"
+      },
+      "hdmi_signal": {
+        "name": "Senyal HDMI"
       },
       "leak_online": {
         "name": "LoRa"

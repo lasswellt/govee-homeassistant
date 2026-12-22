@@ -104,6 +104,10 @@ async def async_setup_entry(
         # options, so they were previously mis-created as moisture sensors.
         if device.supports_presence_event:
             entities.append(GoveeOccupancyBinarySensor(coordinator, device))
+        # H6604 HDMI input signal, read locally over Bluetooth while the owner
+        # has turned on the HDMI signal option.
+        if coordinator.supports_hdmi_signal(device.device_id) is True:
+            entities.append(GoveeHdmiSignalBinarySensor(coordinator, device))
         # Overall per-device connectivity (one entity, always exposed) — carries
         # the full per-transport last-received / last-sent breakdown as
         # attributes. The granular per-transport entities below stay opt-in.
@@ -338,6 +342,35 @@ class GoveeOccupancyBinarySensor(GoveeEntity, BinarySensorEntity):
         """Return True when a body is present."""
         state = self.device_state
         return state.presence if state else None
+
+
+class GoveeHdmiSignalBinarySensor(GoveeEntity, BinarySensorEntity):
+    """Whether an H6604's selected HDMI input has a picture.
+
+    The box stays powered on and in video mode when its source stops, and
+    goes dark by itself, so power and DreamView can't tell a lit box from a
+    dark one. This is the flag the Govee app uses for its "HDMI port is not
+    connected to the playback source" notice. It is read over Bluetooth on the
+    poll cadence and updated at once from the box's own notification while a
+    link is open. ``None`` until the first reply.
+    """
+
+    _attr_translation_key = "hdmi_signal"
+
+    def __init__(self, coordinator: GoveeCoordinator, device: Any) -> None:
+        """Initialize the HDMI signal binary sensor."""
+        super().__init__(coordinator, device)
+        self._attr_unique_id = f"{device.device_id}_hdmi_signal"
+
+    @property
+    def available(self) -> bool:
+        """Follow Bluetooth and the reading's age only; the cloud can't confirm it."""
+        return self.coordinator.hdmi_signal_available(self._device_id)
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return True while the selected HDMI input has a picture."""
+        return self.coordinator.hdmi_signal(self._device_id)
 
 
 class GoveeReportedOnlineBinarySensor(GoveeEntity, BinarySensorEntity):

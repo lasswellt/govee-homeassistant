@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+from collections.abc import Callable
 
 from bleak import BleakClient
 from bleak.exc import BleakError
@@ -92,17 +93,68 @@ class GoveeBLEV1Session(FrameCipher):
         """Hold session material only for the lifetime of the owning link."""
         super().__init__(key)
         self._pending: tuple[int, asyncio.Future[bytes]] | None = None
+        self._pending_query: tuple[bytes, asyncio.Future[bytes], Callable[[bytes], bool] | None] | None = None
+        # Receives read replies and unsolicited ``ee`` notifications in the
+        # order they arrive, so an older reply can't overwrite a newer push.
+        self.on_report: Callable[[bytes], None] | None = None
 
     def on_frame(self, frame: bytes) -> None:
-        """Match a validated command reply, ignoring unsolicited notifications."""
+        """Match a validated command ack or read reply; report replies and ``ee`` pushes."""
         pending = self._pending
         if pending is not None and not pending[1].done() and frame[:2] == bytes([0x33, pending[0]]):
             pending[1].set_result(frame)
+            return
+        query = self._pending_query
+        if (
+            query is not None
+            and not query[1].done()
+            and frame[: len(query[0])] == query[0]
+            and (query[2] is None or query[2](frame))
+        ):
+            query[1].set_result(frame)
+        elif frame[0] != 0xEE:
+            return
+        if self.on_report is not None:
+            self.on_report(frame)
+
+    async def async_query(
+        self,
+        client: BleakClient,
+        write_uuid: str,
+        prefix: bytes,
+        *,
+        timeout: float = 3.0,
+        accept: Callable[[bytes], bool] | None = None,
+    ) -> bytes:
+        """Send a read request and return the reply that echoes ``prefix``.
+
+        Args:
+            client: Connected client that negotiated this session.
+            write_uuid: Control characteristic.
+            prefix: Request bytes the reply starts with (e.g. ``aa a9 03``).
+            timeout: Reply deadline in seconds.
+            accept: Optional check on the reply body, so an echo of the
+                request or an unknown layout doesn't consume the read.
+
+        Raises:
+            TimeoutError: No matching reply; caller must disconnect before reuse.
+        """
+        reply: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
+        self._pending_query = (prefix, reply, accept)
+        try:
+            async with asyncio.timeout(timeout):
+                await client.write_gatt_char(write_uuid, self.wrap(build_packet(list(prefix))), response=False)
+                return await reply
+        finally:
+            self._pending_query = None
+            reply.cancel()
 
     def on_disconnected(self) -> None:
         """Fail the outstanding ack immediately when its owning GATT link drops."""
         if self._pending is not None and not self._pending[1].done():
             self._pending[1].set_exception(BleakError("Disconnected during Govee v1 command"))
+        if self._pending_query is not None and not self._pending_query[1].done():
+            self._pending_query[1].set_exception(BleakError("Disconnected during Govee v1 read"))
 
     async def async_write(self, client: BleakClient, write_uuid: str, frame: bytes, *, timeout: float = 6.0) -> None:
         """Send once and require a successful command ack, not just a GATT write.
@@ -134,7 +186,12 @@ class GoveeBLEV1Session(FrameCipher):
 
 
 async def async_establish_v1_session(
-    client: BleakClient, write_uuid: str, notify_uuid: str, *, timeout: float = 10.0
+    client: BleakClient,
+    write_uuid: str,
+    notify_uuid: str,
+    *,
+    timeout: float = 10.0,
+    on_report: Callable[[bytes], None] | None = None,
 ) -> GoveeBLEV1Session:
     """Negotiate e7 01 / e7 02 with PSK, then keep session notifications active.
 
@@ -148,6 +205,8 @@ async def async_establish_v1_session(
         write_uuid: Control characteristic.
         notify_uuid: Notification characteristic.
         timeout: Deadline per handshake step, including the write.
+        on_report: Installed on the session the moment the device confirms
+            it, so a status notification right behind the final ack is kept.
 
     Returns:
         Cipher and ack receiver scoped to this connection.
@@ -155,8 +214,10 @@ async def async_establish_v1_session(
     psk = FrameCipher(_PSK)
     session: GoveeBLEV1Session | None = None
     pending: tuple[int, asyncio.Future[bytes]] | None = None
+    key = b""
 
     def on_notify(_sender: object, data: bytearray) -> None:
+        nonlocal key, session
         try:
             frame = (session or psk).unwrap(bytes(data))
         except ValueError:
@@ -166,11 +227,17 @@ async def async_establish_v1_session(
         if session is not None:
             session.on_frame(frame)
         elif pending is not None and not pending[1].done() and frame[:2] == bytes([0xE7, pending[0]]):
+            if pending[0] == 1:
+                key = frame[2:18]
+            else:
+                # Switch ciphers in the same callback that sees the confirmation,
+                # so the next notification is already read with the session key.
+                session = GoveeBLEV1Session(key)
+                session.on_report = on_report
             pending[1].set_result(frame)
 
     try:
         await client.start_notify(notify_uuid, on_notify)
-        key = b""
         for step in (1, 2):
             reply: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
             pending = (step, reply)
@@ -178,12 +245,11 @@ async def async_establish_v1_session(
             try:
                 async with asyncio.timeout(timeout):
                     await client.write_gatt_char(write_uuid, psk.wrap(request), response=False)
-                    response = await reply
-                if step == 1:
-                    key = response[2:18]
+                    await reply
             finally:
                 reply.cancel()
-        session = GoveeBLEV1Session(key)
+        if session is None:  # pragma: no cover - step 2 resolves only after setting it
+            raise BleakError("Govee v1 handshake finished without a session")
         return session
     except BaseException:
         with contextlib.suppress(Exception):

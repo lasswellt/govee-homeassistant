@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from custom_components.govee.api.ble import (
+    BLE_COMMAND_SUPPORTED_MODELS,
     BLE_DISCOVERY_NAMES,
     DISCONNECT_DELAY,
     LEGACY_UART_CHARACTERISTIC_UUID,
@@ -31,6 +32,7 @@ from custom_components.govee.api.ble import (
     _build_brightness_frame,
     _build_frame,
     _build_power_frame,
+    _build_rgb_legacy_frame,
     _build_rgb_segmented_frame,
     _build_rgb_single_frame,
 )
@@ -116,11 +118,12 @@ class TestConstants:
         assert LedColorMode.SINGLE == 0x02
         assert LedColorMode.SCENES == 0x05
         assert LedColorMode.MICROPHONE == 0x06
+        assert LedColorMode.LEGACY == 0x0D
         assert LedColorMode.SEGMENTS == 0x15
 
-    def test_no_legacy_color_mode(self):
-        """``LEGACY = 0x0D`` from PR #52 has been removed (no primary source)."""
-        assert not hasattr(LedColorMode, "LEGACY")
+    def test_h6008_is_command_capable(self):
+        """H6008 was field-tested: power, brightness and colour read back as sent."""
+        assert "H6008" in BLE_COMMAND_SUPPORTED_MODELS
 
 
 # ==============================================================================
@@ -876,6 +879,19 @@ class TestSetRgb:
         assert frame[2] == LedColorMode.SINGLE
         assert frame[3:6] == bytes([255, 128, 64])
         assert device.state.rgb == (255, 128, 64)
+
+    @pytest.mark.asyncio
+    async def test_legacy_color_mode_frame(self):
+        """The frame an H6008 acknowledged and read back on real hardware."""
+        device = GoveeBLEDevice(_make_ble_device(), sku="H6008")
+        client = _install_fake_client(device)
+
+        await device.set_rgb(0, 255, 0)
+
+        frame = client.write_gatt_char.call_args.args[1]
+        assert frame == _build_rgb_legacy_frame(0, 255, 0)
+        assert frame[:6] == bytes.fromhex("33050d00ff00")
+        assert device.state.rgb == (0, 255, 0)
 
     @pytest.mark.asyncio
     async def test_segmented_mode_frame(self):

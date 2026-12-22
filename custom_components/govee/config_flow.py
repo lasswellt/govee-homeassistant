@@ -64,6 +64,7 @@ from .const import (
     CONF_CONFIRM_COMMANDS,
     CONF_ENABLE_MQTT_CONTROL,
     CONF_ENABLE_H6104_BLE,
+    CONF_ENABLE_H6604_HDMI_SIGNAL,
     CONF_ENABLE_SCENES,
     CONF_KETTLE_SLOT_LABELS,
     CONF_EXPOSE_TRANSPORT_ENTITIES,
@@ -84,6 +85,7 @@ from .const import (
     DEFAULT_CONFIRM_COMMANDS,
     DEFAULT_ENABLE_MQTT_CONTROL,
     DEFAULT_ENABLE_H6104_BLE,
+    DEFAULT_ENABLE_H6604_HDMI_SIGNAL,
     DEFAULT_ENABLE_SCENES,
     DEFAULT_EXPOSE_TRANSPORT_ENTITIES,
     DEFAULT_LAN_TARGETS,
@@ -1003,6 +1005,10 @@ class GoveeOptionsFlow(OptionsFlow):
                     vol.Optional(
                         CONF_ENABLE_H6104_BLE,
                         default=source.get(CONF_ENABLE_H6104_BLE, DEFAULT_ENABLE_H6104_BLE),
+                    ): bool,
+                    vol.Optional(
+                        CONF_ENABLE_H6604_HDMI_SIGNAL,
+                        default=source.get(CONF_ENABLE_H6604_HDMI_SIGNAL, DEFAULT_ENABLE_H6604_HDMI_SIGNAL),
                     ): bool,
                     vol.Optional(
                         CONF_API_TEMPERATURE_UNIT,

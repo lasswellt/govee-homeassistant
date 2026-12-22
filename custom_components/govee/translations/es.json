@@ -105,6 +105,7 @@
           "expose_transport_entities": "Exponer sensores de conectividad de transporte por dispositivo",
           "enable_mqtt_control": "Enviar encendido, brillo y color por MQTT (más rápido, experimental)",
           "lan_targets": "Direcciones IP o subredes LAN de dispositivos (avanzado)",
+          "enable_h6604_hdmi_signal": "Informar de la señal HDMI del H6604 por Bluetooth",
           "ble_only_devices": "Dispositivos solo Bluetooth (avanzado)"
         },
         "data_description": {
@@ -113,6 +114,7 @@
           "enable_groups": "Muestra los grupos de dispositivos que creaste en la app de Govee como entidades de luz únicas. Un comando al grupo se envía una sola vez y la nube de Govee lo sincroniza con todos los miembros, así que se sincroniza mejor que agrupar las luces con helpers de Home Assistant. El estado es aproximado (los grupos no se pueden sondear) y las luces en grupo solo admiten encendido, brillo y color.",
           "enable_mqtt_control": "Envía los comandos de encendido, brillo y color por el canal MQTT de Govee en lugar de la API REST en la nube, lo que reduce la latencia y evita los límites de velocidad de REST. Requiere inicio de sesión con correo y contraseña (credenciales MQTT). Si MQTT no está disponible, vuelve automáticamente a REST. Experimental: usa un canal no documentado; desactívalo si los comandos se comportan de forma inesperada.",
           "lan_targets": "Solo es necesario cuando los dispositivos Govee compatibles con LAN están en una subred o VLAN distinta a la de Home Assistant, de modo que el escaneo de descubrimiento local no llega a ellos. Introduce una lista separada por comas con IPs de dispositivos (10.20.0.51), direcciones de difusión (10.20.0.255) o subredes en CIDR (10.20.0.0/24, /24 o más específico). Las subredes se escanean dispositivo por dispositivo, ya que la mayoría de los routers descartan los broadcasts entre VLAN. Déjalo en blanco si todos los dispositivos comparten la red de Home Assistant. Avanzado: si un dispositivo sigue sin encontrarse porque su respuesta de escaneo no puede cruzar la VLAN, fíjalo con device_id=ip (AA:BB:CC:DD:EE:FF:00:11=10.20.0.51) para omitir el descubrimiento para ese dispositivo. Añade un ! final (=10.20.0.51!) solo para firmware que acepta comandos LAN pero nunca responde a una lectura de estado — esto desactiva todas las comprobaciones de estado LAN del dispositivo, de modo que una IP incorrecta parecerá que funciona mientras el dispositivo nunca responde. Introduce off para desactivar por completo la detección LAN y el control local.",
+          "enable_h6604_hdmi_signal": "Añade un sensor de señal HDMI a cada AI Sync Box 2 (H6604), leído por Bluetooth aproximadamente una vez por consulta. Indica si la entrada HDMI seleccionada tiene imagen; la caja sigue encendida en modo vídeo cuando no la tiene. Una conexión abierta solo para una lectura se cierra de inmediato. Requiere un adaptador o proxy Bluetooth conectable al alcance de la caja.",
           "ble_only_devices": "Solo para una AI Sync Box H6604 que la nube de Govee ya no lista, por ejemplo tras vincularla a Matter. Introduce su ID de dispositivo Govee (AA:BB:CC:DD:EE:FF:00:11) o la MAC Bluetooth (AA:BB:CC:DD:EE:FF), separados por comas. Obtiene un interruptor DreamView que la devuelve a la sincronización de vídeo por Bluetooth, mediante un adaptador conectable o un proxy Bluetooth de ESPHome al alcance. Déjalo en blanco en caso contrario."
         }
       },
@@ -468,6 +470,9 @@
       },
       "govee_occupancy": {
         "name": "Ocupación"
+      },
+      "hdmi_signal": {
+        "name": "Señal HDMI"
       },
       "leak_online": {
         "name": "LoRa"

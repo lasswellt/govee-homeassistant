@@ -1496,9 +1496,9 @@ Community notes describe `AA 01 00 … 00 AB` sent every 2 seconds as a keep-ali
 | `0x15` | Segment colour / masked colour / colour temp / brightness | Segmented BLE colour `33 05 15 01 RR GG BB 00 00 00 00 00 FF 7F` (`SEGMENTED_MODELS`, incl. H1270); masked ptReal colour `33 05 15 01 RR GG BB 00×5 <mask 4B LE>` (mask at data bytes 12-15; a 3-byte mask cannot address bulbs 25-30 of the H7038, #310); colour temp `33 05 15 01 FF FF FF <K hi> <K lo> <white RGB> <mask>`; brightness `33 05 15 02 <pct> <mask 3B LE>` (brightness keeps its 3-byte mask at data bytes 5-7) (#223, #261) |
 | `0x0B` | Segment color + color temp | Community-reported for H6199; not used by the integration |
 | `0x0C` | Music mode | Community-reported H6199 variant; not used by the integration |
-| `0x0D` | Manual color | Community-reported for H615B; deliberately not used (no primary source, see `LedColorMode` in `api/ble.py`) |
+| `0x0D` | Manual color | `33 05 0d RR GG BB` for `BLE_LEGACY_COLOR_SKUS` (H6008, which rejects `0x02`; confirmed by read-back). Community-reported for H615B |
 
-> **Important:** The colour sub-command differs between models. The integration uses `0x02` for single-zone lights and `0x15` for `SEGMENTED_MODELS`; `0x0B`/`0x0C`/`0x0D` are community-reported only (not confirmed in submitted diagnostics).
+> **Important:** The colour sub-command differs between models. The integration uses `0x02` for single-zone lights, `0x0D` for `BLE_LEGACY_COLOR_SKUS` and `0x15` for `SEGMENTED_MODELS`; `0x0B`/`0x0C` are community-reported only (not confirmed in submitted diagnostics).
 
 **Nightlight Command (0x33 0x36):**
 
@@ -2183,6 +2183,8 @@ Direct BLE (`api/ble_crypto_v1.py`, ported from the MIT-licensed govee-ble-local
 - `DREAMVIEW_FRAME_OVERRIDES` is shared with AWS IoT passthrough, so the H6604 override changes that frame even without direct Bluetooth. Hardware validation covers direct BLE only, not cloud passthrough.
 - An ineligible BLE link retains legacy cloud fallbacks for cloud-listed boxes. A failed attempted BLE video write is returned as failure and does not clear scene state. Bluetooth-only IDs never go to REST/AWS IoT.
 - A disconnect fails the pending command ack immediately, rather than waiting for its 6-second deadline.
+- HDMI signal (opt-in, `api/ble_status.py`): read `aa a9 03` (zero-padded, checksummed). Reply `aa a9 03 02 <input> <flag>` + zero padding, where `<input>` is 1–4 (1 observed) and `<flag>` (zero-based byte 5) is `80` with a picture and `00` without. Captured: `aaa9030201800000000000000000000000000083` / `aaa9030201000000000000000000000000000003`. While a link is open the box notifies the same body as `ee 30 03 02 01 80/00` (`ee3003020180000000000000000000000000005e` / `ee300302010000000000000000000000000000de`), sent twice on each change. Any other body, including an echo of the query, is treated as unknown. Neighbouring `aa a9` sub-reads (`01`, `04`, `05`, `09`, `0b`–`0e`) answer but did not change with the signal and are not decoded.
+- Reads open a link only when none is open and release it immediately; an open command link keeps its idle timer. Replies and notifications are applied in receive order.
 - The advertisement never changes, and Home Assistant only calls back on a change, so reachability uses `bluetooth.async_address_present` instead of the callback age (`BLE_STATIC_ADVERT_SKUS`).
 
 #### H66A0 — TV Backlight 3 Pro (`devices.types.light`)

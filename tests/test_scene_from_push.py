@@ -662,7 +662,39 @@ class TestSceneStateSkuGate:
         assert state.active_scene is None
 
     def test_allow_list_names_the_captured_models(self) -> None:
-        assert {"H16B0", "H6022", "H1AB1", "H60A1", "H1A43"} <= SCENE_STATE_FROM_FRAMES_SKUS
+        assert {"H16B0", "H6022", "H1AB1", "H60A1", "H1A43", "H6093"} <= SCENE_STATE_FROM_FRAMES_SKUS
+
+
+class TestH6093:
+    """Frames captured on a Star Light Projector (#377)."""
+
+    OCEAN_FROM_APP = bytes.fromhex("aa0504cf2108000000000000000000000000004d")
+    FOREST_FROM_HA = bytes.fromhex("aa050464000500000000000000000000000000ca")
+
+    def _projector(self) -> tuple[Any, GoveeDeviceState]:
+        coord = _coordinator()
+        state = _add(coord, _light("H6093"))
+        # Its real library entry for Ocean; code 100 is not in the library.
+        coord._scene_library._libraries["H6093"] = {8655: LibraryScene(12020, 19850, "Ocean")}
+        coord._scene_library._attempted["H6093"] = time.monotonic()
+        scenes = [{"name": "Ocean", "value": {"id": 12020, "paramId": 19850}}]
+        coord._scene_cache._scene_cache[DEV] = (time.monotonic(), scenes)
+        return coord, state
+
+    def test_scene_started_in_the_app_is_shown(self) -> None:
+        coord, state = self._projector()
+        state.apply_optimistic_scene("1", "Forest", 2)
+        state.clear_optimistic_window()
+        _push(coord, self.OCEAN_FROM_APP)
+        assert (state.active_scene, state.active_scene_name) == ("12020", "Ocean")
+
+    def test_scene_started_from_home_assistant_is_kept(self) -> None:
+        """The Developer API's scenes all report code 100, which names none of them."""
+        coord, state = self._projector()
+        state.apply_optimistic_scene("1", "Forest", 2)
+        state.clear_optimistic_window()
+        _push(coord, self.FOREST_FROM_HA)
+        assert (state.active_scene, state.active_scene_name) == ("1", "Forest")
 
 
 class TestDreamViewLampsUnaffected:
