@@ -171,11 +171,12 @@ from .const import (
     PTREAL_DREAMVIEW_SKUS,
     DREAMVIEW_STATE_FROM_FRAMES_SKUS,
     SCENE_STATE_FROM_FRAMES_SKUS,
+    LIGHT_ZONE_CONFIRM_DELAY,
     LIGHT_ZONE_FRAME_SKUS,
     PTREAL_LIGHT_ZONE_SKUS,
     PTREAL_MAIN_PANEL_BIT,
     PTREAL_ONLY_SEGMENT_SKUS,
-    PTREAL_RING_MASK,
+    PTREAL_RING_MASKS,
     PTREAL_BATCH_SEGMENT_SKUS,
     SEGMENT_FRAMES_MASKED,
     SEGMENT_FRAMES_SIDE_LIGHT,
@@ -316,7 +317,7 @@ class _ProjectorBatch:
     commands: list[DeviceCommand] = dataclasses.field(default_factory=list)
 
 
-# Toggle instance -> ``33 30`` zone byte for PTREAL_LIGHT_ZONE_SKUS (issue #223).
+# Toggle instance -> zone byte of the PTREAL_LIGHT_ZONE_SKUS zone frame (issue #223).
 _PTREAL_LIGHT_ZONES: Final = {
     INSTANCE_MAIN_LIGHT_TOGGLE: LIGHT_ZONE_MAIN,
     INSTANCE_BACKGROUND_LIGHT_TOGGLE: LIGHT_ZONE_RING,
@@ -5083,10 +5084,14 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             and not self._status_queries_refused
         )
 
+    def status_query_wait(self, device_id: str) -> float:
+        """Seconds until the device may get its next status query (REQUEST_STATUS_MIN_INTERVAL), 0 if now."""
+        last = self._status_request_last.get(device_id)
+        return 0.0 if last is None else max(0.0, REQUEST_STATUS_MIN_INTERVAL - (time.monotonic() - last))
+
     def status_query_throttled(self, device_id: str) -> bool:
         """Whether the device had a status query less than REQUEST_STATUS_MIN_INTERVAL ago."""
-        last = self._status_request_last.get(device_id)
-        return last is not None and time.monotonic() - last < REQUEST_STATUS_MIN_INTERVAL
+        return self.status_query_wait(device_id) > 0
 
     async def async_request_status(self, device_id: str, *, user: bool = False) -> bool:
         """Ask a device to push its status over AWS IoT, if that may go out now.
@@ -6171,14 +6176,13 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         brightness: int | None = None,
         kelvin: int | None = None,
     ) -> bool:
-        """Write the Ceiling Light Pro main panel's colour, colour temperature and/or brightness over ptReal.
+        """Write the main light's colour, colour temperature and/or brightness over ptReal.
 
-        The main panel is internal segment 17 (bit ``PTREAL_MAIN_PANEL_BIT``),
-        not a ring segment, so it has no Platform-API equivalent and is
-        reachable only through the masked ptReal frames in ``api/ble_packet.py``
-        (issue #223). Returns False when the SKU is not in
-        ``PTREAL_MAIN_PANEL_BIT``, the BLE passthrough is down, or any frame
-        fails to send; True only if every requested frame sent.
+        The main light is its own segment (bit ``PTREAL_MAIN_PANEL_BIT``):
+        internal segment 17 on the Ceiling Light Pro, which the Platform API
+        cannot reach at all (issue #223), segment 0 on the H1310 ceiling fan.
+        Returns False when the SKU is not in ``PTREAL_MAIN_PANEL_BIT`` or any
+        frame fails to send; True only if every requested frame sent.
         """
         device = self._devices.get(device_id)
         if not device or device.sku.upper() not in PTREAL_MAIN_PANEL_BIT:
@@ -6194,19 +6198,18 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         brightness: int | None = None,
         kelvin: int | None = None,
     ) -> bool:
-        """Write the whole RGBIC ring of a ``PTREAL_LIGHT_ZONE_SKUS`` fixture over ptReal.
+        """Write the whole RGBIC ring of a ``PTREAL_RING_MASKS`` fixture over ptReal.
 
-        One masked frame per value covers every ring segment
-        (``PTREAL_RING_MASK``, bits 0-15), so the ring changes in one step and
-        the main panel's bit is never set (issue #223). Returns False when
-        the SKU is not in ``PTREAL_LIGHT_ZONE_SKUS``, the BLE passthrough is
-        down, or any frame fails to send.
+        One masked frame per value covers every ring segment, so the ring
+        changes in one step and the main light's bit is never set (issue
+        #223). Returns False when the SKU is not in ``PTREAL_RING_MASKS`` or
+        any frame fails to send.
         """
         device = self._devices.get(device_id)
-        if not device or device.sku.upper() not in PTREAL_LIGHT_ZONE_SKUS:
+        if not device or device.sku.upper() not in PTREAL_RING_MASKS:
             return False
         return await self._async_set_ptreal_zone(
-            device, PTREAL_RING_MASK, rgb=rgb, brightness=brightness, kelvin=kelvin
+            device, PTREAL_RING_MASKS[device.sku.upper()], rgb=rgb, brightness=brightness, kelvin=kelvin
         )
 
     async def _async_set_ptreal_zone(
@@ -6218,9 +6221,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         brightness: int | None,
         kelvin: int | None,
     ) -> bool:
-        """Send the masked ptReal colour, colour-temperature and brightness frames for one zone."""
-        if not self._ble_manager.available:
-            return False
+        """Send the masked ptReal colour, colour-temperature and brightness frames for one zone.
+
+        One message per frame, over LAN when healthy, else AWS IoT. The
+        LAN send records its transport itself; an AWS IoT send is recorded
+        here, as before LAN could carry it.
+        """
         frames: list[list[int]] = []
         if rgb is not None:
             frames.append(build_segment_color_ptreal(rgb, mask))
@@ -6232,41 +6238,46 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if brightness is not None:
             frames.append(build_segment_brightness_ptreal(brightness, mask))
         for data in frames:
-            packet = build_packet(data)
-            sent = await self._ble_manager.async_send_ble_packet(
-                device.device_id, device.sku, encode_packet_base64(packet)
-            )
-            if not sent:
+            transport = await self._async_send_ptreal(device.device_id, bytes(data))
+            if transport is None:
                 return False
-            self._record_transport_send(device.device_id, "mqtt")
+            if transport == "mqtt":
+                self._record_transport_send(device.device_id, "mqtt")
         return True
 
     async def _try_ptreal_light_zone(self, device_id: str, device: GoveeDevice, command: ToggleCommand) -> bool:
-        """Switch a Ceiling Light Pro zone with the app's ``33 30`` frame (issue #223).
+        """Switch a main light or ring with the SKU's ptReal zone frame (``PTREAL_LIGHT_ZONE_SKUS``).
 
-        The SKUs in ``PTREAL_LIGHT_ZONE_SKUS`` accept ``mainLightToggle`` /
-        ``backgroundLightToggle`` over REST with HTTP 200 and then ignore
-        them. Returns False, leaving REST to carry the command, when the SKU
-        or toggle is not affected or the passthrough is down or fails.
+        The H1252 accepts ``mainLightToggle`` / ``backgroundLightToggle`` over
+        REST with HTTP 200 and then ignores them (issue #223); the H1310's
+        REST toggles work, but only through the cloud. The frame goes over LAN
+        when healthy, else AWS IoT. Neither fixture reliably pushes the
+        change, so one status query follows (``LIGHT_ZONE_CONFIRM_DELAY``).
+        Returns False, leaving REST to carry the command, when the SKU or
+        toggle is not affected or the frame cannot be sent.
         """
         zone = _PTREAL_LIGHT_ZONES.get(command.toggle_instance)
-        if zone is None or device.sku.upper() not in PTREAL_LIGHT_ZONE_SKUS or not self._ble_manager.available:
+        opcode = PTREAL_LIGHT_ZONE_SKUS.get(device.sku.upper())
+        if zone is None or opcode is None:
             return False
-        packet = build_packet(build_light_zone_ptreal(zone, command.enabled))
-        ok = await self._ble_manager.async_send_ble_packet(device_id, device.sku, encode_packet_base64(packet))
+        transport = await self._async_send_ptreal(
+            device_id, bytes(build_light_zone_ptreal(zone, command.enabled, opcode))
+        )
         self._record_local_command(
             device_id,
             device.sku,
-            "mqtt",
+            transport or "mqtt",
             command,
-            delivered=ok,
-            detail=f"ptReal 33 30 {zone:02x} {int(command.enabled):02x}",
+            delivered=transport is not None,
+            detail=f"ptReal 33 {opcode:02x} {zone:02x} {int(command.enabled):02x}",
         )
-        if not ok:
+        if transport is None:
             return False
-        self._record_transport_send(device_id, "mqtt")
+        if transport == "mqtt":
+            self._record_transport_send(device_id, "mqtt")
         self._apply_optimistic_update(device_id, command)
         self.async_set_updated_data(self._states)
+        self.status_burst.query_once(device_id, LIGHT_ZONE_CONFIRM_DELAY)
         return True
 
     async def _try_mqtt_music_mode(self, device_id: str, device: GoveeDevice, command: MusicModeCommand) -> bool:
@@ -8312,6 +8323,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         return True
 
     async def async_send_raw_ptreal(self, device_id: str, frame: bytes | list[bytes]) -> bool:
+        """Send raw ptReal frame(s) to a device; True if they went out (see ``_async_send_ptreal``)."""
+        return await self._async_send_ptreal(device_id, frame) is not None
+
+    async def _async_send_ptreal(self, device_id: str, frame: bytes | list[bytes]) -> str | None:
         """Send raw ptReal BLE frame(s) to a device (developer/debug aid).
 
         This is a debug path for issue #208 (H7026 and similar RGBIC devices
@@ -8339,27 +8354,28 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 first 19.
 
         Returns:
-            True if the frame(s) were sent successfully.
+            ``"lan"`` or ``"mqtt"`` for the transport that carried the
+            frame(s), or None if they were not sent.
         """
         device = self._devices.get(device_id)
         if not device or device.is_group:
             _LOGGER.debug("Unknown or group device for raw ptReal: %s", device_id)
-            return False
+            return None
 
         frames = frame if isinstance(frame, list) else [frame]
         if not frames:
             _LOGGER.debug("No raw ptReal frames for %s", device_id)
-            return False
+            return None
 
         packets: list[bytes] = []
         for raw in frames:
             if not raw or len(raw) > 20:
                 _LOGGER.debug("Invalid raw ptReal frame length for %s: %d bytes", device_id, len(raw))
-                return False
+                return None
             if len(raw) == 20:
                 if calculate_checksum(list(raw[:19])) != raw[19]:
                     _LOGGER.debug("Invalid raw ptReal checksum for %s", device_id)
-                    return False
+                    return None
                 packets.append(bytes(raw))
             else:
                 packets.append(build_packet(list(raw)))
@@ -8371,7 +8387,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             if await self._lan_client.async_send_command(lan_ip, "ptReal", {"command": encoded}):
                 self._record_transport_send(device_id, "lan")
                 _LOGGER.debug("Sent %d raw ptReal frame(s) to %s over LAN", len(packets), device_id)
-                return True
+                return "lan"
             self._record_transport_failure(device_id, "lan", "send_failed")
 
         if not self._ble_manager.available:
@@ -8379,7 +8395,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 "Cannot send raw ptReal for %s: AWS IoT passthrough not connected",
                 device_id,
             )
-            return False
+            return None
 
         payload: str | list[str] = encoded if isinstance(frame, list) else encoded[0]
         result: bool = await self._ble_manager.async_send_ble_packet(device_id, device.sku, payload)
@@ -8391,7 +8407,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             "ok" if result else "failed",
         )
 
-        return result
+        return "mqtt" if result else None
 
     def _lan_ptreal_ip(self, device_id: str, device: GoveeDevice) -> str | None:
         """Return the LAN IP to carry a raw ptReal write, or None to use AWS IoT.

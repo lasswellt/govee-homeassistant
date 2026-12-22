@@ -208,8 +208,10 @@ SEGMENT_PTREAL_INDICATOR = 0x15
 SEGMENT_PTREAL_COLOR_OP = 0x01
 SEGMENT_PTREAL_BRIGHTNESS_OP = 0x02
 
-# Ceiling Light Pro light-zone switch (H1252, issue #223): ``33 30 <zone> <on>``
-# switches one zone; the device reports both as ``aa 30 <main> <ring>``.
+# Light-zone switch: ``33 30 <zone> <on>`` switches one zone of the Ceiling
+# Light Pro (H1252, issue #223), which reports both as ``aa 30 <main> <ring>``.
+# The H1310 ceiling fan takes the same layout with opcode ``0x36`` (the SKU's
+# opcode is in const.PTREAL_LIGHT_ZONE_SKUS).
 LIGHT_ZONE_PTREAL_COMMAND = 0x30
 LIGHT_ZONE_MAIN = 0x00
 LIGHT_ZONE_RING = 0x01
@@ -310,12 +312,14 @@ def build_segment_color_temp_ptreal(kelvin: int, white: RGBColor, mask: int) -> 
     ]
 
 
-def build_light_zone_ptreal(zone: int, on: bool) -> list[int]:
-    """Build the ptReal light-zone on/off frame data (H1252, issue #223).
+def build_light_zone_ptreal(zone: int, on: bool, opcode: int = LIGHT_ZONE_PTREAL_COMMAND) -> list[int]:
+    """Build the ptReal light-zone on/off frame data (H1252 issue #223, H1310).
 
     Args:
-        zone: ``LIGHT_ZONE_MAIN`` (main panel) or ``LIGHT_ZONE_RING`` (ring).
+        zone: ``LIGHT_ZONE_MAIN`` (main light) or ``LIGHT_ZONE_RING`` (ring).
         on: True to light the zone, False to switch it off.
+        opcode: The SKU's zone opcode (``0x30`` on the H1252, ``0x36`` on
+            the H1310).
 
     Returns:
         Packet data bytes (before ``build_packet`` padding/checksum).
@@ -327,7 +331,7 @@ def build_light_zone_ptreal(zone: int, on: bool) -> list[int]:
         raise ValueError(f"unknown light zone {zone}")
     return [
         MUSIC_PACKET_PREFIX,  # 0x33
-        LIGHT_ZONE_PTREAL_COMMAND,  # 0x30
+        opcode,
         zone,
         0x01 if on else 0x00,
     ]

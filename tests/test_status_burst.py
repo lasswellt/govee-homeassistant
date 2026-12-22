@@ -129,6 +129,55 @@ class TestBurst:
         client.async_publish_status_query.assert_not_awaited()
 
 
+class TestQueryOnce:
+    async def test_one_query_after_the_delay(self, hass, freezer, coordinator):
+        burst = coordinator.status_burst
+        burst.query_once(DEVICE_ID, 5)
+        await _advance(hass, freezer, 3)
+        assert _queries(coordinator) == 0
+        await _advance(hass, freezer, 2)
+        assert _queries(coordinator) == 1
+        await _advance(hass, freezer, 30)
+        assert _queries(coordinator) == 1
+        assert burst.running(DEVICE_ID) is False
+
+    async def test_a_newer_call_restarts_the_wait(self, hass, freezer, coordinator):
+        burst = coordinator.status_burst
+        burst.query_once(DEVICE_ID, 5)
+        await _advance(hass, freezer, 3)
+        burst.query_once(DEVICE_ID, 5)
+        await _advance(hass, freezer, 3)
+        assert _queries(coordinator) == 0  # the first query, due at 5 s, is gone
+        await _advance(hass, freezer, 2)
+        assert _queries(coordinator) == 1
+
+    async def test_waits_out_the_interval_instead_of_being_dropped(self, hass, freezer, coordinator):
+        burst = coordinator.status_burst
+        burst.query_once(DEVICE_ID, 0.6)
+        await _advance(hass, freezer, 0.6)
+        burst.query_once(DEVICE_ID, 0.6)
+        await _advance(hass, freezer, 0.6)
+        assert _queries(coordinator) == 1
+        await _advance(hass, freezer, REQUEST_STATUS_MIN_INTERVAL)
+        assert _queries(coordinator) == 2
+
+    async def test_leaves_a_running_burst_alone(self, hass, freezer, coordinator):
+        burst = coordinator.status_burst
+        burst.start(DEVICE_ID, 60, 10)
+        await _advance(hass, freezer, 0)
+        burst.query_once(DEVICE_ID, 0.6)
+        await _advance(hass, freezer, 1)
+        assert _queries(coordinator) == 1
+        await _advance(hass, freezer, 9)
+        assert _queries(coordinator) == 2
+
+    async def test_refused_after_unload(self, hass, freezer, coordinator):
+        coordinator.status_burst.async_shutdown()
+        coordinator.status_burst.query_once(DEVICE_ID, 0.6)
+        await _advance(hass, freezer, 5)
+        assert _queries(coordinator) == 0
+
+
 class TestEndToEnd:
     async def test_a_burst_follows_the_heating(self, hass, freezer, coordinator):
         """Each query is answered by the kettle's own push (no Govee app involved), and applied.
