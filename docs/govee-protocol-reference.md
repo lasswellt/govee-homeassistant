@@ -1154,6 +1154,10 @@ data.devices[].deviceExt
 | `comfortTemMin`/`Max`, `comfortHumMin`/`Max` | int | Comfort range |
 | `gatewayId`, `gatewayInfo{sku,versions,...}` | — | Present on gateway-bridged sub-sensors (hub = H5044 etc.) |
 | `sno` | int | Sensor slot on the hub — keys the `(hub, slot) → sensor` map |
+| `matterId` | string | 16 characters. On many Wi-Fi devices (175 of 413 records), usually without the two fields below, so it does not show that a device supports Matter. Not read by the integration |
+| `manualCode` | string | **Credential.** The Matter manual pairing code (11 digits), which commissions the device. Seen on H6022, H612F, H7086, H70C5, H7105, H7124, H7126, H7129 and H8022 |
+| `discriminator` | int | The device's 12-bit Matter discriminator, always sent together with `manualCode`. Its top 4 bits matched the ones encoded in the code on all 39 records checked, which confirms the code is the standard Matter format |
+| `secretCode` | string | **Credential-like.** Sent for most Wi-Fi devices; purpose not established. Not read by the integration |
 
 **`lastDeviceData` shapes (varies by device class):**
 
@@ -1165,6 +1169,7 @@ data.devices[].deviceExt
 
 - **Phantom battery on mains-powered devices.** Mains devices (e.g. **H5106** air-quality monitor, H7152) report a constant `battery: 100` in `deviceSettings`. The integration suppresses battery for these (by device_type **and** by SKU allow-list, since some mains SKUs aren't a mains device_type) — see #114/#125.
 - **Battery flicker.** The account list refreshes on Govee's own cadence and can momentarily omit `battery`, so the value is preserved (last-known) across cloud polls rather than flipping to `unknown` (#125).
+- **The account list carries pairing credentials.** Never log or attach a raw `deviceSettings`. The diagnostics download masks the Matter fields, `secretCode`, names, addresses and topics by key name (`_BFF_PII_KEY_SUBSTRINGS` in `api/auth.py`); a new identifying key has to be added there.
 - **No live sensor readings.** The BFF does **not** carry current temp/humidity for dehumidifiers (H7150/H7152) or a real PM2.5 for the H5106 (#114, #118). Those arrive in AWS IoT push frames instead (H7152/H7151 `aa 10 81`, #283; H7150 `aa 10 01`; H5106, #200).
 - Full field catalog and per-SKU examples: `docs/_research/2026-06-30_30day-issue-sweep.md`.
 
@@ -4335,6 +4340,31 @@ Eight-colour palette: 24 bytes of RGB split over two frames, `A3 00 01 02 51 08 
 - Seen in #239.
 
 
+#### H7087 (`devices.types.light`)
+
+```json
+[
+  {"type": "devices.capabilities.color_setting", "instance": "colorRgb", "parameters": {"range": {"min": 0, "max": 16777215, "precision": 1}}},
+  {"type": "devices.capabilities.color_setting", "instance": "colorTemperatureK", "parameters": {"range": {"min": 2700, "max": 6500, "precision": 1}}},
+  {"type": "devices.capabilities.dynamic_scene", "instance": "diyScene"},
+  {"type": "devices.capabilities.dynamic_scene", "instance": "lightScene"},
+  {"type": "devices.capabilities.dynamic_scene", "instance": "snapshot"},
+  {"type": "devices.capabilities.music_setting", "instance": "musicMode", "parameters": {"fields": [{"fieldName": "musicMode", "options": [{"name": "Hopping", "value": 0}, {"name": "Colorful", "value": 1}, {"name": "Waves", "value": 2}, {"name": "Piano Keys", "value": 3}, {"name": "Rolling", "value": 4}, {"name": "Luminous", "value": 5}, {"name": "Shiny", "value": 6}]}, {"unit": "unit.percent", "fieldName": "sensitivity", "range": {"min": 0, "max": 100, "precision": 1}}, {"fieldName": "autoColor", "options": [{"name": "on", "value": 1}, {"name": "off", "value": 0}]}, {"fieldName": "rgb", "range": {"min": 0, "max": 16777215, "precision": 1}}]}},
+  {"type": "devices.capabilities.on_off", "instance": "powerSwitch", "parameters": {"options": [{"name": "on", "value": 1}, {"name": "off", "value": 0}]}},
+  {"type": "devices.capabilities.range", "instance": "brightness", "parameters": {"unit": "unit.percent", "range": {"min": 1, "max": 100, "precision": 1}}},
+  {"type": "devices.capabilities.segment_color_setting", "instance": "segmentedBrightness", "parameters": {"fields": [{"fieldName": "segment", "size": {"min": 1, "max": 3}, "elementRange": {"min": 0, "max": 2}}, {"fieldName": "brightness", "range": {"min": 0, "max": 100, "precision": 1}}]}},
+  {"type": "devices.capabilities.segment_color_setting", "instance": "segmentedColorRgb", "parameters": {"fields": [{"fieldName": "segment", "size": {"min": 1, "max": 3}, "elementRange": {"min": 0, "max": 2}}, {"fieldName": "rgb", "range": {"min": 0, "max": 16777215, "precision": 1}}]}},
+  {"type": "devices.capabilities.toggle", "instance": "dreamViewToggle", "parameters": {"options": [{"name": "on", "value": 1}, {"name": "off", "value": 0}]}},
+  {"type": "devices.capabilities.toggle", "instance": "gradientToggle", "parameters": {"options": [{"name": "on", "value": 1}, {"name": "off", "value": 0}]}}
+]
+```
+
+- Readback: real values for `brightness`, `colorRgb`, `colorTemperatureK`, `online`, `powerSwitch`; `""` for `diyScene`, `dreamViewToggle`, `gradientToggle`, `lightScene`, `musicMode`, `segmentedBrightness`, `segmentedColorRgb`, `snapshot`.
+- Segments: 3 (`size.max` and `elementRange` agree).
+- Account (BFF) list: present — model-specific `deviceSettings` keys `spec`; `lastDeviceData` keys `online`.
+- Seen in #298.
+
+
 #### H70B6 (`devices.types.light`)
 
 ```json
@@ -5197,7 +5227,7 @@ A model is not tied to one gateway: the H5110 and H5111 each appear behind two d
 
 `lastDeviceData` keys seen across all thermometer/hygrometer entries: `tem`, `tem2`, `hum`, `online`, `gwonline`, `lastTime`, `logTime`, `logType`, `read`, `bind`, `avgDayTem`, `avgDayHum`. `tem2` only appears on dual-probe models (H5112). The account's °C/°F preference (`fahOpen`) sits in `deviceSettings` for thermometers listed there.
 
-Since 2026-06 the account list's `deviceSettings` for every Wi-Fi device also carries an app-wide key set that says nothing about the model, kettle notification flags included (`boilWaterCompletedNotiOnOff`, `completionNotiOnOff`, `autoShutDownOnOff` on lights), alongside `appVersion`, `language`, `playState`, `wifiMac` and `wifiName`. Model-specific keys seen beyond it: `segmentCount` (H1A42, H6062, H6099, H7020, H702B, H7039, H7045, H707C, H805C), `sceneSeg` (H707C, H805C), `shapes` (H6061), `subDevices` (multi-part devices such as the H1310/H1370 fan lights, H60B2, H66A0/H66A1, H7105, H7152), `mcuHardVersion`/`mcuSoftVersion` (purifiers, heaters, humidifiers, dehumidifiers), `dspVersionSoft` (H607C, H60B3, H61F2, H6604, H707C, H70C2), `waterShortageOnOff` (humidifiers), `filterExpireOnOff` (H7124, H7126, H7129), `powerOffMemory` (H1250, H60A6), `installType` (H3500), `ic_sub_1`/`ic_sub_2` (H612D, H612F, H61B5), and `discriminator`/`manualCode` (Matter pairing data).
+Since 2026-06 the account list's `deviceSettings` for every Wi-Fi device also carries an app-wide key set that says nothing about the model, kettle notification flags included (`boilWaterCompletedNotiOnOff`, `completionNotiOnOff`, `autoShutDownOnOff` on lights), alongside `appVersion`, `language`, `playState`, `wifiMac` and `wifiName`. Model-specific keys seen beyond it: `segmentCount` (H1A42, H6062, H6099, H7020, H702B, H7039, H7045, H707A, H707B, H707C, H805C; present but 0 on the H6603 and H7033), `sceneSeg` (H707A, H707B, H707C, H805C), `shapes` (H6061, H6063, H6065), `subDevices` (multi-part devices such as the H1310/H1370 fan lights, H60B2, H66A0/H66A1, H7105, H7152), `mcuHardVersion`/`mcuSoftVersion` (purifiers, heaters, humidifiers, dehumidifiers), `dspVersionSoft` (H6063, H607C, H60B3, H61F2, H6603, H6604, H707C, H70C2), `waterShortageOnOff` (humidifiers), `filterExpireOnOff` (H7124, H7126, H7129), `powerOffMemory` (H1250, H60A6), `installType` (H3500), `ic_sub_1`/`ic_sub_2` (H612D, H612F, H61B5), `ecoModeOnOff` and a second set of Wi-Fi fields, `wifiHardVersionV2`/`wifiSoftVersionV2`/`wifiMacV2` (H6020), and `discriminator`/`manualCode` (Matter pairing data, §4.3b).
 
 ### 13.4 AWS IoT push shapes
 
