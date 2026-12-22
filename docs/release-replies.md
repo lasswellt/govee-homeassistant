@@ -12,3 +12,11 @@ Add one `##` section per thread:
 
 
 
+
+## #351
+close: no
+brief: Thank picklem7 for the diagnostics. They show both H8022 lamps on the Govee account, and one answering the local network scan, but neither is in the list Govee's Developer API returns. The integration builds its lights from that list, which is why they aren't detected and why adding them by IP doesn't help; Tap-to-Run works because it goes through the account. The lamp that answered the scan didn't reply to a status request, so local control isn't confirmed either. Ask two things: is LAN Control turned on for both lamps in the Govee app (device settings), and could they ask Govee support to add the H8022 to the Developer API, which would make the lamps appear here. Meanwhile the lamps appear to support Matter, so Home Assistant's own Matter integration may be able to control them. Don't promise support or a date, and don't quote any codes or IDs from the file.
+
+## #342
+close: no
+brief: Thank Alkynao for the two logs. Alkynao read them right: both contain the same frame (33 05 00 followed by zeros), which is the box's reply to a command and carries no mode, so they can't tell the modes apart. The box's own status report should. Ask for this, once per DreamView mode: pick the mode in the Govee app, run the govee.request_status action on the H8604 from Developer tools → Actions, wait a few seconds, then get a diagnostics download (Settings → Devices & services → Govee → ⋮ → Download diagnostics) and name the file after the mode. Two different modes are enough to start.
