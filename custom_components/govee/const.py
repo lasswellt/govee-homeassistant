@@ -334,16 +334,18 @@ PTREAL_BATCH_SEGMENT_SKUS: Final = {
     "H60B0": SEGMENT_FRAMES_SIDE_LIGHT,
 }
 
-# SKUs whose 17th internal segment is a separate main panel, not a ring
-# segment, addressed by this bit in the same little-endian ptReal
-# segment mask (bit i = internal segment i+1). Reporter-verified on the
-# H1232 and the H1252 (#223).
-PTREAL_MAIN_PANEL_BIT: Final = {"H1232": 16, "H1252": 16}
+# SKUs with a separate main (down) light addressed by this bit in the
+# little-endian masked ptReal segment frames. On the Ceiling Light Pro it is
+# the 17th internal segment (bit i = internal segment i+1), reporter-verified
+# on the H1232 and the H1252 (#223); on the H1310 ceiling fan it is segment 0
+# (verified over LAN, 2026-12).
+PTREAL_MAIN_PANEL_BIT: Final = {"H1232": 16, "H1252": 16, "H1310": 0}
 
-# The ring of the fixtures with a ring light, as one mask per SKU: internal
-# segments 1-16 (bits 0-15) on the H1252. Fixed per SKU, never derived from a
-# segment count, so a ring write can never carry the main panel's bit.
-PTREAL_RING_MASKS: Final = {"H1252": 0xFFFF}
+# The ring of those fixtures as one mask: internal segments 1-16 (bits 0-15)
+# on the H1252, segments 1-8 (bits 1-8) on the H1310. Fixed per SKU, never
+# derived from a segment count, so a ring write can never carry the main
+# light's bit.
+PTREAL_RING_MASKS: Final = {"H1252": 0xFFFF, "H1310": 0x01FE}
 
 # SKUs whose mainLightToggle / backgroundLightToggle go as the app's ptReal
 # zone frame ``33 <opcode> <zone> <on>`` instead of REST (zone 0 = main
@@ -351,9 +353,13 @@ PTREAL_RING_MASKS: Final = {"H1252": 0xFFFF}
 # - H1252 (#223): ``33 30``; the Platform API accepts the REST toggles with
 #   HTTP 200 and ignores them (the H1232's REST toggles work). The device
 #   reports both zones in an ``aa 30 <main> <ring>`` status frame.
+# - H1310 ceiling fan: ``33 36``; the REST toggles work but only through the
+#   cloud. The fan reports both lights in its ``aa 36`` frame
+#   (GoveeDeviceState.update_ceiling_fan_from_frames), but pushes it by itself
+#   only when the whole unit's power changes (verified over LAN, 2026-12).
 # Every zone switch is followed by one status query LIGHT_ZONE_CONFIRM_DELAY
 # seconds later, so a fixture that does not push the change still reports it.
-PTREAL_LIGHT_ZONE_SKUS: Final = {"H1252": 0x30}
+PTREAL_LIGHT_ZONE_SKUS: Final = {"H1252": 0x30, "H1310": 0x36}
 LIGHT_ZONE_CONFIRM_DELAY: Final = 0.6
 # SKUs whose ``aa 30 <main> <ring>`` zone frame in the AWS IoT push is read
 # back into the main/background light switches. The H60A6 Ceiling Light's

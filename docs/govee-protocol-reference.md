@@ -1478,7 +1478,7 @@ Community notes describe `AA 01 00 … 00 AB` sent every 2 seconds as a keep-ali
 | Segment | `0x0B` | Segment control (community-reported; not used by the integration) |
 | Gradient | `0x14` | Gradient toggle |
 | Scene | `0x21` | Scene activation |
-| Light zone | `0x30` | `33 30 <zone> <on>`: zone 0 = main panel, 1 = ring; reported as `aa 30 <main> <ring>` (H1252, #223; H60A6; `build_light_zone_ptreal` in `api/ble_packet.py`) |
+| Light zone | `0x30` | `33 30 <zone> <on>`: zone 0 = main panel, 1 = ring; reported as `aa 30 <main> <ring>` (H1252, #223; H60A6; `build_light_zone_ptreal` in `api/ble_packet.py`). The H1310 ceiling fan uses the same layout with opcode `0x36` (`33 36 <zone> <on>`, reported in its `aa 36` frame) |
 | Nightlight | `0x36` | Nightlight mode toggle (confirmed) |
 
 **Color/Mode sub-commands (byte 3 of 0x33 0x05 packets):**
@@ -2431,6 +2431,26 @@ Related write-side observations from the same captures: `powerSwitch` is the who
 `33 31 <run> <speed>` is the ptReal form of the fan command; the `reverseAirflowToggle`
 capability is the only way to *send* a direction. Changing direction while the fan is off
 starts the motor (reported on an H1310 in #181), so the integration marks the fan running.
+
+**The two lights on their own (H1310).** Verified on an H1310 over LAN ptReal (firmware
+1.00.31, 2026-12), watching the fan while each frame was sent. The lights follow the
+Ceiling Light Pro's zone scheme (#223) with a different opcode:
+
+| Frame | Effect |
+|-------|--------|
+| `33 36 <zone> <on>` | switches one light: `00` = main, `01` = background ring. Not a `<main> <ring>` pair: `33 36 00 01` leaves the ring alone |
+| `33 05 15 01 R G B 00 00 00 00 00 <mask>` | colour of the masked segments |
+| `33 05 15 01 FF FF FF <K hi> <K lo> <white RGB> <mask>` | colour temperature; both lights use their white LEDs (the main light looks the same as with the whole-device colour temperature; the ring is RGBICWW) |
+| `33 05 15 02 <0-100> <mask>` | brightness of the masked segments |
+
+Segment 0 (mask `01 00`) is the main light, segments 1-8 (mask `fe 01`) the ring. The device-wide brightness (`brightness`, the Matter level) scales both lights on
+top of their own, like a master dimmer. The fan pushes its status by itself only when the
+whole unit's power changes, so switching one light while the other stays lit, or any
+segment write, brings no push; a status query about half a second later returns the
+`aa 36` frame. Segment colour and brightness appear in no frame and stay optimistic. The
+integration drives the H1310 through the same tables and entities as the Ceiling Light Pro
+(`PTREAL_LIGHT_ZONE_SKUS`, `PTREAL_MAIN_PANEL_BIT`, `PTREAL_RING_MASKS`; "Main light" and
+"Ring light").
 
 #### H5089 — Smart Outlet Extender w/ Nightlight (`devices.types.socket`)
 
@@ -4781,9 +4801,9 @@ Model-specific behaviour is kept in named allow-lists, all in `custom_components
 | `PTREAL_SEGMENT_SKUS` | H1232, H1252, H1A42, H7038 | Segment colour and brightness go as masked `33 05 15` ptReal frames, reaching segments the API cannot (H1232) or that the API accepts and ignores (H1A42). The colour and colour-temp frames carry a 4-byte LE mask (data bytes 12-15); the brightness frame keeps a 3-byte LE mask (data bytes 5-7). H7038 has 30 bulbs, verified by the reporter on hardware: masks `FF 7F 00 00` / `00 80 FF 00` / `00 00 00 3F` cover bulbs 1-15 / 16-24 / 25-30 | #223, #261, #310 |
 | `PTREAL_ONLY_SEGMENT_SKUS` | H1811 (6) | The Platform API lists no segment capability and rejects `segmentedColorRgb`, and the masked `33 05 15` and `33 05 0b` frames do nothing. With IoT credentials the segment capabilities are synthesised; every write uploads all six lights and the bubble flow rate over AWS IoT ptReal (layout below), with no REST fallback. Lights and flow are read back from `aa a5` and `aa 05 0c` | #326 |
 | `BUBBLE_LIGHT_SEGMENT_INDEX` | H1811 (index 5) | That segment entity is named "Bubble light"; indices 0-4 are the ambient lights | #326 |
-| `PTREAL_MAIN_PANEL_BIT` | H1232, H1252 (bit 16) | The 17th internal segment is the main panel, addressed by bit 16 of the same mask | #223 |
-| `PTREAL_RING_MASKS` | H1252 (`0xFFFF`) | The ring as one fixed mask, never carrying the main panel's bit | #223 |
-| `PTREAL_LIGHT_ZONE_SKUS` | H1252 (`0x30`) | `mainLightToggle` / `backgroundLightToggle` go as `33 <opcode> <zone> <on>` instead of REST, over LAN when healthy, else AWS IoT, and one status query follows (`LIGHT_ZONE_CONFIRM_DELAY`). The REST toggles are accepted and ignored, and zones report as `aa 30 <main> <ring>` | #223 |
+| `PTREAL_MAIN_PANEL_BIT` | H1232, H1252 (bit 16), H1310 (bit 0) | The main light is its own segment, addressed by that bit of the same mask: the 17th internal segment on the Ceiling Light Pro, segment 0 on the H1310 | #223 |
+| `PTREAL_RING_MASKS` | H1252 (`0xFFFF`), H1310 (`0x01FE`) | The ring as one fixed mask, never carrying the main light's bit | #223 |
+| `PTREAL_LIGHT_ZONE_SKUS` | H1252 (`0x30`), H1310 (`0x36`) | `mainLightToggle` / `backgroundLightToggle` go as `33 <opcode> <zone> <on>` instead of REST, over LAN when healthy, else AWS IoT, and one status query follows (`LIGHT_ZONE_CONFIRM_DELAY`). On the H1252 the REST toggles are accepted and ignored and zones report as `aa 30 <main> <ring>`; on the H1310 they work but only through the cloud, and the fan pushes no status for a single light | #223 |
 | `LIGHT_ZONE_FRAME_SKUS` | H1252, H60A6 | The main/background light switches follow the `aa 30 <main> <ring>` frame of the AWS IoT push. The H60A6 keeps its REST toggles (they work) and reports `00 00` while powered off | #223 |
 | `DREAMVIEW_STATE_FROM_FRAMES_SKUS` | H66A0, H6099 | The DreamView switch follows the light's own `aa 05 <mode>` report instead of optimistic state | #213, #241 |
 | `FRAME_DREAMVIEW_SKUS` | H6099 | Video mode is read from the light's own `aa 05` status frame (`aa 05 00 …` = video on, identical in two users' captures); the account list carries no DreamView state | #241 |

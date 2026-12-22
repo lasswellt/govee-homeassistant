@@ -123,13 +123,14 @@ async def async_setup_entry(
                 # See GoveeMainLightEntity in this file (issue #131).
                 entities.append(GoveeMainLightEntity(coordinator, device))
             if device.sku.upper() in PTREAL_MAIN_PANEL_BIT:
-                # H1232 Ceiling Light Pro: a separate main-panel entity driven
-                # over ptReal, alongside the ring segments created elsewhere
-                # in this function (issue #223).
+                # Ceiling Light Pro (H1232/H1252) and H1310 ceiling fan: the
+                # main light as its own entity driven over ptReal, alongside
+                # the ring segments created elsewhere in this function (issue
+                # #223).
                 entities.append(GoveeMainPanelLight(coordinator, device))
             if device.sku.upper() in PTREAL_RING_MASKS:
-                # H1252: the ring as one light, next to the main panel above
-                # (issue #223).
+                # H1252 and H1310: the ring as one light, next to the main
+                # light above (issue #223).
                 entities.append(GoveeRingLight(coordinator, device))
             if device.supports_ripple_light:
                 # H60B0: the ripple light's own colour and brightness; the
@@ -914,17 +915,20 @@ class GoveeNightLightEntity(GoveeEntity, LightEntity):
 
 
 class GoveeMainPanelLight(GoveeEntity, LightEntity, RestoreEntity):
-    """The Ceiling Light Pro's main downlight panel (H1232/H1252, issue #223).
+    """A fixture's main downlight on its own (H1232/H1252 issue #223, H1310).
 
-    This fixture's 17th internal segment is a separate main panel, not part
-    of the RGBIC ring, and the Platform API cannot reach it at all — colour,
-    colour temperature and brightness only land through the masked ptReal
-    frames in ``coordinator.async_set_main_panel``. On/off uses the
+    On the Ceiling Light Pro the 17th internal segment is a separate main
+    panel, not part of the RGBIC ring, and the Platform API cannot reach it
+    at all; on the H1310 ceiling fan the main light is segment 0, and the
+    whole-device light changes it together with the ring. Colour, colour
+    temperature and brightness land through the masked ptReal frames in
+    ``coordinator.async_set_main_panel``. On/off uses the
     ``mainLightToggle`` capability over the normal command path (on the
-    H1252 the coordinator sends it as a ptReal zone frame). The API never
-    reports the panel's colour or brightness, so like the ring segments
-    (``GoveeSegmentEntity``) this entity keeps purely optimistic local state
-    persisted via ``RestoreEntity``.
+    ``PTREAL_LIGHT_ZONE_SKUS`` the coordinator sends it as a ptReal zone
+    frame). The API never reports the light's colour or brightness, so like
+    the ring segments (``GoveeSegmentEntity``) this entity keeps purely
+    optimistic local state persisted via ``RestoreEntity``. On the H1310 the
+    whole-device brightness still scales this light on top of its own.
     """
 
     _attr_translation_key = "govee_main_light_panel"
@@ -1040,12 +1044,14 @@ class GoveeMainPanelLight(GoveeEntity, LightEntity, RestoreEntity):
 
 
 class GoveeRingLight(GoveeMainPanelLight):
-    """The Ceiling Light Pro's RGBIC ring as one light (H1252, issue #223).
+    """A fixture's RGBIC ring as one light (H1252 issue #223, H1310).
 
-    The app only drives the ring together with the panel; ptReal reaches it
-    on its own. On/off goes through ``backgroundLightToggle`` (sent as the
-    ``33 30 01`` zone frame), colour, colour temperature and brightness as
-    one masked frame over all ring segments (``coordinator.async_set_ring``).
+    The app only drives the H1252's ring together with the panel; ptReal
+    reaches it on its own. On/off goes through ``backgroundLightToggle``
+    (sent as the SKU's ptReal zone frame), colour, colour temperature and
+    brightness as one masked frame over all ring segments
+    (``coordinator.async_set_ring``). Both rings have white LEDs (the
+    H1310's is RGBICWW), so they take colour temperatures too.
     """
 
     _attr_translation_key = "govee_ring_light"

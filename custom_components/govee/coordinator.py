@@ -6176,14 +6176,13 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         brightness: int | None = None,
         kelvin: int | None = None,
     ) -> bool:
-        """Write the Ceiling Light Pro main panel's colour, colour temperature and/or brightness over ptReal.
+        """Write the main light's colour, colour temperature and/or brightness over ptReal.
 
-        The main panel is internal segment 17 (bit ``PTREAL_MAIN_PANEL_BIT``),
-        not a ring segment, so it has no Platform-API equivalent and is
-        reachable only through the masked ptReal frames in ``api/ble_packet.py``
-        (issue #223). Returns False when the SKU is not in
-        ``PTREAL_MAIN_PANEL_BIT`` or any frame fails to send; True only if
-        every requested frame sent.
+        The main light is its own segment (bit ``PTREAL_MAIN_PANEL_BIT``):
+        internal segment 17 on the Ceiling Light Pro, which the Platform API
+        cannot reach at all (issue #223), segment 0 on the H1310 ceiling fan.
+        Returns False when the SKU is not in ``PTREAL_MAIN_PANEL_BIT`` or any
+        frame fails to send; True only if every requested frame sent.
         """
         device = self._devices.get(device_id)
         if not device or device.sku.upper() not in PTREAL_MAIN_PANEL_BIT:
@@ -6202,7 +6201,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """Write the whole RGBIC ring of a ``PTREAL_RING_MASKS`` fixture over ptReal.
 
         One masked frame per value covers every ring segment, so the ring
-        changes in one step and the main panel's bit is never set (issue
+        changes in one step and the main light's bit is never set (issue
         #223). Returns False when the SKU is not in ``PTREAL_RING_MASKS`` or
         any frame fails to send.
         """
@@ -6250,8 +6249,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """Switch a main light or ring with the SKU's ptReal zone frame (``PTREAL_LIGHT_ZONE_SKUS``).
 
         The H1252 accepts ``mainLightToggle`` / ``backgroundLightToggle`` over
-        REST with HTTP 200 and then ignores them (issue #223). The frame goes
-        over LAN when healthy, else AWS IoT. The H1252 does not push the
+        REST with HTTP 200 and then ignores them (issue #223); the H1310's
+        REST toggles work, but only through the cloud. The frame goes over LAN
+        when healthy, else AWS IoT. Neither fixture reliably pushes the
         change, so one status query follows (``LIGHT_ZONE_CONFIRM_DELAY``).
         Returns False, leaving REST to carry the command, when the SKU or
         toggle is not affected or the frame cannot be sent.
