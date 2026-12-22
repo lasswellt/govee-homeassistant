@@ -29,6 +29,7 @@ from .const import (
     DEFAULT_ENABLE_H6104_BLE,
     SUFFIX_BUBBLE_FLOW,
     SUFFIX_HEATER_TEMPERATURE,
+    SUFFIX_MIST_LEVEL,
     SUFFIX_MUSIC_SENSITIVITY,
     SUFFIX_RIPPLE_FLOW,
     SUFFIX_SOUND_VOLUME,
@@ -36,7 +37,7 @@ from .const import (
 from .coordinator import GoveeConfigEntry, GoveeCoordinator
 from .entity import GoveeEntity
 from .h6104 import GoveeTVSensitivityNumber
-from .models import GoveeDevice, MusicModeCommand, TemperatureSettingCommand
+from .models import GoveeDevice, MusicModeCommand, TemperatureSettingCommand, WorkModeCommand
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -104,6 +105,13 @@ async def async_setup_entry(
         if device.supports_sound_volume:
             entities.append(GoveeSoundVolumeNumber(coordinator, device))
             _LOGGER.debug("Created sound volume number entity for %s", device.name)
+
+        # Numbered manual mist levels (H7147, #363).
+        if device.is_humidifier and not device.is_dehumidifier and not device.is_group:
+            level_options = device.get_humidifier_level_options()
+            if level_options is not None:
+                entities.append(GoveeMistLevelNumber(coordinator, device, *level_options))
+                _LOGGER.debug("Created mist level number entity for %s (levels=%s)", device.name, level_options[1])
 
         # Heater temperature control
         if device.is_heater:
@@ -491,6 +499,41 @@ class GoveeBubbleFlowNumber(GoveeEntity, NumberEntity):
         """Send the new flow rate; raise if it could not be sent."""
         if not await self.coordinator.async_set_bubble_flow(self._device_id, round(value)):
             raise self._command_failed()
+
+
+class GoveeMistLevelNumber(GoveeEntity, NumberEntity):
+    """Manual mist level of a humidifier with numbered levels (H7147 1-9, #363).
+
+    Shows the level the unit reports while it is in manual mode, and nothing in
+    Auto. Setting a level switches the unit to manual at that level, as the
+    Govee app does.
+    """
+
+    _attr_translation_key = "govee_mist_level"
+    _attr_mode = NumberMode.SLIDER
+    _attr_native_step = 1.0
+
+    def __init__(self, coordinator: GoveeCoordinator, device: GoveeDevice, work_mode: int, levels: list[int]) -> None:
+        """Initialize the mist level number entity."""
+        super().__init__(coordinator, device)
+        self._attr_unique_id = f"{device.device_id}{SUFFIX_MIST_LEVEL}"
+        self._work_mode = work_mode
+        self._levels = levels
+        self._attr_native_min_value = float(levels[0])
+        self._attr_native_max_value = float(levels[-1])
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the reported level, or None outside manual mode."""
+        state = self.device_state
+        if state is None or state.work_mode != self._work_mode or state.mode_value not in self._levels:
+            return None
+        return float(state.mode_value)
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Switch to manual at the nearest listed level; raise if it could not be sent."""
+        level = min(self._levels, key=lambda listed: abs(listed - value))
+        await self._async_send_command(WorkModeCommand(work_mode=self._work_mode, mode_value=level))
 
 
 class GoveeSoundVolumeNumber(GoveeEntity, RestoreNumber):

@@ -8,6 +8,10 @@ Mode mapping (H7150 dehumidifier reference device):
 - ``Auto``     (workMode=3) — humidity-target mode (30–80%)
 - ``Dryer``    (workMode=8) — fixed-dry mode (modeValue ignored)
 
+Humidifiers whose manual mode lists bare numbered levels (H7147: ``Manual``,
+workMode=1, levels 1-9; #363) get a ``manual`` mode. Its level is set by the
+separate Mist level number entity.
+
 The API does not expose a current-humidity reading for H7150, so this
 platform reports target humidity only. The unit's own reading arrives in its
 AWS IoT status push instead and is a separate Humidity sensor (account login,
@@ -61,6 +65,7 @@ MODE_MEDIUM = "medium"
 MODE_HIGH = "high"
 MODE_AUTO = "auto"
 MODE_DRYER = "dryer"
+MODE_MANUAL = "manual"
 
 # gearMode sub-option names map onto these canonical HA modes.
 _GEAR_MODES = (MODE_LOW, MODE_MEDIUM, MODE_HIGH)
@@ -174,13 +179,23 @@ class GoveeHumidifierEntity(GoveeEntity, HumidifierEntity, RestoreEntity):
                     self._mode_to_mode_value[name] = int(value)
                     self._gear_mode_values[name] = int(value)
 
+        # Numbered manual levels (H7147, #363): one "manual" mode; the level
+        # itself is the Mist level number entity.
+        self._levels: list[int] = []
+        self._last_level: int | None = None
+        level_options = None if device.is_dehumidifier else device.get_humidifier_level_options()
+        if level_options is not None:
+            level_work_mode, self._levels = level_options
+            self._mode_to_work_mode[MODE_MANUAL] = level_work_mode
+            self._work_mode_to_mode[level_work_mode] = MODE_MANUAL
+
         # Dryer / Auto use a fixed mode_value (0) unless specified.
         for ha_mode in (MODE_AUTO, MODE_DRYER):
             if ha_mode in self._mode_to_work_mode:
                 self._mode_to_mode_value.setdefault(ha_mode, _MODE_ALIASES[ha_mode][1])
 
         # Final mode list, ordered for a consistent UI.
-        ordered = [MODE_LOW, MODE_MEDIUM, MODE_HIGH, MODE_AUTO, MODE_DRYER]
+        ordered = [MODE_LOW, MODE_MEDIUM, MODE_HIGH, MODE_MANUAL, MODE_AUTO, MODE_DRYER]
         self._attr_available_modes = [m for m in ordered if m in self._mode_to_work_mode]
 
     async def async_added_to_hass(self) -> None:
@@ -279,7 +294,12 @@ class GoveeHumidifierEntity(GoveeEntity, HumidifierEntity, RestoreEntity):
                 translation_placeholders={"device": self._device.name, "mode": mode},
             )
 
-        if mode == MODE_AUTO:
+        mode_value: int | float
+        if mode == MODE_MANUAL:
+            # Keep the current level, else the last one seen, else the lowest.
+            current = self._current_level()
+            mode_value = current if current is not None else (self._last_level or self._levels[0])
+        elif mode == MODE_AUTO:
             # Preserve the current target humidity if one was set; fall back
             # to the last user-set target, then the device's minimum, so the
             # unit has a sensible setpoint to aim at.
@@ -295,6 +315,21 @@ class GoveeHumidifierEntity(GoveeEntity, HumidifierEntity, RestoreEntity):
         await self._async_send_command(
             WorkModeCommand(work_mode=work_mode, mode_value=int(mode_value)),
         )
+
+    def _current_level(self) -> int | None:
+        """The manual level the unit reports, or None outside manual mode."""
+        state = self.device_state
+        manual = self._mode_to_work_mode.get(MODE_MANUAL)
+        if state is None or manual is None or state.work_mode != manual or state.mode_value not in self._levels:
+            return None
+        return int(state.mode_value)
+
+    def _handle_coordinator_update(self) -> None:
+        """Remember the last manual level, so switching back to manual resumes it."""
+        level = self._current_level()
+        if level is not None:
+            self._last_level = level
+        super()._handle_coordinator_update()
 
     async def async_set_humidity(self, humidity: int) -> None:
         """Set the target humidity.

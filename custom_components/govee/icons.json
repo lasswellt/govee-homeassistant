@@ -164,6 +164,9 @@
       },
       "kettle_preset_temperature": {
         "default": "mdi:kettle"
+      },
+      "govee_mist_level": {
+        "default": "mdi:weather-fog"
       }
     },
     "select": {

@@ -1135,6 +1135,44 @@ class GoveeDevice:
                         ]
         return []
 
+    def get_humidifier_level_options(self) -> tuple[int, list[int]] | None:
+        """Numbered manual levels of a humidifier: ``(work_mode, levels)``, or None.
+
+        Some humidifiers list their manual mist levels as bare numbers under the
+        modeValue option matching a workMode option, e.g. the H7147's
+        ``Manual`` (workMode 1) with unnamed values 1-9 (#363). Named
+        sub-options (Low/High, Sleep) are not numbered levels and return None,
+        so those devices keep the gearMode mapping.
+        """
+        work_modes = {
+            str(opt.get("name", "")).strip().lower(): int(opt["value"])
+            for opt in self.get_humidifier_work_mode_options()
+        }
+        for cap in self.capabilities:
+            if cap.type != CAPABILITY_WORK_MODE or cap.instance != INSTANCE_WORK_MODE:
+                continue
+            for f in cap.parameters.get("fields", []):
+                if f.get("fieldName") != "modeValue":
+                    continue
+                for opt in f.get("options", []):
+                    work_mode = work_modes.get(str(opt.get("name", "")).strip().lower())
+                    subs = opt.get("options")
+                    if work_mode is None or not isinstance(subs, list) or not subs:
+                        continue
+                    levels: set[int] = set()
+                    for sub in subs:
+                        value = sub.get("value")
+                        name = str(sub.get("name") or "").strip()
+                        if value is None:
+                            continue
+                        if name and not name.isdigit():
+                            break
+                        levels.add(int(value))
+                    else:
+                        if levels:
+                            return work_mode, sorted(levels)
+        return None
+
     def get_humidifier_gear_options(self) -> list[dict[str, Any]]:
         """Extract gearMode sub-options (e.g. Low/High) for humidifiers.
 

@@ -194,6 +194,9 @@
       },
       "kettle_preset_temperature": {
         "name": "Temperatura {mode}"
+      },
+      "govee_mist_level": {
+        "name": "Nivel de niebla"
       }
     },
     "select": {
@@ -540,6 +543,7 @@
               "low": "Bajo",
               "medium": "Medio",
               "high": "Alto",
+              "manual": "Manual",
               "auto": "Automático",
               "dryer": "Secado"
             }
