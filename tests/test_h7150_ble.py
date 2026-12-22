@@ -23,6 +23,7 @@ import pytest
 
 import custom_components.govee.dehumidifier_ble as dble
 from custom_components.govee.api.exceptions import GoveeApiError
+from custom_components.govee.ble_advertisement import BleAdvertisementHandler
 from custom_components.govee.coordinator import GoveeCoordinator
 from custom_components.govee.dehumidifier_ble import (
     FAILURES_BEFORE_PAUSE,
@@ -31,7 +32,6 @@ from custom_components.govee.dehumidifier_ble import (
     QUERY_MODE,
     QUERY_POWER,
     QUERY_TARGET,
-    candidate_addresses,
     decode_mode,
     gear_frame,
     reply_matches,
@@ -222,13 +222,26 @@ class TestFrames:
         assert decode_mode([ACK, RX_MODE_GEAR_LOW, RX_GEAR_LOW]) == (1, 1, None)
         assert decode_mode([bytes.fromhex("aa05")]) == (None, None, None)
 
-    def test_candidate_address_is_wifi_mac_plus_one_only(self):
-        assert candidate_addresses(H7150_ID) == [H7150_BLE]
+    def test_the_address_is_the_wifi_mac_plus_one_once(self):
+        manager = _coordinator().dehumidifier_ble
+        with _Patches(FakeClient({})):
+            assert manager._resolve_address(H7150_ID) == H7150_BLE
 
-    def test_candidate_addresses_edge_cases(self):
-        assert candidate_addresses("12345") == []
-        assert candidate_addresses("00:00:FF:FF:FF:FF:FF:FE") == ["FF:FF:FF:FF:FF:FF"]
-        assert candidate_addresses("00:00:FF:FF:FF:FF:FF:FF") == []
+    def test_an_id_without_a_mac_has_no_address(self):
+        manager = _coordinator(_dehumidifier("12345")).dehumidifier_ble
+        with _Patches(FakeClient({})):
+            assert manager._resolve_address("12345") is None
+
+    def test_its_advert_is_not_reported_as_an_unsupported_light(self, caplog):
+        """The unit has its own Bluetooth path, so "staying cloud-only" would be wrong."""
+        coordinator = _coordinator()
+        coordinator._ble_devices = {}
+        coordinator._ble_ignored_skus_logged = set()
+        with caplog.at_level("DEBUG"):
+            BleAdvertisementHandler(coordinator).handle_advertisement(_named("ihoment_H7150_9ABD", address=H7150_BLE))
+        assert coordinator._ble_devices == {}
+        assert coordinator._ble_ignored_skus_logged == set()
+        assert "cloud-only" not in caplog.text and "expects" not in caplog.text
 
 
 # --------------------------------------------------------------------------- #

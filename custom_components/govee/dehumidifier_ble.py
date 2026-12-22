@@ -88,10 +88,6 @@ CONNECT_ATTEMPTS = 2
 FAILURES_BEFORE_PAUSE = 3
 BACKOFF_INITIAL = 300.0
 BACKOFF_MAX = 1800.0
-# The unit advertises Bluetooth at its Wi-Fi MAC (the one in the cloud device
-# ID) plus one (Wi-Fi ...:2A advertises as ...:2B). No other offset is tried:
-# units with sequential MACs would answer for each other.
-ADDRESS_OFFSET = 1
 # Bleak errors name the device: its address (with :, - or _ as in BlueZ paths,
 # or bare hex) and its advertised name, whose suffix is the end of the address.
 _ADDRESS_RE = re.compile(r"(?i)(?<![0-9a-f])(?:(?:[0-9a-f]{2}[:_-]){5}[0-9a-f]{2}|[0-9a-f]{12})(?![0-9a-f])")
@@ -121,18 +117,6 @@ QUERY_CLIMATE = build_packet([0xAA, 0x10, 0x01])
 QUERY_TANK = build_packet([0xAA, 0x17])
 # Mode and gear are read only to confirm a write; the poll reads what is applied.
 POLL_QUERIES = (QUERY_POWER, QUERY_TARGET, QUERY_CLIMATE, QUERY_TANK)
-
-
-def candidate_addresses(device_id: str) -> list[str]:
-    """The Bluetooth address the unit advertises at (empty if it cannot have one)."""
-    base = ble_address_from_device_id(device_id)
-    if base is None:
-        return []
-    candidate = int(base.replace(":", ""), 16) + ADDRESS_OFFSET
-    if candidate > 0xFFFFFFFFFFFF:
-        return []
-    raw = f"{candidate:012X}"
-    return [":".join(raw[i : i + 2] for i in range(0, 12, 2))]
 
 
 def reply_matches(query: bytes, reply: bytes) -> bool:
@@ -207,7 +191,7 @@ class DehumidifierBleManager:
     def __init__(self, coordinator: GoveeCoordinator) -> None:
         self._coord = coordinator
         self._locks: dict[str, asyncio.Lock] = {}
-        self._addresses: dict[str, str] = {}
+        self._found: set[str] = set()
         self._failures: dict[str, int] = {}
         self._backoff_until: dict[str, float] = {}
         self._last_read: dict[str, datetime] = {}
@@ -282,7 +266,7 @@ class DehumidifierBleManager:
 
     def heard(self, device_id: str) -> bool:
         """Whether the unit was ever found or read over Bluetooth this run."""
-        return device_id in self._addresses or device_id in self._last_read
+        return device_id in self._found or device_id in self._last_read
 
     def is_live(self, device_id: str) -> bool:
         """Whether the unit answered recently and is not backed off.
@@ -313,7 +297,7 @@ class DehumidifierBleManager:
         """Local Bluetooth state for the diagnostics download (no address)."""
         last = self._last_read.get(device_id)
         return {
-            "address_found": device_id in self._addresses,
+            "address_found": device_id in self._found,
             "last_read": last.isoformat() if last else None,
             "consecutive_failures": self._failures.get(device_id, 0),
             "backoff_remaining_s": max(0, round(self._backoff_until.get(device_id, 0) - time.monotonic())),
@@ -356,31 +340,29 @@ class DehumidifierBleManager:
             self._coord._record_transport_success(device_id, "ble")
 
     def _resolve_address(self, device_id: str) -> str | None:
-        """The address a connectable scanner currently sees this unit at.
+        """The unit's Bluetooth address, if a connectable scanner sees it now.
 
-        Only an advert whose name carries this device's SKU is accepted, at
-        one of the addresses next to its Wi-Fi MAC (``candidate_addresses``).
+        Only the one address derived from the cloud ID counts (the Wi-Fi MAC
+        plus one, ``BLE_ADDRESS_PLUS_ONE_SKUS``), and only with an advert named
+        for this SKU: units with sequential MACs must not answer for each other.
         """
-        if not HAS_BLUETOOTH:
-            return None
         device = self._coord._devices.get(device_id)
-        if device is None:
+        if not HAS_BLUETOOTH or device is None:
+            return None
+        address = ble_address_from_device_id(device_id, device.sku.upper())
+        if address is None:
             return None
         hass: HomeAssistant = self._coord.hass
-        known = self._addresses.get(device_id)
-        candidates = [known] if known else candidate_addresses(device_id)
-        for address in candidates:
-            try:
-                info = bluetooth.async_last_service_info(hass, address, connectable=True)
-                if info is None or sku_from_ble_name(info.name) != device.sku.upper():
-                    continue
-                if not bluetooth.async_address_present(hass, address, connectable=True):
-                    continue
-            except Exception:  # noqa: BLE001 — Bluetooth is an after-dependency and may not be set up
+        try:
+            info = bluetooth.async_last_service_info(hass, address, connectable=True)
+            if info is None or sku_from_ble_name(info.name) != device.sku.upper():
                 return None
-            self._addresses[device_id] = address
-            return address
-        return None
+            if not bluetooth.async_address_present(hass, address, connectable=True):
+                return None
+        except Exception:  # noqa: BLE001 — Bluetooth is an after-dependency and may not be set up
+            return None
+        self._found.add(device_id)
+        return address
 
     # ------------------------------------------------------------------ #
     # GATT session

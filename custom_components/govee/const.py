@@ -164,8 +164,8 @@ BRIGHTNESS_REPORT_SCALE_SKUS: Final[dict[str, tuple[int, int]]] = {"H6054": (20,
 
 # SKUs that advertise over BLE from the address one above the MAC in their
 # cloud ID: an H6008 with cloud ID ...:81:0C advertises as ...:81:0D. Confirmed
-# on two H6008 bulbs.
-BLE_ADDRESS_PLUS_ONE_SKUS: Final = frozenset({"H6008"})
+# on two H6008 bulbs and one H7150 dehumidifier.
+BLE_ADDRESS_PLUS_ONE_SKUS: Final = frozenset({"H6008", "H7150"})
 
 # SKUs that take a BLE colour only in mode 0x0D. The H6008 answers the usual
 # single-zone frame (mode 0x02) with an error and keeps its colour.
