@@ -4783,7 +4783,7 @@ Model-specific behaviour is kept in named allow-lists, all in `custom_components
 | `BUBBLE_LIGHT_SEGMENT_INDEX` | H1811 (index 5) | That segment entity is named "Bubble light"; indices 0-4 are the ambient lights | #326 |
 | `PTREAL_MAIN_PANEL_BIT` | H1232, H1252 (bit 16) | The 17th internal segment is the main panel, addressed by bit 16 of the same mask | #223 |
 | `PTREAL_RING_MASKS` | H1252 (`0xFFFF`) | The ring as one fixed mask, never carrying the main panel's bit | #223 |
-| `PTREAL_LIGHT_ZONE_SKUS` | H1252 (`0x30`) | `mainLightToggle` / `backgroundLightToggle` are accepted and ignored; zones switch with `33 <opcode> <zone> <on>` and report as `aa 30 <main> <ring>` | #223 |
+| `PTREAL_LIGHT_ZONE_SKUS` | H1252 (`0x30`) | `mainLightToggle` / `backgroundLightToggle` go as `33 <opcode> <zone> <on>` instead of REST, over LAN when healthy, else AWS IoT, and one status query follows (`LIGHT_ZONE_CONFIRM_DELAY`). The REST toggles are accepted and ignored, and zones report as `aa 30 <main> <ring>` | #223 |
 | `LIGHT_ZONE_FRAME_SKUS` | H1252, H60A6 | The main/background light switches follow the `aa 30 <main> <ring>` frame of the AWS IoT push. The H60A6 keeps its REST toggles (they work) and reports `00 00` while powered off | #223 |
 | `DREAMVIEW_STATE_FROM_FRAMES_SKUS` | H66A0, H6099 | The DreamView switch follows the light's own `aa 05 <mode>` report instead of optimistic state | #213, #241 |
 | `FRAME_DREAMVIEW_SKUS` | H6099 | Video mode is read from the light's own `aa 05` status frame (`aa 05 00 …` = video on, identical in two users' captures); the account list carries no DreamView state | #241 |

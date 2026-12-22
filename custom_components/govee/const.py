@@ -347,11 +347,14 @@ PTREAL_RING_MASKS: Final = {"H1252": 0xFFFF}
 
 # SKUs whose mainLightToggle / backgroundLightToggle go as the app's ptReal
 # zone frame ``33 <opcode> <zone> <on>`` instead of REST (zone 0 = main
-# light, 1 = ring). SKU -> opcode.
+# light, 1 = ring), over LAN when healthy, else AWS IoT. SKU -> opcode.
 # - H1252 (#223): ``33 30``; the Platform API accepts the REST toggles with
 #   HTTP 200 and ignores them (the H1232's REST toggles work). The device
 #   reports both zones in an ``aa 30 <main> <ring>`` status frame.
+# Every zone switch is followed by one status query LIGHT_ZONE_CONFIRM_DELAY
+# seconds later, so a fixture that does not push the change still reports it.
 PTREAL_LIGHT_ZONE_SKUS: Final = {"H1252": 0x30}
+LIGHT_ZONE_CONFIRM_DELAY: Final = 0.6
 # SKUs whose ``aa 30 <main> <ring>`` zone frame in the AWS IoT push is read
 # back into the main/background light switches. The H60A6 Ceiling Light's
 # REST toggles work, so it keeps the REST write path, but the poll returns ""

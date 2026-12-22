@@ -171,6 +171,7 @@ from .const import (
     PTREAL_DREAMVIEW_SKUS,
     DREAMVIEW_STATE_FROM_FRAMES_SKUS,
     SCENE_STATE_FROM_FRAMES_SKUS,
+    LIGHT_ZONE_CONFIRM_DELAY,
     LIGHT_ZONE_FRAME_SKUS,
     PTREAL_LIGHT_ZONE_SKUS,
     PTREAL_MAIN_PANEL_BIT,
@@ -6181,8 +6182,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         not a ring segment, so it has no Platform-API equivalent and is
         reachable only through the masked ptReal frames in ``api/ble_packet.py``
         (issue #223). Returns False when the SKU is not in
-        ``PTREAL_MAIN_PANEL_BIT``, the BLE passthrough is down, or any frame
-        fails to send; True only if every requested frame sent.
+        ``PTREAL_MAIN_PANEL_BIT`` or any frame fails to send; True only if
+        every requested frame sent.
         """
         device = self._devices.get(device_id)
         if not device or device.sku.upper() not in PTREAL_MAIN_PANEL_BIT:
@@ -6202,8 +6203,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
 
         One masked frame per value covers every ring segment, so the ring
         changes in one step and the main panel's bit is never set (issue
-        #223). Returns False when the SKU is not in ``PTREAL_RING_MASKS``,
-        the BLE passthrough is down, or any frame fails to send.
+        #223). Returns False when the SKU is not in ``PTREAL_RING_MASKS`` or
+        any frame fails to send.
         """
         device = self._devices.get(device_id)
         if not device or device.sku.upper() not in PTREAL_RING_MASKS:
@@ -6221,9 +6222,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         brightness: int | None,
         kelvin: int | None,
     ) -> bool:
-        """Send the masked ptReal colour, colour-temperature and brightness frames for one zone."""
-        if not self._ble_manager.available:
-            return False
+        """Send the masked ptReal colour, colour-temperature and brightness frames for one zone.
+
+        One message per frame, over LAN when healthy, else AWS IoT. The
+        LAN send records its transport itself; an AWS IoT send is recorded
+        here, as before LAN could carry it.
+        """
         frames: list[list[int]] = []
         if rgb is not None:
             frames.append(build_segment_color_ptreal(rgb, mask))
@@ -6235,42 +6239,45 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if brightness is not None:
             frames.append(build_segment_brightness_ptreal(brightness, mask))
         for data in frames:
-            packet = build_packet(data)
-            sent = await self._ble_manager.async_send_ble_packet(
-                device.device_id, device.sku, encode_packet_base64(packet)
-            )
-            if not sent:
+            transport = await self._async_send_ptreal(device.device_id, bytes(data))
+            if transport is None:
                 return False
-            self._record_transport_send(device.device_id, "mqtt")
+            if transport == "mqtt":
+                self._record_transport_send(device.device_id, "mqtt")
         return True
 
     async def _try_ptreal_light_zone(self, device_id: str, device: GoveeDevice, command: ToggleCommand) -> bool:
         """Switch a main light or ring with the SKU's ptReal zone frame (``PTREAL_LIGHT_ZONE_SKUS``).
 
-        The SKUs in ``PTREAL_LIGHT_ZONE_SKUS`` accept ``mainLightToggle`` /
-        ``backgroundLightToggle`` over REST with HTTP 200 and then ignore
-        them (issue #223). Returns False, leaving REST to carry the command, when the SKU
-        or toggle is not affected or the passthrough is down or fails.
+        The H1252 accepts ``mainLightToggle`` / ``backgroundLightToggle`` over
+        REST with HTTP 200 and then ignores them (issue #223). The frame goes
+        over LAN when healthy, else AWS IoT. The H1252 does not push the
+        change, so one status query follows (``LIGHT_ZONE_CONFIRM_DELAY``).
+        Returns False, leaving REST to carry the command, when the SKU or
+        toggle is not affected or the frame cannot be sent.
         """
         zone = _PTREAL_LIGHT_ZONES.get(command.toggle_instance)
         opcode = PTREAL_LIGHT_ZONE_SKUS.get(device.sku.upper())
-        if zone is None or opcode is None or not self._ble_manager.available:
+        if zone is None or opcode is None:
             return False
-        packet = build_packet(build_light_zone_ptreal(zone, command.enabled, opcode))
-        ok = await self._ble_manager.async_send_ble_packet(device_id, device.sku, encode_packet_base64(packet))
+        transport = await self._async_send_ptreal(
+            device_id, bytes(build_light_zone_ptreal(zone, command.enabled, opcode))
+        )
         self._record_local_command(
             device_id,
             device.sku,
-            "mqtt",
+            transport or "mqtt",
             command,
-            delivered=ok,
+            delivered=transport is not None,
             detail=f"ptReal 33 {opcode:02x} {zone:02x} {int(command.enabled):02x}",
         )
-        if not ok:
+        if transport is None:
             return False
-        self._record_transport_send(device_id, "mqtt")
+        if transport == "mqtt":
+            self._record_transport_send(device_id, "mqtt")
         self._apply_optimistic_update(device_id, command)
         self.async_set_updated_data(self._states)
+        self.status_burst.query_once(device_id, LIGHT_ZONE_CONFIRM_DELAY)
         return True
 
     async def _try_mqtt_music_mode(self, device_id: str, device: GoveeDevice, command: MusicModeCommand) -> bool:

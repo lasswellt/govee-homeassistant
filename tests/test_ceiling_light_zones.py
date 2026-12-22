@@ -26,6 +26,7 @@ from custom_components.govee.api.ble_packet import (
     encode_packet_base64,
 )
 from custom_components.govee.const import (
+    LIGHT_ZONE_CONFIRM_DELAY,
     PTREAL_LIGHT_ZONE_SKUS,
     PTREAL_MAIN_PANEL_BIT,
     PTREAL_RING_MASKS,
@@ -208,8 +209,9 @@ class TestControl:
             (INSTANCE_BACKGROUND_LIGHT_TOGGLE, False, LIGHT_ZONE_RING),
         ],
     )
-    async def test_h1252_toggle_goes_out_as_zone_frame(self, instance, enabled, zone):
+    async def test_h1252_toggle_goes_out_as_zone_frame_and_is_confirmed(self, instance, enabled, zone):
         coordinator = _control_coordinator("H1252")
+        coordinator.status_burst = MagicMock()
         command = ToggleCommand(toggle_instance=instance, enabled=enabled)
 
         assert await coordinator.async_control_device(DEV, command) is True
@@ -218,6 +220,23 @@ class TestControl:
         coordinator._ble_manager.async_send_ble_packet.assert_awaited_once_with(DEV, "H1252", expected)
         coordinator._api_client.control_device.assert_not_awaited()
         assert coordinator._states[DEV].toggles[instance] is enabled
+        coordinator.status_burst.query_once.assert_called_once_with(DEV, LIGHT_ZONE_CONFIRM_DELAY)
+        assert coordinator.get_transport_health(DEV, "mqtt").last_send_ts is not None
+
+    @pytest.mark.asyncio
+    async def test_a_lan_send_is_recorded_as_lan(self):
+        coordinator = _control_coordinator("H1252")
+        coordinator.status_burst = MagicMock()
+        coordinator._async_send_ptreal = AsyncMock(return_value="lan")
+        coordinator._api_client.record_local_command = MagicMock()
+        command = ToggleCommand(toggle_instance=INSTANCE_MAIN_LIGHT_TOGGLE, enabled=True)
+
+        assert await coordinator.async_control_device(DEV, command) is True
+
+        args = coordinator._api_client.record_local_command.call_args
+        assert args.args[2] == "lan"
+        assert args.kwargs == {"delivered": True, "detail": "ptReal 33 30 00 01"}
+        coordinator._ble_manager.async_send_ble_packet.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_passthrough_down_falls_back_to_rest(self):
