@@ -567,6 +567,8 @@ Account (BFF) list: yes — `deviceSettings` carries `address`, `bleName`, `devi
 
 Developer API type `devices.types.light`; seen in #131, #150, #158, #203, #281.
 
+Direct BLE (field-tested on hardware with state read-back): plaintext frames, sends a constant advertisement from the address one above the MAC in its cloud ID, brightness 0–100, and takes colour only in mode `0x0D` (`0x02` is rejected).
+
 Capabilities:
 
 - `color_setting/colorRgb` — range 0–16777215

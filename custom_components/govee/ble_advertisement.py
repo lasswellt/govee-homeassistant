@@ -34,7 +34,7 @@ except ImportError:  # pragma: no cover — HA installs without Bluetooth
 
 from homeassistant.core import HomeAssistant, callback
 
-from .const import BLE_COLOR_VIDEO_ONLY_SKUS, GOVEE_BLE_MANUFACTURER_IDS
+from .const import BLE_ADDRESS_PLUS_ONE_SKUS, BLE_COLOR_VIDEO_ONLY_SKUS, GOVEE_BLE_MANUFACTURER_IDS
 
 if TYPE_CHECKING:
     from .coordinator import GoveeCoordinator
@@ -110,15 +110,19 @@ def sku_from_ble_name(name: str | None) -> str | None:
     return None
 
 
-def ble_address_from_device_id(device_id: str) -> str | None:
+def ble_address_from_device_id(device_id: str, sku: str) -> str | None:
     """Derive the BLE MAC from a cloud device ID.
 
     Cloud IDs carry the BLE MAC with two extra leading octets, e.g.
-    ``11:66:C0:EB:32:C1:19:FC`` for MAC ``C0:EB:32:C1:19:FC``.
+    ``11:66:C0:EB:32:C1:19:FC`` for MAC ``C0:EB:32:C1:19:FC``. SKUs in
+    ``BLE_ADDRESS_PLUS_ONE_SKUS`` advertise from the address after that one.
     """
     parts = device_id.split(":")
     if len(parts) < 6:
         return None
+    if sku in BLE_ADDRESS_PLUS_ONE_SKUS:
+        address = int("".join(parts[-6:]), 16) + 1
+        return address.to_bytes(6, "big").hex(":").upper()
     return ":".join(parts[-6:]).upper()
 
 
@@ -213,7 +217,7 @@ class BleAdvertisementHandler:
                 continue
             if not self._supports_commands(device.sku):
                 continue
-            address = ble_address_from_device_id(device_id)
+            address = ble_address_from_device_id(device_id, device.sku)
             if address is None:
                 continue
             try:
@@ -239,7 +243,7 @@ class BleAdvertisementHandler:
           1. Extract SKU from the advertising name.
           2. Find cloud devices with that SKU (ignoring group devices).
           3. If exactly one match → correlate, but only when the advert's
-             address equals the MAC carried in the cloud ID (see
+             address equals the one derived from the cloud ID (see
              ``ble_address_from_device_id``). A neighbour's light of the same
              model must never be enrolled in place of the owner's. The bare
              SKU match is kept only for IDs that carry no MAC.
@@ -261,7 +265,7 @@ class BleAdvertisementHandler:
         matched_id: str | None = None
         if len(candidates) == 1:
             only_id = candidates[0][0]
-            expected_mac = ble_address_from_device_id(only_id)
+            expected_mac = ble_address_from_device_id(only_id, ble_sku)
             if expected_mac is None or expected_mac == ble_mac:
                 matched_id = only_id
             elif only_id not in self._mac_mismatch_logged:
@@ -274,7 +278,7 @@ class BleAdvertisementHandler:
                 )
         elif len(candidates) > 1:
             for did, _dev in candidates:
-                if ble_address_from_device_id(did) == ble_mac:
+                if ble_address_from_device_id(did, ble_sku) == ble_mac:
                     matched_id = did
                     break
 

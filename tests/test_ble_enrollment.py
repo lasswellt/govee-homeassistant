@@ -13,6 +13,7 @@ Bluetooth symbols. The helper below injects them.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -21,6 +22,7 @@ from custom_components.govee.ble_advertisement import (
     BleAdvertisementHandler,
     ble_address_from_device_id,
 )
+from custom_components.govee.api.ble import BLE_COMMAND_SUPPORTED_MODELS
 from custom_components.govee.const import CONF_ENABLE_H6104_BLE
 
 _MODULE = "custom_components.govee.ble_advertisement"
@@ -30,16 +32,22 @@ class TestBleAddressFromDeviceId:
     """Cloud device IDs carry the BLE MAC with two extra leading octets."""
 
     def test_strips_the_two_leading_octets(self):
-        assert ble_address_from_device_id("11:66:C0:EB:32:C1:19:FC") == "C0:EB:32:C1:19:FC"
+        assert ble_address_from_device_id("11:66:C0:EB:32:C1:19:FC", "H1270") == "C0:EB:32:C1:19:FC"
 
     def test_uppercases_the_address(self):
-        assert ble_address_from_device_id("11:66:c0:eb:32:c1:19:fc") == "C0:EB:32:C1:19:FC"
+        assert ble_address_from_device_id("11:66:c0:eb:32:c1:19:fc", "H1270") == "C0:EB:32:C1:19:FC"
 
     def test_plain_mac_is_returned_unchanged(self):
-        assert ble_address_from_device_id("C0:EB:32:C1:19:FC") == "C0:EB:32:C1:19:FC"
+        assert ble_address_from_device_id("C0:EB:32:C1:19:FC", "H1270") == "C0:EB:32:C1:19:FC"
 
     def test_too_short_returns_none(self):
-        assert ble_address_from_device_id("C0:EB:32") is None
+        assert ble_address_from_device_id("C0:EB:32", "H1270") is None
+
+    def test_h6008_advertises_one_above_the_cloud_mac(self):
+        assert ble_address_from_device_id("11:66:C0:EB:32:C1:19:0C", "H6008") == "C0:EB:32:C1:19:0D"
+
+    def test_h6008_increment_carries_into_the_next_octet(self):
+        assert ble_address_from_device_id("11:66:c0:eb:32:c1:19:ff", "H6008") == "C0:EB:32:C1:1A:00"
 
 
 def _coordinator(sku: str = "H1270", device_id: str = "11:66:C0:EB:32:C1:19:FC"):
@@ -196,3 +204,69 @@ class TestH6104OptIn:
             handler.enroll_from_cache()
         bt.async_last_service_info.assert_not_called()
         handle.assert_not_called()
+
+
+class TestH6008:
+    """H6008 advertises one above its cloud MAC and needs the 0x0D colour mode."""
+
+    _FIRST = "11:66:C0:EB:32:C1:19:0C"
+    _SECOND = "22:77:C0:EB:32:C1:25:10"
+
+    def _advertise(self, address: str, device_ids: list[str]):
+        coord = _coordinator(sku="H6008", device_id=device_ids[0])
+        for device_id in device_ids[1:]:
+            coord._devices[device_id] = coord._devices[device_ids[0]]
+        coord._states = {}
+        info = MagicMock()
+        info.name = "ihoment_H6008_190D"
+        info.address = address
+        bt = MagicMock()
+        bt.async_scanner_count.return_value = 1
+        with (
+            patch(f"{_MODULE}.bt_component", bt, create=True),
+            patch(f"{_MODULE}.BLE_COMMAND_SUPPORTED_MODELS", BLE_COMMAND_SUPPORTED_MODELS, create=True),
+            patch(f"{_MODULE}.SEGMENTED_MODELS", frozenset(), create=True),
+            patch(f"{_MODULE}.GoveeBLEDevice", create=True) as client,
+        ):
+            BleAdvertisementHandler(coord).handle_advertisement(info)
+        return coord, client, info
+
+    def test_enrolls_a_single_bulb(self):
+        coord, client, info = self._advertise("C0:EB:32:C1:19:0D", [self._FIRST])
+        client.assert_called_once_with(info.device, segmented=False, legacy_uart=False, sku="H6008")
+        assert list(coord._ble_devices) == [self._FIRST]
+
+    def test_picks_the_right_bulb_of_two(self):
+        coord, _client, _info = self._advertise("C0:EB:32:C1:25:11", [self._FIRST, self._SECOND])
+        assert list(coord._ble_devices) == [self._SECOND]
+
+    @pytest.mark.parametrize("address", ["C0:EB:32:C1:19:0C", "C0:EB:32:C1:19:0E"])
+    def test_ignores_any_other_address(self, address):
+        coord, client, _info = self._advertise(address, [self._FIRST])
+        client.assert_not_called()
+        assert coord._ble_devices == {}
+
+    def test_cache_sweep_looks_up_the_advertised_address(self):
+        handler = BleAdvertisementHandler(_coordinator(sku="H6008", device_id=self._FIRST))
+        with (
+            _bluetooth(handler, found=MagicMock()) as (bt, _handle),
+            patch(f"{_MODULE}.BLE_COMMAND_SUPPORTED_MODELS", BLE_COMMAND_SUPPORTED_MODELS, create=True),
+        ):
+            handler.enroll_from_cache()
+        assert bt.async_last_service_info.call_args[0][1] == "C0:EB:32:C1:19:0D"
+
+    def test_stays_available_while_the_scanners_still_hear_it(self):
+        """Its advert never changes, so HA stops calling back while it is in range."""
+        from tests.test_cov_coordinator_control import DEV, _add, _coordinator, _device
+
+        coord = _coordinator()
+        _add(coord, _device(sku="H6008"))
+        coord._ble_devices[DEV] = MagicMock(address="C0:EB:32:C1:19:0D", supports_readback=False, is_connected=False)
+        coord._record_transport_success(DEV, "ble")
+        health = coord._transport._health[DEV]["ble"]
+        health.last_success_ts = datetime.now(timezone.utc) - timedelta(hours=2)
+        for present in (True, False):
+            with patch("custom_components.govee.coordinator._ble_address_present", return_value=present):
+                coord._refresh_ble_staleness()
+                assert health.is_available is present
+                assert coord._ble_write_eligible(DEV) is present
