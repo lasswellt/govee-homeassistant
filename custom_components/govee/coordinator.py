@@ -57,11 +57,16 @@ from homeassistant.helpers.event import async_call_later
 # BLE direct support — conditionally imported to avoid hard Bluetooth dependency
 try:
     from .api.ble import GoveeBLEDevice  # noqa: F401  (used in __init__)
+    from .api.ble import KeepConnectedCooldownError
 
     HAS_BLUETOOTH = True
 except ImportError:  # pragma: no cover — HA installs without Bluetooth
     HAS_BLUETOOTH = False
     GoveeBLEDevice = None  # type: ignore[assignment,misc]
+
+    class KeepConnectedCooldownError(Exception):  # type: ignore[no-redef]
+        """Placeholder; never raised without Bluetooth."""
+
 
 from .ble_advertisement import BleAdvertisementHandler
 from .ble_advertisement import ble_address_from_device_id as _ble_address_from_device_id
@@ -7575,6 +7580,26 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         delay = min(300.0 * 2 ** (failures - 1), 3600.0)
         self._ble_connect_backoff_until[device_id] = time.monotonic() + delay
         _LOGGER.debug("BLE backed off for %s for %.0f s after %d consecutive failures", device_id, delay, failures)
+
+    async def async_ble_keep_connected(self, device_id: str, duration: float = 120) -> str:
+        """Open or keep the direct BLE link to ``device_id`` for ``duration`` seconds without sending a command.
+
+        Returns ``"ok"``, ``"no_ble"`` (no BLE transport), ``"cooldown"`` (the
+        previous hold hit its cap recently) or ``"failed"`` (connect failed).
+        Nothing is written to the device either way.
+        """
+        ble_device = self._ble_devices.get(device_id)
+        if ble_device is None:
+            return "no_ble"
+        try:
+            await ble_device.async_keep_connected(duration)
+        except KeepConnectedCooldownError:
+            return "cooldown"
+        except Exception as err:
+            _LOGGER.debug("BLE keep-connected failed for %s", device_id, exc_info=True)
+            self._record_transport_failure(device_id, "ble", str(err))
+            return "failed"
+        return "ok"
 
     async def _try_ble_command(self, device_id: str, command: DeviceCommand) -> bool:
         """Attempt to send a command via BLE. Returns True on success.

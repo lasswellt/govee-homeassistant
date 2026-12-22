@@ -64,3 +64,19 @@ request_status:
           min: 3
           max: 60
           unit_of_measurement: s
+
+ble_keep_connected:
+  fields:
+    device_id:
+      required: true
+      example: "AA:BB:CC:DD:EE:FF:00:11"
+      selector:
+        device:
+          integration: govee
+    duration:
+      default: 120
+      selector:
+        number:
+          min: 1
+          max: 300
+          unit_of_measurement: s
