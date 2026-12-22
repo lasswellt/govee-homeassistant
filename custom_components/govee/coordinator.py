@@ -5083,10 +5083,14 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             and not self._status_queries_refused
         )
 
+    def status_query_wait(self, device_id: str) -> float:
+        """Seconds until the device may get its next status query (REQUEST_STATUS_MIN_INTERVAL), 0 if now."""
+        last = self._status_request_last.get(device_id)
+        return 0.0 if last is None else max(0.0, REQUEST_STATUS_MIN_INTERVAL - (time.monotonic() - last))
+
     def status_query_throttled(self, device_id: str) -> bool:
         """Whether the device had a status query less than REQUEST_STATUS_MIN_INTERVAL ago."""
-        last = self._status_request_last.get(device_id)
-        return last is not None and time.monotonic() - last < REQUEST_STATUS_MIN_INTERVAL
+        return self.status_query_wait(device_id) > 0
 
     async def async_request_status(self, device_id: str, *, user: bool = False) -> bool:
         """Ask a device to push its status over AWS IoT, if that may go out now.
