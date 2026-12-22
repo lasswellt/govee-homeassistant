@@ -756,9 +756,89 @@ class TestKeepConnected:
     async def test_short_holds_do_not_start_a_cooldown(self):
         device, client = self._device()
         await self._call(device, client, at=1000.0, duration=60)
+        device._end_hold()  # the link was released in between
         ensure, _ = await self._call(device, client, at=1200.0, duration=60)
         ensure.assert_awaited_once()
         assert device._hold_started == 1200.0
+        assert device._hold_cooldown_until == 0.0
+
+    @pytest.mark.asyncio
+    async def test_repeated_short_holds_on_one_link_share_the_cap(self):
+        """60 s holds every 61 s on a link that never drops must not chain past the cap."""
+        device, client = self._device()
+        link_up_until = 0.0
+        refused_at = None
+        for n in range(60):
+            at = 1000.0 + 61.0 * n
+            try:
+                _, delay = await self._call(device, client, at=at, duration=60)
+            except KeepConnectedCooldownError:
+                refused_at = at
+                break
+            link_up_until = at + delay
+        assert refused_at is not None
+        assert refused_at <= 1000.0 + KEEP_CONNECTED_MAX_HOLD + 61.0
+        # The last accepted call armed the normal idle disconnect at most.
+        assert link_up_until <= 1000.0 + KEEP_CONNECTED_MAX_HOLD + DISCONNECT_DELAY
+        assert device._hold_cooldown_until == 1000.0 + KEEP_CONNECTED_MAX_HOLD + KEEP_CONNECTED_COOLDOWN
+
+    @pytest.mark.asyncio
+    async def test_a_call_after_the_cap_is_refused_even_if_the_last_hold_ended_early(self):
+        device, client = self._device()
+        await self._call(device, client, at=1000.0, duration=200)
+        with pytest.raises(KeepConnectedCooldownError) as exc:
+            await self._call(device, client, at=1310.0, duration=60)
+        assert exc.value.retry_after == pytest.approx(1600.0 - 1310.0)
+        # Still refused after the link is released, until the cooldown ends.
+        device._end_hold()
+        with pytest.raises(KeepConnectedCooldownError):
+            await self._call(device, client, at=1500.0, duration=60)
+        ensure, _ = await self._call(device, client, at=1600.0, duration=60)
+        ensure.assert_awaited_once()
+        assert device._hold_started == 1600.0
+
+    @pytest.mark.asyncio
+    async def test_a_new_hold_may_start_after_the_cooldown_on_a_link_kept_up_by_commands(self):
+        device, client = self._device()
+        await self._call(device, client, at=1000.0, duration=300)
+        ensure, _ = await self._call(device, client, at=1600.0, duration=60)
+        ensure.assert_awaited_once()
+        assert device._hold_started == 1600.0
+
+    @pytest.mark.asyncio
+    async def test_releasing_the_link_ends_the_hold(self):
+        device, client = self._device()
+        await self._call(device, client, at=1000.0, duration=60)
+        device._client = client
+        device._on_disconnected(client)
+        assert device._hold_started is None
+        assert device._hold_until == 0.0
+        await self._call(device, client, at=1100.0, duration=60)
+        device._client = client
+        client.disconnect = AsyncMock()
+        await device._disconnect_client()
+        assert device._hold_started is None
+        await self._call(device, client, at=1200.0, duration=60)
+        device._client = client
+        device._on_idle_timeout()
+        await device._idle_disconnect_task
+        assert device._hold_started is None
+        await device.stop()
+
+    @pytest.mark.asyncio
+    async def test_failed_connect_records_no_hold_and_no_cooldown(self):
+        device, _ = self._device()
+        loop = asyncio.get_running_loop()
+        with (
+            patch.object(device, "_ensure_connected", AsyncMock(side_effect=BleakError("no slot"))),
+            patch.object(loop, "time", return_value=1000.0),
+            patch.object(loop, "call_later") as later,
+        ):
+            with pytest.raises(BleakError):
+                await device.async_keep_connected(KEEP_CONNECTED_MAX_HOLD)
+        assert device._hold_started is None
+        assert device._hold_cooldown_until == 0.0
+        assert later.call_args.args[0] == DISCONNECT_DELAY
 
     @pytest.mark.asyncio
     async def test_write_after_the_hold_uses_the_idle_delay(self):

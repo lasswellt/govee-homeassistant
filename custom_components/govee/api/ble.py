@@ -318,6 +318,8 @@ class GoveeBLEDevice:
         # Idle disconnect: armed after every write, cancelled by the next one.
         self._disconnect_timer: asyncio.TimerHandle | None = None
         # Keep-connected hold (monotonic seconds); see KEEP_CONNECTED_MAX_HOLD.
+        # ``_hold_started`` belongs to the connection: it is cleared only when
+        # the link is released, so a run of short holds on one link shares a cap.
         self._hold_started: float | None = None
         self._hold_until: float = 0.0
         self._hold_cooldown_until: float = 0.0
@@ -510,6 +512,7 @@ class GoveeBLEDevice:
         if isinstance(self._session, GoveeBLEV1Session):
             self._session.on_disconnected()
         self._client = None
+        self._end_hold()
         # Frame counters restart at 1 on the next connection, so reusing this
         # session would encrypt with nonces the device has already seen.
         self._session = None
@@ -525,6 +528,7 @@ class GoveeBLEDevice:
         finally:
             self._client = None
             self._session = None
+            self._end_hold()
 
     async def _ensure_connected(self) -> BleakClient:
         """Open or return the cached ``BleakClient`` for this device.
@@ -642,14 +646,27 @@ class GoveeBLEDevice:
         timed command. Bounded on purpose: calls while a hold is running extend
         it, but never past ``KEEP_CONNECTED_MAX_HOLD`` seconds after the hold
         began; a hold that reaches that cap starts a ``KEEP_CONNECTED_COOLDOWN``
-        during which new holds raise ``KeepConnectedCooldownError``. Once the
+        during which new holds raise ``KeepConnectedCooldownError``. The cap
+        belongs to the connection: a new hold starts only after the link has
+        been released, so short holds repeated on one link share it. Once the
         hold ends the normal idle disconnect applies.
         """
         loop = asyncio.get_running_loop()
         now = loop.time()
         duration = max(0.0, min(float(duration), float(KEEP_CONNECTED_MAX_HOLD)))
         async with self._lock:
-            if self._hold_started is None or now >= self._hold_until:
+            cooldown_before = self._hold_cooldown_until
+            if self._hold_started is not None and now >= self._hold_started + KEEP_CONNECTED_MAX_HOLD:
+                # This connection has used its hold allowance, even if the last
+                # hold ended early: the cap counts from the first hold on the link.
+                self._hold_cooldown_until = max(
+                    self._hold_cooldown_until,
+                    self._hold_started + KEEP_CONNECTED_MAX_HOLD + KEEP_CONNECTED_COOLDOWN,
+                )
+                if now < self._hold_cooldown_until:
+                    raise KeepConnectedCooldownError(self._hold_cooldown_until - now)
+                self._hold_started = None
+            if self._hold_started is None:
                 if now < self._hold_cooldown_until:
                     raise KeepConnectedCooldownError(self._hold_cooldown_until - now)
                 self._hold_started = now
@@ -661,8 +678,19 @@ class GoveeBLEDevice:
             self._idle_disconnected = False
             try:
                 await self._ensure_connected()
+            except BaseException:
+                # No link is up (a connected client is returned as is), so this
+                # call holds nothing and must not start a cooldown.
+                self._hold_cooldown_until = cooldown_before
+                self._end_hold()
+                raise
             finally:
                 self._reset_disconnect_timer()
+
+    def _end_hold(self) -> None:
+        """Forget the keep-connected hold once the link is released (the cooldown stays)."""
+        self._hold_started = None
+        self._hold_until = 0.0
 
     def _cancel_disconnect_timer(self) -> None:
         """Cancel a pending idle disconnect, if one is armed."""
@@ -689,6 +717,7 @@ class GoveeBLEDevice:
                 # A write ran while this task waited for the lock; keep the link.
                 return
             client, self._client, self._session = self._client, None, None
+            self._end_hold()
             if client is None or not client.is_connected:
                 return
             self._idle_disconnected = True
