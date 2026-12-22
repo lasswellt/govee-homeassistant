@@ -2334,10 +2334,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         except ValueError as err:
             _LOGGER.warning("Ignoring Bluetooth-only devices option: %s", err)
             return
-        cloud_macs = {_ble_address_from_device_id(did) for did in self._devices}
+        cloud_macs = {_ble_address_from_device_id(did, device.sku) for did, device in self._devices.items()}
         sku = BLE_ONLY_SKU
         for device_id in device_ids:
-            mac = _ble_address_from_device_id(device_id)
+            mac = _ble_address_from_device_id(device_id, sku)
             if mac in cloud_macs:
                 _LOGGER.debug("Bluetooth-only device %s is listed by the cloud; using the cloud device", device_id)
                 continue

@@ -60,7 +60,7 @@ from bleak_retry_connector import (  # type: ignore[attr-defined]
     establish_connection,
 )
 
-from ..const import BLE_COLOR_VIDEO_ONLY_SKUS
+from ..const import BLE_COLOR_VIDEO_ONLY_SKUS, BLE_LEGACY_COLOR_SKUS
 
 from .ble_crypto import (
     GoveeBLESession,
@@ -114,6 +114,9 @@ BLE_COMMAND_SUPPORTED_MODELS: frozenset[str] = frozenset(
         # "advertises BLE but ignores writes" before ble_crypto existed.
         # Field-tested on hardware: power, brightness and colour all confirmed.
         "H1270",
+        # Plaintext. Field-tested on hardware with state read-back: power,
+        # brightness (0-100) and colour (mode 0x0D only) all confirmed.
+        "H6008",
     }
 )
 
@@ -142,16 +145,16 @@ class LedPacketCmd(IntEnum):
 class LedColorMode(IntEnum):
     """Color-encoding mode byte for the COLOR command (Beshelmek, light.py:44-53).
 
-    Notable omission from PR #52: ``LEGACY = 0x0D`` is absent here because no
-    primary source (Beshelmek, Govee community captures, wez/govee2mqtt)
-    references it. PR #52's speculative addition of a ``LEGACY`` duplicate
-    frame has been dropped — if a specific old SKU turns out to need it, add
-    it back with an attached device capture as evidence.
+    ``LEGACY`` is not in the Beshelmek reference. It is used only for
+    ``BLE_LEGACY_COLOR_SKUS``, on the evidence of an H6008 capture:
+    ``33 05 02 ff 00 00`` is answered ``33 05 01`` and changes nothing, while
+    ``33 05 0d 00 ff 00`` is answered ``33 05 00`` and reads back as sent.
     """
 
     SINGLE = 0x02  # Beshelmek calls this "MANUAL"
     SCENES = 0x05
     MICROPHONE = 0x06
+    LEGACY = 0x0D
     SEGMENTS = 0x15
 
 
@@ -206,6 +209,11 @@ def _build_brightness_frame(brightness: int) -> bytes:
 def _build_rgb_single_frame(r: int, g: int, b: int) -> bytes:
     """Build an RGB color command frame for non-segmented devices."""
     return _build_frame(LedPacketCmd.COLOR, [LedColorMode.SINGLE, r, g, b])
+
+
+def _build_rgb_legacy_frame(r: int, g: int, b: int) -> bytes:
+    """Build an RGB color command frame for ``BLE_LEGACY_COLOR_SKUS``."""
+    return _build_frame(LedPacketCmd.COLOR, [LedColorMode.LEGACY, r, g, b])
 
 
 def _build_rgb_segmented_frame(r: int, g: int, b: int, *, mask: tuple[int, int] = (0xFF, 0x7F)) -> bytes:
@@ -276,7 +284,8 @@ class GoveeBLEDevice:
             segmented: True if the device uses the segmented color encoding
                 (H6053, H6072, H6102, H6199-class RGBIC strips).
             legacy_uart: Use H6104's plaintext FFE1 write/notify endpoint.
-            sku: Verified model used to select H6604's v1 encrypted transport.
+            sku: Verified model used to select H6604's v1 encrypted transport
+                and the H6008's color mode.
         """
         self._ble_device = ble_device
         self._refresh_ble_device = refresh_ble_device
@@ -721,10 +730,9 @@ class GoveeBLEDevice:
     async def set_rgb(self, red: int, green: int, blue: int) -> None:
         """Set RGB color.
 
-        Picks the segmented or single-zone encoding based on
-        ``self._segmented``, which is set at setup time from the user's
-        "segmented mode" config flow choice (defaulted per-SKU from the
-        Beshelmek whitelist).
+        Picks the segmented, legacy or single-zone encoding based on
+        ``self._segmented`` and ``self._sku``, which are set when the device
+        is enrolled.
         """
         r, g, b = (max(0, min(255, int(v))) for v in (red, green, blue))
         if self._sku == "H6604":
@@ -732,6 +740,8 @@ class GoveeBLEDevice:
             frame = _build_rgb_segmented_frame(r, g, b, mask=(0xFF, 0x3F))
         elif self._segmented:
             frame = _build_rgb_segmented_frame(r, g, b)
+        elif self._sku in BLE_LEGACY_COLOR_SKUS:
+            frame = _build_rgb_legacy_frame(r, g, b)
         else:
             frame = _build_rgb_single_frame(r, g, b)
         await self._write(frame)

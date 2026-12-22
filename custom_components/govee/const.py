@@ -161,6 +161,15 @@ LAN_PTREAL_EXCLUDED_SKUS: Final = frozenset({"H60A6"})
 # report back onto the device range (issue #307).
 BRIGHTNESS_REPORT_SCALE_SKUS: Final[dict[str, tuple[int, int]]] = {"H6054": (20, 254)}
 
+# SKUs that advertise over BLE from the address one above the MAC in their
+# cloud ID: an H6008 with cloud ID ...:81:0C advertises as ...:81:0D. Confirmed
+# on two H6008 bulbs.
+BLE_ADDRESS_PLUS_ONE_SKUS: Final = frozenset({"H6008"})
+
+# SKUs that take a BLE colour only in mode 0x0D. The H6008 answers the usual
+# single-zone frame (mode 0x02) with an error and keeps its colour.
+BLE_LEGACY_COLOR_SKUS: Final = frozenset({"H6008"})
+
 FAHRENHEIT_REPORTING_SKUS: Final = frozenset(
     {
         "H5179",
@@ -466,7 +475,7 @@ BLE_COLOR_VIDEO_ONLY_SKUS: Final = frozenset({"H6604"})
 # SKUs whose BLE advertisement never changes. Home Assistant only calls back when
 # advertisement data changes, so for these, scanner presence (not callback age)
 # decides whether BLE is still reachable.
-BLE_STATIC_ADVERT_SKUS: Final = frozenset({"H6604"})
+BLE_STATIC_ADVERT_SKUS: Final = frozenset({"H6008", "H6604"})
 DEFAULT_WATER_DETECTOR_POLL_INTERVAL: Final = 120  # seconds (2 minutes)
 # Probe thermometers are pull devices, so this interval is the entire
 # update rate while cooking. 30 s keeps a roast legible without hammering
