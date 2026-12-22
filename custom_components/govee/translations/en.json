@@ -409,6 +409,9 @@
       "govee_right_light": {
         "name": "Right light"
       },
+      "govee_sound": {
+        "name": "Sound"
+      },
       "govee_left_side": {
         "name": "Left side"
       },
@@ -855,6 +858,9 @@
     },
     "command_failed": {
       "message": "Govee did not accept the command for {device}. Check the device's connectivity and the API rate limit, then try again."
+    },
+    "no_sound_to_start": {
+      "message": "No sound is known for {device}. Start a scene that has a sound first."
     },
     "one_click_failed": {
       "message": "Govee did not accept the Tap-to-Run {name}"

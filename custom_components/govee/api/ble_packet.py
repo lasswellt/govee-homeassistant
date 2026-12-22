@@ -501,6 +501,29 @@ def build_sound_volume_ptreal(volume: int) -> list[int]:
     return [MUSIC_PACKET_PREFIX, 0x32, max(SOUND_VOLUME_MIN, min(SOUND_VOLUME_MAX, int(volume)))]
 
 
+def build_sound_play_ptreal(sound_id: int | None) -> list[int]:
+    """Build the H6093 sound start / stop frame data.
+
+    ``33 31 01 <sound id>`` starts that built-in sound and ``33 31 00`` stops
+    it; the light keeps running either way. Verified on an H6093 over AWS IoT
+    ptReal (#378). A start without a sound id does nothing on the device.
+
+    Args:
+        sound_id: Sound to start (1-255), or None to stop.
+
+    Returns:
+        Packet data bytes (before ``build_packet`` padding/checksum).
+
+    Raises:
+        ValueError: The sound id is out of range.
+    """
+    if sound_id is None:
+        return [MUSIC_PACKET_PREFIX, 0x31, 0x00]
+    if not 1 <= sound_id <= 0xFF:
+        raise ValueError(f"invalid sound id {sound_id}")
+    return [MUSIC_PACKET_PREFIX, 0x31, 0x01, sound_id]
+
+
 def build_dreamview_packet(sku: str | None = None, sync_mode: str | None = None) -> bytes:
     """Build the DreamView (video/camera sync) activation packet.
 

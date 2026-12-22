@@ -1479,6 +1479,8 @@ Community notes describe `AA 01 00 … 00 AB` sent every 2 seconds as a keep-ali
 | Gradient | `0x14` | Gradient toggle |
 | Scene | `0x21` | Scene activation |
 | Light zone | `0x30` | `33 30 <zone> <on>`: zone 0 = main panel, 1 = ring; reported as `aa 30 <main> <ring>` (H1252, #223; H60A6; `build_light_zone_ptreal` in `api/ble_packet.py`) |
+| Sound on/off | `0x31` | `33 31 01 <sound id>` starts a built-in sound, `33 31 00` stops it; a start without an id does nothing. Reported in `aa 34`: byte 4 bit 7 = playing, byte 5 = sound id while playing. A scene's own sound id is byte 5 of `aa 05 04 <code LE> <sound id>`, 0 for none (H6093, #378; `build_sound_play_ptreal`) |
+| Sound volume | `0x32` | `33 32 <1-100>`; reported in byte 6 of `aa 34`, valid only while playing (H6093, #366; `build_sound_volume_ptreal`) |
 | Nightlight | `0x36` | Nightlight mode toggle (confirmed) |
 
 **Color/Mode sub-commands (byte 3 of 0x33 0x05 packets):**

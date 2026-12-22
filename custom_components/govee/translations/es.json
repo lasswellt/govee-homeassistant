@@ -321,6 +321,9 @@
       "govee_right_light": {
         "name": "Luz derecha"
       },
+      "govee_sound": {
+        "name": "Sonido"
+      },
       "govee_left_side": {
         "name": "Lado izquierdo"
       },

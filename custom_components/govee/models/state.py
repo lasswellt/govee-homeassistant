@@ -73,8 +73,13 @@ MODE_REPORT_PLAIN_COLOUR = frozenset({0x02, 0x15})
 
 def _mode_report(frames: Iterable[bytes]) -> bytes | None:
     """The first ``aa 05`` mode report among ``op.command`` frames: 20 bytes with a valid XOR checksum."""
+    return _checked_frame(frames, 0x05)
+
+
+def _checked_frame(frames: Iterable[bytes], command: int) -> bytes | None:
+    """The first ``aa <command>`` status frame of 20 bytes with a valid XOR checksum."""
     for raw in frames:
-        if len(raw) != 20 or raw[0] != 0xAA or raw[1] != 0x05:
+        if len(raw) != 20 or raw[0] != 0xAA or raw[1] != command:
             continue
         checksum = 0
         for byte in raw[:19]:
@@ -450,6 +455,10 @@ class GoveeDeviceState:
     # API has no field for it: set only from the ``aa 34`` push frame
     # (:meth:`update_sound_volume_from_frames`) or an optimistic write.
     sound_volume: int | None = None
+    # Whether that projector's sound is playing, and the sound to start again
+    # (#378): 0 when the running scene has none, None when unknown.
+    sound_playing: bool | None = None
+    sound_id: int | None = None
 
     # Last activated scene (for restoring after music mode off)
     last_scene_id: str | None = None
@@ -800,6 +809,36 @@ class GoveeDeviceState:
             self.sound_volume = raw[6]
             return True
         return False
+
+    def update_sound_from_frames(self, frames: Iterable[bytes]) -> bool:
+        """Apply whether the sound plays, and which one, from a status push (H6093, #378).
+
+        - ``aa 34``: byte 4 bit 7 is set while the sound plays, and byte 5 is
+          then the sound's id (0 once stopped).
+        - ``aa 05 04 <code, 2 bytes> <sound id>``: the running scene's own
+          sound, reported while stopped too; 0 for a scene without one.
+
+        The scene's sound wins, since it is the one to start again. Without a
+        scene report, or for a scene with no sound, the playing sound is kept.
+        Any other mode ends the scene, so its sound is forgotten.
+
+        Args:
+            frames: Decoded (not base64) frames from ``op.command``.
+
+        Returns:
+            True if the playing state or the sound changed.
+        """
+        frames = list(frames)
+        before = (self.sound_playing, self.sound_id)
+        mode = _checked_frame(frames, 0x05)
+        if mode is not None:
+            self.sound_id = mode[5] if mode[2] == MODE_REPORT_SCENE else None
+        sound = _checked_frame(frames, 0x34)
+        if sound is not None:
+            self.sound_playing = bool(sound[4] & 0x80)
+            if self.sound_playing and sound[5] and not self.sound_id:
+                self.sound_id = sound[5]
+        return (self.sound_playing, self.sound_id) != before
 
     def update_dreamview_from_frames(self, frames: Iterable[bytes]) -> bool:
         """Apply the light's own ``aa 05 <mode>`` mode report to DreamView (H66A0, #213).

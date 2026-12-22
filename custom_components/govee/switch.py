@@ -13,12 +13,14 @@ from typing import Any
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
 from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import (
     CONF_ENABLE_H6104_BLE,
     DEFAULT_ENABLE_H6104_BLE,
+    DOMAIN,
     HEATER_AUTO_STOP_STRUCT_SKUS,
     SUFFIX_AMBIENT_LIGHT,
     SUFFIX_BACKGROUND_LIGHT,
@@ -44,6 +46,7 @@ from .const import (
     SUFFIX_SIDE_LIGHT,
     SUFFIX_MQTT_OUTLET,
     SUFFIX_SOCKET,
+    SUFFIX_SOUND,
     SUFFIX_WALL_WASHING_LIGHT,
     TOGGLE_LEFT_SIDE,
     TOGGLE_RIGHT_SIDE,
@@ -259,6 +262,11 @@ async def async_setup_entry(
             for side in SIDE_SWITCH_SPECS:
                 entities.append(GoveeSideSwitchEntity(coordinator, device, side))
             _LOGGER.debug("Created left/right side switches for %s", device.name)
+
+        # Sound projectors (H6093): the scene's sound, without the light (#378).
+        if device.supports_sound_volume:
+            entities.append(GoveeSoundSwitchEntity(coordinator, device))
+            _LOGGER.debug("Created sound switch for %s", device.name)
 
     # Ice makers: pre-cool (#329).
     entities.extend(ice_maker_switches(coordinator))
@@ -713,6 +721,57 @@ class GoveeSideSwitchEntity(GoveeEntity, SwitchEntity, RestoreEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Switch the side off."""
         await self._set(False)
+
+
+class GoveeSoundSwitchEntity(GoveeEntity, SwitchEntity):
+    """The sound of a sound projector such as the H6093, apart from its light (#378).
+
+    The Platform API has no capability for it; the coordinator sends the
+    app's ptReal frame, and the device reports in its status push whether the
+    sound plays. Unknown until the first push. Unavailable while a scene
+    without a sound runs, since there is nothing to start.
+    """
+
+    _attr_translation_key = "govee_sound"
+
+    def __init__(self, coordinator: GoveeCoordinator, device: GoveeDevice) -> None:
+        """Initialize the sound switch entity."""
+        super().__init__(coordinator, device)
+        self._attr_unique_id = f"{device.device_id}{SUFFIX_SOUND}"
+
+    @property
+    def available(self) -> bool:
+        """Return False while the running scene has no sound to start or stop."""
+        state = self.device_state
+        if state is not None and state.sound_id == 0 and not state.sound_playing:
+            return False
+        return super().available
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether the sound plays, or None before the device reported it."""
+        state = self.device_state
+        return state.sound_playing if state is not None else None
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Start the running scene's sound; raise if none is known or it was not sent."""
+        state = self.device_state
+        if state is None or not state.sound_id:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="no_sound_to_start",
+                translation_placeholders={"device": self._device.name},
+            )
+        await self._set(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Stop the sound; the light keeps running."""
+        await self._set(False)
+
+    async def _set(self, enabled: bool) -> None:
+        """Send the change; raise if the frame was not sent."""
+        if not await self.coordinator.async_set_sound(self._device_id, enabled):
+            raise self._command_failed()
 
 
 class GoveeMusicModeSwitchEntity(GoveeEntity, SwitchEntity):

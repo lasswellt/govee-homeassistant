@@ -243,6 +243,7 @@ from .api.ble_packet import (
     build_segment_color_ptreal,
     build_segment_color_temp_ptreal,
     build_side_switch_ptreal,
+    build_sound_play_ptreal,
     build_sound_volume_ptreal,
     calculate_checksum,
     encode_packet_base64,
@@ -4630,10 +4631,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # only in an ``aa 30`` frame.
         if device is not None and device.sku.upper() in LIGHT_ZONE_FRAME_SKUS:
             state.update_light_zones_from_frames(self._op_frames_from(state_data))
-        # Sound projectors (H6093, #366) report their speaker volume only in
-        # an ``aa 34`` frame.
+        # Sound projectors (H6093, #366) report their speaker volume, and
+        # whether the sound plays (#378), only in an ``aa 34`` frame.
         if device is not None and device.supports_sound_volume:
             state.update_sound_volume_from_frames(self._op_frames_from(state_data))
+            state.update_sound_from_frames(self._op_frames_from(state_data))
         # The H66A0 reports its mode in an ``aa 05`` frame; that real report
         # replaces HA's optimistic DreamView flag (issue #213).
         if device is not None and device.sku.upper() in DREAMVIEW_STATE_FROM_FRAMES_SKUS and device.supports_dreamview:
@@ -5951,9 +5953,13 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     state.ceiling_fan_reverse = existing_state.ceiling_fan_reverse
                 if existing_state.ceiling_fan_swing is not None and state.ceiling_fan_swing is None:
                     state.ceiling_fan_swing = existing_state.ceiling_fan_swing
-                # Speaker volume (H6093, #366): push-only, never in the poll.
+                # Speaker volume and sound (H6093, #366, #378): push-only, never in the poll.
                 if existing_state.sound_volume is not None and state.sound_volume is None:
                     state.sound_volume = existing_state.sound_volume
+                if existing_state.sound_playing is not None and state.sound_playing is None:
+                    state.sound_playing = existing_state.sound_playing
+                if existing_state.sound_id is not None and state.sound_id is None:
+                    state.sound_id = existing_state.sound_id
                 for toggle_instance, toggle_value in existing_state.toggles.items():
                     state.toggles.setdefault(toggle_instance, toggle_value)
 
@@ -8359,6 +8365,36 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if (state := self._states.get(device_id)) is not None:
             state.sound_volume = frame[2]
             self.async_update_listeners()
+        return True
+
+    async def async_set_sound(self, device_id: str, enabled: bool) -> bool:
+        """Start or stop the sound of a ``SOUND_VOLUME_SKUS`` device; the light keeps running (#378).
+
+        A start needs a sound id: the running scene's, or the last one heard
+        playing (``state.sound_id``). The frame goes over LAN when healthy,
+        else the AWS IoT passthrough, and the next ``aa 34`` push frame
+        confirms the result.
+
+        Args:
+            device_id: Device identifier.
+            enabled: True to start the sound, False to stop it.
+
+        Returns:
+            True if the frame was sent; False also when no sound is known to start.
+        """
+        device = self._devices.get(device_id)
+        state = self._states.get(device_id)
+        if device is None or state is None or not device.supports_sound_volume:
+            _LOGGER.debug("Sound is not supported on %s", device_id)
+            return False
+        if enabled and not state.sound_id:
+            _LOGGER.debug("No sound to start on %s", device_id)
+            return False
+        frame = build_sound_play_ptreal(state.sound_id if enabled else None)
+        if not await self.async_send_raw_ptreal(device_id, bytes(frame)):
+            return False
+        state.sound_playing = enabled
+        self.async_update_listeners()
         return True
 
     async def async_set_side_switch(self, device_id: str, side: str, enabled: bool) -> bool:

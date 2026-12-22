@@ -392,7 +392,8 @@ SIDE_LIGHT_SKUS: Final = frozenset({"H60B0"})
 
 # SKUs whose speaker volume the app sets with ``33 32 <1-100>`` over ptReal and
 # that report it in byte 6 of the ``aa 34`` push frame; the Platform API has
-# no capability for it. Verified on an H6093 over AWS IoT (#366, 2026-12).
+# no capability for it. Verified on an H6093 over AWS IoT (#366, 2026-12). The
+# same models start and stop the sound with ``33 31`` (#378).
 SOUND_VOLUME_SKUS: Final = frozenset({"H6093"})
 
 # SKUs whose left and right sides the app switches with ``33 33 <val>`` over
@@ -910,6 +911,7 @@ SUFFIX_BUBBLE_FLOW: Final = "_bubble_flow"
 SUFFIX_BUBBLE_DIRECTION: Final = "_bubble_direction"
 SUFFIX_RIPPLE_FLOW: Final = "_ripple_flow"
 SUFFIX_SOUND_VOLUME: Final = "_sound_volume"
+SUFFIX_SOUND: Final = "_sound"
 SUFFIX_DREAMVIEW: Final = "_dreamview"
 SUFFIX_HEATER_TEMPERATURE: Final = "_heater_temperature"
 SUFFIX_HEATER_FAN_SPEED: Final = "_heater_fan_speed"

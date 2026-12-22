@@ -621,7 +621,7 @@ class GoveeDevice:
 
     @property
     def supports_sound_volume(self) -> bool:
-        """Whether the speaker volume can be set and read (``SOUND_VOLUME_SKUS``).
+        """Whether the speaker can be controlled and read: volume, sound on/off (``SOUND_VOLUME_SKUS``).
 
         Groups have no ptReal channel.
         """

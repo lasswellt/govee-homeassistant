@@ -321,6 +321,9 @@
       "govee_right_light": {
         "name": "Llum dreta"
       },
+      "govee_sound": {
+        "name": "So"
+      },
       "govee_left_side": {
         "name": "Costat esquerre"
       },
