@@ -1,4 +1,4 @@
-"""Ceiling Light Pro (H1252) main panel / ring zones over ptReal — issue #223.
+"""Main light / ring zones over ptReal: Ceiling Light Pro (H1252, issue #223) and H1310 ceiling fan.
 
 The Developer API accepts ``mainLightToggle`` / ``backgroundLightToggle`` on
 the H1252 with HTTP 200 and then ignores them; the app switches each zone with
@@ -8,12 +8,18 @@ via ``govee.send_raw_ptreal``, by holger-dunst. Ported by hand under the
 security review's checklist: the ring mask is fixed to bits 0-15, Kelvin is
 clamped in the frame builder, and only checksummed 20-byte ``aa 30`` frames
 count.
+
+The H1310 ceiling fan switches its main light and ring with the same layout
+and opcode ``0x36``, its main light is segment 0 and its ring segments 1-8
+(both with white LEDs); verified over LAN on a real fan (firmware 1.00.31).
 """
 
 from __future__ import annotations
 
 import base64
 from unittest.mock import AsyncMock, MagicMock
+
+from homeassistant.components.light import ColorMode
 
 import pytest
 
@@ -34,7 +40,9 @@ from custom_components.govee.const import (
     PTREAL_ZONE_MAX_KELVIN,
     PTREAL_ZONE_MIN_KELVIN,
 )
+from custom_components.govee import light as light_platform
 from custom_components.govee.coordinator import GoveeCoordinator
+from custom_components.govee.light import GoveeMainPanelLight, GoveeRingLight
 from custom_components.govee.models import (
     GoveeCapability,
     GoveeDevice,
@@ -99,6 +107,14 @@ class TestFrames:
         # Only the H1252's REST zone toggles are inert; the H1232's work.
         assert PTREAL_LIGHT_ZONE_SKUS["H1252"] == 0x30
         assert "H1232" not in PTREAL_LIGHT_ZONE_SKUS
+
+    def test_h1310_zone_frames_and_masks_match_the_verified_frames(self):
+        opcode = PTREAL_LIGHT_ZONE_SKUS["H1310"]
+        assert build_light_zone_ptreal(LIGHT_ZONE_MAIN, True, opcode) == [0x33, 0x36, 0x00, 0x01]
+        assert build_light_zone_ptreal(LIGHT_ZONE_RING, False, opcode) == [0x33, 0x36, 0x01, 0x00]
+        assert 1 << PTREAL_MAIN_PANEL_BIT["H1310"] == 0x0001
+        assert PTREAL_RING_MASKS["H1310"] == 0x01FE
+        assert not PTREAL_RING_MASKS["H1310"] & (1 << PTREAL_MAIN_PANEL_BIT["H1310"])
 
     def test_unknown_zone_is_refused(self):
         with pytest.raises(ValueError):
@@ -200,6 +216,7 @@ def _control_coordinator(sku: str, *, available: bool = True, sent: bool = True)
 
 class TestControl:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("sku", ["H1252", "H1310"])
     @pytest.mark.parametrize(
         ("instance", "enabled", "zone"),
         [
@@ -209,15 +226,16 @@ class TestControl:
             (INSTANCE_BACKGROUND_LIGHT_TOGGLE, False, LIGHT_ZONE_RING),
         ],
     )
-    async def test_h1252_toggle_goes_out_as_zone_frame_and_is_confirmed(self, instance, enabled, zone):
-        coordinator = _control_coordinator("H1252")
+    async def test_toggle_goes_out_as_zone_frame_and_is_confirmed(self, sku, instance, enabled, zone):
+        coordinator = _control_coordinator(sku)
         coordinator.status_burst = MagicMock()
         command = ToggleCommand(toggle_instance=instance, enabled=enabled)
 
         assert await coordinator.async_control_device(DEV, command) is True
 
-        expected = encode_packet_base64(build_packet(build_light_zone_ptreal(zone, enabled)))
-        coordinator._ble_manager.async_send_ble_packet.assert_awaited_once_with(DEV, "H1252", expected)
+        frame = build_light_zone_ptreal(zone, enabled, PTREAL_LIGHT_ZONE_SKUS[sku])
+        expected = encode_packet_base64(build_packet(frame))
+        coordinator._ble_manager.async_send_ble_packet.assert_awaited_once_with(DEV, sku, expected)
         coordinator._api_client.control_device.assert_not_awaited()
         assert coordinator._states[DEV].toggles[instance] is enabled
         coordinator.status_burst.query_once.assert_called_once_with(DEV, LIGHT_ZONE_CONFIRM_DELAY)
@@ -225,7 +243,7 @@ class TestControl:
 
     @pytest.mark.asyncio
     async def test_a_lan_send_is_recorded_as_lan(self):
-        coordinator = _control_coordinator("H1252")
+        coordinator = _control_coordinator("H1310")
         coordinator.status_burst = MagicMock()
         coordinator._async_send_ptreal = AsyncMock(return_value="lan")
         coordinator._api_client.record_local_command = MagicMock()
@@ -235,7 +253,7 @@ class TestControl:
 
         args = coordinator._api_client.record_local_command.call_args
         assert args.args[2] == "lan"
-        assert args.kwargs == {"delivered": True, "detail": "ptReal 33 30 00 01"}
+        assert args.kwargs == {"delivered": True, "detail": "ptReal 33 36 00 01"}
         coordinator._ble_manager.async_send_ble_packet.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -347,3 +365,53 @@ class TestZoneColourTemperature:
 
         assert await coordinator.async_set_ring(DEV, rgb=RGBColor(1, 2, 3), brightness=10) is False
         coordinator._ble_manager.async_send_ble_packet.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_h1310_main_light_is_segment_zero(self):
+        coordinator = _control_coordinator("H1310")
+
+        assert await coordinator.async_set_main_panel(DEV, rgb=RGBColor(0, 255, 0), brightness=5) is True
+
+        colour, brightness = [
+            base64.b64decode(call.args[2]) for call in coordinator._ble_manager.async_send_ble_packet.await_args_list
+        ]
+        assert colour[:16].hex() == "3305150100ff00000000000001000000"
+        assert brightness[:8].hex() == "3305150205010000"
+        assert coordinator.get_transport_health(DEV, "mqtt").last_send_ts is not None
+
+    @pytest.mark.asyncio
+    async def test_h1310_ring_is_segments_one_to_eight(self):
+        coordinator = _control_coordinator("H1310")
+
+        assert await coordinator.async_set_ring(DEV, rgb=RGBColor(0, 0, 255), brightness=100) is True
+
+        colour, brightness = [
+            base64.b64decode(call.args[2]) for call in coordinator._ble_manager.async_send_ble_packet.await_args_list
+        ]
+        assert colour[12:14].hex() == "fe01"
+        assert brightness[4:7].hex() == "64fe01"
+
+
+class TestEntities:
+    """The H1310 gets the same main and ring lights as the H1252."""
+
+    @pytest.mark.parametrize(("sku", "expected"), [("H1252", 2), ("H1310", 2), ("H1232", 1), ("H1370", 0)])
+    @pytest.mark.asyncio
+    async def test_platform_creates_main_and_ring_lights(self, sku, expected):
+        coordinator = _control_coordinator(sku)
+        entities: list = []
+        await light_platform.async_setup_entry(
+            MagicMock(), MagicMock(runtime_data=coordinator, options={}), entities.extend
+        )
+        assert sum(type(entity) in (GoveeMainPanelLight, GoveeRingLight) for entity in entities) == expected
+
+    @pytest.mark.parametrize("sku", ["H1252", "H1310"])
+    def test_both_lights_take_colour_temperature(self, sku):
+        coordinator = _control_coordinator(sku)
+        ring = GoveeRingLight(coordinator, coordinator.devices[DEV])
+        ring._color_mode = ColorMode.COLOR_TEMP
+        ring._color_temp_kelvin = 3000
+
+        assert ColorMode.COLOR_TEMP in ring.supported_color_modes
+        assert (ring.color_mode, ring.color_temp_kelvin) == (ColorMode.COLOR_TEMP, 3000)
+        assert ColorMode.COLOR_TEMP in GoveeMainPanelLight(coordinator, coordinator.devices[DEV]).supported_color_modes
