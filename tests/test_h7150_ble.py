@@ -22,8 +22,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import custom_components.govee.dehumidifier_ble as dble
+from custom_components.govee.api.exceptions import GoveeApiError
 from custom_components.govee.coordinator import GoveeCoordinator
 from custom_components.govee.dehumidifier_ble import (
+    FAILURES_BEFORE_PAUSE,
     POLL_QUERIES,
     QUERY_GEAR,
     QUERY_MODE,
@@ -50,7 +52,7 @@ from custom_components.govee.models.device import (
     INSTANCE_POWER,
 )
 from custom_components.govee.sensor import _PRIORITY_ORDER, _is_delivering
-from custom_components.govee.transport_health import BLE_STALE_SECONDS, TransportHealthTracker
+from custom_components.govee.transport_health import TransportHealthTracker
 from homeassistant.util import dt as dt_util
 
 from tests.test_cov_coordinator_control import _add
@@ -365,15 +367,19 @@ class TestPoll:
         assert "no connectable scanner" in coordinator.dehumidifier_ble.diagnostics(H7150_ID)["last_error"]
 
     @pytest.mark.asyncio
-    async def test_connect_failure_backs_off_then_doubles(self):
+    async def test_only_repeated_failures_pause_then_double(self):
         coordinator = _coordinator()
         manager = coordinator.dehumidifier_ble
         with _Patches(TimeoutError("connect")), patch.object(dble.time, "monotonic", return_value=1000.0):
+            for _ in range(FAILURES_BEFORE_PAUSE - 1):
+                assert await manager.async_poll(H7150_ID) is False
+                assert manager._backed_off(H7150_ID) is False  # retried at the next read
             assert await manager.async_poll(H7150_ID) is False
-            # Inside the back-off nothing is attempted.
+            assert manager._backoff_until[H7150_ID] == pytest.approx(1000.0 + 300)
+            # Inside the pause nothing is attempted.
             assert await manager.async_poll(H7150_ID) is False
-        assert manager.diagnostics(H7150_ID)["consecutive_failures"] == 1
-        with _Patches(TimeoutError("connect")), patch.object(dble.time, "monotonic", return_value=1000.0 + 301):
+            assert manager._failures[H7150_ID] == FAILURES_BEFORE_PAUSE
+        with _Patches(TimeoutError("connect")), patch.object(dble.time, "monotonic", return_value=1301.0):
             assert await manager.async_poll(H7150_ID) is False
             assert manager._backoff_until[H7150_ID] == pytest.approx(1301.0 + 600)
         assert "TimeoutError" in manager.diagnostics(H7150_ID)["last_error"]
@@ -474,14 +480,18 @@ class TestTransportHealth:
         assert self._delivering(coordinator) == ["ble", "mqtt"]
 
     @pytest.mark.asyncio
-    async def test_a_failed_read_marks_bluetooth_down(self):
+    async def test_repeated_failed_reads_mark_bluetooth_down(self):
         coordinator = _coordinator()
         with _Patches(FakeClient(_poll_script())):
             await coordinator.dehumidifier_ble.async_poll(H7150_ID)
         with _Patches(TimeoutError("proxy busy")):
             assert await coordinator.dehumidifier_ble.async_poll(H7150_ID) is False
-        health = coordinator.get_transport_health(H7150_ID, "ble")
-        assert health is not None and health.is_available is False
+            health = coordinator.get_transport_health(H7150_ID, "ble")
+            assert health is not None and health.is_available is True  # one miss is not an outage
+            assert coordinator.dehumidifier_ble.is_live(H7150_ID) is True
+            for _ in range(FAILURES_BEFORE_PAUSE - 1):
+                await coordinator.dehumidifier_ble.async_poll(H7150_ID)
+        assert health.is_available is False
         assert health.last_failure_reason == "TimeoutError: proxy busy"
         assert coordinator.dehumidifier_ble.is_live(H7150_ID) is False  # backed off
 
@@ -499,7 +509,7 @@ class TestTransportHealth:
         assert coordinator.get_transport_health(H7150_ID, "ble").is_available is True
 
         # Out of range since: no session runs, so only the age can tell.
-        manager._last_read[H7150_ID] -= timedelta(seconds=BLE_STALE_SECONDS + 1)
+        manager._last_read[H7150_ID] -= timedelta(seconds=dble.LIVE_SECONDS + 1)
         assert manager.is_live(H7150_ID) is False
         coordinator._refresh_ble_staleness()
         assert coordinator.get_transport_health(H7150_ID, "ble").is_available is False
@@ -555,10 +565,68 @@ class TestReviewEdges:
         with _Patches(client):
             task = asyncio.ensure_future(manager.async_try_command(H7150_ID, PowerCommand(power_on=True)))
             await asyncio.sleep(0)
-            manager._note_failure(H7150_ID, "read timed out")
+            for _ in range(FAILURES_BEFORE_PAUSE):
+                manager._note_failure(H7150_ID, "read timed out")
             lock.release()
             assert await task is False
         assert client.written == []
+
+    @pytest.mark.asyncio
+    async def test_a_command_still_goes_local_after_one_failed_read(self):
+        coordinator = _coordinator()
+        manager = coordinator.dehumidifier_ble
+        with _Patches(TimeoutError("one blip")):
+            await manager.async_poll(H7150_ID)
+        client = FakeClient(_write_script(TX_POWER_ON, RX_MODE_AUTO, RX_GEAR_HIGH, RX_TARGET_55, ack=ACK_POWER))
+        with _Patches(client):
+            assert await manager.async_try_command(H7150_ID, PowerCommand(power_on=True)) is True
+        assert manager.diagnostics(H7150_ID)["consecutive_failures"] == 0
+
+    @pytest.mark.asyncio
+    async def test_during_a_pause_only_the_setpoint_tries_bluetooth(self):
+        """The cloud can switch power and gear but never moves the setpoint."""
+        coordinator = _coordinator()
+        manager = coordinator.dehumidifier_ble
+        for _ in range(FAILURES_BEFORE_PAUSE):
+            manager._note_failure(H7150_ID, "no reply")
+        client = FakeClient(_write_script(TX_TARGET_55_ORIGINAL, RX_MODE_AUTO, RX_GEAR_HIGH, RX_TARGET_55))
+        with _Patches(client):
+            assert await manager.async_try_command(H7150_ID, PowerCommand(power_on=True)) is False
+            assert await manager.async_try_command(H7150_ID, WorkModeCommand(work_mode=1, mode_value=1)) is False
+            assert client.written == []
+            assert await manager.async_try_command(H7150_ID, WorkModeCommand(work_mode=3, mode_value=55)) is True
+        assert manager._backed_off(H7150_ID) is False  # it answered: the pause is over
+
+    @pytest.mark.asyncio
+    async def test_a_failed_setpoint_does_not_lengthen_the_pause(self):
+        coordinator = _coordinator()
+        manager = coordinator.dehumidifier_ble
+        for _ in range(FAILURES_BEFORE_PAUSE):
+            manager._note_failure(H7150_ID, "no reply")
+        until = manager._backoff_until[H7150_ID]
+        with _Patches(TimeoutError("still down")):
+            assert await manager.async_try_command(H7150_ID, WorkModeCommand(work_mode=3, mode_value=55)) is False
+        assert manager._backoff_until[H7150_ID] == until
+        assert manager._failures[H7150_ID] == FAILURES_BEFORE_PAUSE
+
+    @pytest.mark.asyncio
+    async def test_the_setpoint_outlasts_a_slow_connect(self):
+        coordinator = _coordinator()
+        manager = coordinator.dehumidifier_ble
+        session = manager._async_session
+
+        async def _slow(*args: Any) -> list[bytes]:
+            await asyncio.sleep(0.05)
+            return await session(*args)
+
+        client = FakeClient(_write_script(TX_TARGET_55_ORIGINAL, RX_MODE_AUTO, RX_GEAR_HIGH, RX_TARGET_55))
+        with (
+            _Patches(client),
+            patch.object(dble, "COMMAND_SESSION_TIMEOUT", 0.01),
+            patch.object(manager, "_async_session", _slow),
+        ):
+            assert await manager.async_try_command(H7150_ID, PowerCommand(power_on=True)) is False
+            assert await manager.async_try_command(H7150_ID, WorkModeCommand(work_mode=3, mode_value=55)) is True
 
     @pytest.mark.asyncio
     async def test_a_command_session_has_a_shorter_limit(self):
@@ -591,7 +659,8 @@ class TestReviewEdges:
         coordinator = _coordinator()
         err = ConnectionError(f"ihoment_H7150_9ABD - {H7150_BLE}: Failed to connect")
         with _Patches(err):
-            assert await coordinator.dehumidifier_ble.async_poll(H7150_ID) is False
+            for _ in range(FAILURES_BEFORE_PAUSE):
+                assert await coordinator.dehumidifier_ble.async_poll(H7150_ID) is False
         last_error = coordinator.dehumidifier_ble.diagnostics(H7150_ID)["last_error"]
         assert H7150_BLE not in last_error and "<address>" in last_error
         assert H7150_BLE not in coordinator.get_transport_health(H7150_ID, "ble").last_failure_reason
@@ -717,6 +786,172 @@ class TestReadOrdering:
         assert coordinator.dehumidifier_ble.last_read(H7150_ID) is None
         health = coordinator.get_transport_health(H7150_ID, "ble")
         assert health is None or health.last_success_ts is None
+
+
+class TestLatestChoiceWins:
+    """A slow Bluetooth session never loses or undoes a later choice."""
+
+    AUTO_55 = WorkModeCommand(work_mode=3, mode_value=55)
+
+    @staticmethod
+    def _client() -> FakeClient:
+        return FakeClient(_write_script(TX_TARGET_55_ORIGINAL, RX_MODE_AUTO, RX_GEAR_HIGH, RX_TARGET_55))
+
+    @pytest.mark.asyncio
+    async def test_a_target_waits_for_the_session_in_progress(self):
+        manager = _coordinator().dehumidifier_ble
+        client = self._client()
+        lock = manager._lock(H7150_ID)
+        await lock.acquire()  # a slow minute read
+        with _Patches(client), patch.object(dble, "COMMAND_LOCK_WAIT", 0.01):
+            task = asyncio.ensure_future(manager.async_try_command(H7150_ID, self.AUTO_55))
+            await asyncio.sleep(0.05)
+            lock.release()
+            assert await task is True
+        assert client.written[0] == TX_TARGET_55_ORIGINAL
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "later",
+        [
+            WorkModeCommand(work_mode=3, mode_value=45),
+            WorkModeCommand(work_mode=1, mode_value=1),
+            WorkModeCommand(work_mode=8, mode_value=0),  # goes to the cloud, still the later choice
+            PowerCommand(power_on=False),
+        ],
+    )
+    async def test_an_unwritten_target_is_dropped_for_a_later_choice(self, later):
+        coordinator = _coordinator()
+        manager = coordinator.dehumidifier_ble
+        client = self._client()
+
+        async def _connect(*_args: Any, **_kwargs: Any) -> FakeClient:
+            manager._latest[H7150_ID, "mode"] = later  # chosen while this one connects
+            return client
+
+        with _Patches(client), patch.object(dble, "establish_connection", _connect):
+            await manager.async_try_command(H7150_ID, self.AUTO_55)
+        assert client.written == []
+        assert client.disconnected is True
+        assert manager.superseded(H7150_ID, self.AUTO_55) is True
+        assert manager.diagnostics(H7150_ID)["consecutive_failures"] == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("command", "tracked"),
+        [
+            (WorkModeCommand(work_mode=8, mode_value=0), True),
+            (PowerCommand(power_on=False), True),
+            (PowerCommand(power_on=True), False),
+            (RangeCommand(range_instance="humidity", value=50), False),
+        ],
+    )
+    async def test_which_commands_replace_a_target(self, command, tracked):
+        manager = _coordinator().dehumidifier_ble
+        manager._latest[H7150_ID, "mode"] = self.AUTO_55
+        with _Patches(FakeClient({}), _bluetooth(seen=set())):
+            await manager.async_try_command(H7150_ID, command)
+        assert manager.superseded(H7150_ID, self.AUTO_55) is tracked
+        assert manager.superseded(H7150_ID, command) is False
+
+    @pytest.mark.asyncio
+    async def test_a_failure_that_outlives_the_pause_does_not_restart_it(self):
+        manager = _coordinator().dehumidifier_ble
+        clock = {"now": 1000.0}
+
+        async def _fail_after_the_pause(*_args: Any) -> list[bytes]:
+            clock["now"] = 1301.0
+            raise TimeoutError
+
+        with (
+            _Patches(FakeClient({})),
+            patch.object(dble.time, "monotonic", side_effect=lambda: clock["now"]),
+            patch.object(manager, "_async_session", _fail_after_the_pause),
+        ):
+            for _ in range(FAILURES_BEFORE_PAUSE):
+                manager._note_failure(H7150_ID, "no reply")
+            clock["now"] = 1290.0
+            assert await manager.async_try_command(H7150_ID, self.AUTO_55) is False
+            assert manager._failures[H7150_ID] == FAILURES_BEFORE_PAUSE
+            assert manager._backed_off(H7150_ID) is False
+
+    @pytest.mark.asyncio
+    async def test_the_minute_read_never_queues_behind_a_command(self):
+        manager = _coordinator().dehumidifier_ble
+        client = FakeClient(_poll_script())
+        async with manager._lock(H7150_ID):
+            with _Patches(client):
+                assert await asyncio.wait_for(manager.async_poll(H7150_ID), 0.5) is False
+        assert client.written == []
+        assert manager.diagnostics(H7150_ID)["consecutive_failures"] == 0
+
+    @pytest.mark.asyncio
+    async def test_power_on_still_connecting_is_dropped_for_power_off(self):
+        manager = _coordinator().dehumidifier_ble
+        client = FakeClient(_write_script(TX_POWER_ON, RX_MODE_AUTO, RX_GEAR_HIGH, RX_TARGET_55, ack=ACK_POWER))
+        later: list[bool] = []
+
+        async def _connect(*_args: Any, **_kwargs: Any) -> FakeClient:
+            with patch.object(dble, "COMMAND_LOCK_WAIT", 0.01):  # the link is busy: off goes to the cloud
+                later.append(await manager.async_try_command(H7150_ID, PowerCommand(power_on=False)))
+            return client
+
+        with _Patches(client), patch.object(dble, "establish_connection", _connect):
+            assert await manager.async_try_command(H7150_ID, PowerCommand(power_on=True)) is False
+        assert later == [False]
+        assert client.written == []
+
+    @pytest.mark.asyncio
+    async def test_repeating_a_choice_does_not_cancel_it(self):
+        coordinator = _coordinator()
+        manager = coordinator.dehumidifier_ble
+        client = FakeClient(_write_script(TX_POWER_ON, RX_MODE_AUTO, RX_GEAR_HIGH, RX_TARGET_55, ack=ACK_POWER))
+
+        async def _connect(*_args: Any, **_kwargs: Any) -> FakeClient:
+            with patch.object(dble, "COMMAND_LOCK_WAIT", 0.01):
+                await manager.async_try_command(H7150_ID, PowerCommand(power_on=True))
+            return client
+
+        with _Patches(client), patch.object(dble, "establish_connection", _connect):
+            assert await manager.async_try_command(H7150_ID, PowerCommand(power_on=True)) is True
+        assert client.written[0] == TX_POWER_ON
+
+    @pytest.mark.asyncio
+    async def test_a_replaced_commands_read_back_is_not_applied(self):
+        coordinator = _coordinator()
+        manager = coordinator.dehumidifier_ble
+        client = FakeClient(_write_script(TX_POWER_ON, RX_MODE_AUTO, RX_GEAR_HIGH, RX_TARGET_55, ack=ACK_POWER))
+
+        async def _slow_disconnect() -> None:  # "off" went to the cloud meanwhile
+            manager._latest[H7150_ID, "power"] = PowerCommand(power_on=False)
+            coordinator._states[H7150_ID].power_state = False
+
+        client.disconnect = _slow_disconnect  # type: ignore[method-assign]
+        with _Patches(client):
+            await manager.async_try_command(H7150_ID, PowerCommand(power_on=True))
+        assert coordinator._states[H7150_ID].power_state is False
+
+    @pytest.mark.asyncio
+    async def test_a_stuck_disconnect_lets_go_of_the_link(self):
+        manager = _coordinator().dehumidifier_ble
+        client = FakeClient(_poll_script())
+
+        async def _stuck() -> None:
+            await asyncio.sleep(5)
+
+        client.disconnect = _stuck  # type: ignore[method-assign]
+        with _Patches(client), patch.object(dble, "DISCONNECT_TIMEOUT", 0.01):
+            assert await asyncio.wait_for(manager.async_poll(H7150_ID), 1) is True
+        assert manager._lock(H7150_ID).locked() is False
+
+    def test_live_covers_one_missed_read_but_not_as_current(self):
+        manager = _coordinator().dehumidifier_ble
+        manager._last_read[H7150_ID] = dt_util.utcnow() - timedelta(seconds=130)
+        assert manager.is_live(H7150_ID) is True
+        assert manager.is_current(H7150_ID) is True
+        manager._note_failure(H7150_ID, "no reply")
+        assert manager.is_live(H7150_ID) is True
+        assert manager.is_current(H7150_ID) is False  # a newer cloud poll wins
 
 
 class TestLifecycle:
@@ -964,6 +1199,47 @@ class TestControlRouting:
         assert coordinator.get_transport_health(H7150_ID, "ble").last_send_ts is not None
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("carried", [True, False])
+    async def test_a_superseded_command_reaches_neither_cloud_nor_state(self, carried):
+        coordinator = self._routing_coordinator()
+        manager = coordinator.dehumidifier_ble
+        manager.async_try_command = AsyncMock(return_value=carried)  # type: ignore[method-assign]
+        manager._latest[H7150_ID, "mode"] = WorkModeCommand(work_mode=1, mode_value=1)
+        assert await coordinator.async_control_device(H7150_ID, WorkModeCommand(work_mode=3, mode_value=56)) is True
+        coordinator._api_client.control_device.assert_not_called()
+        coordinator._apply_optimistic_update.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_slow_cloud_reply_does_not_overwrite_a_later_choice(self):
+        coordinator = self._routing_coordinator()
+        manager = coordinator.dehumidifier_ble
+        manager.async_try_command = AsyncMock(return_value=False)  # type: ignore[method-assign]
+
+        async def _slow_reply(*_args: Any) -> bool:
+            manager._latest[H7150_ID, "mode"] = WorkModeCommand(work_mode=1, mode_value=3)
+            return True
+
+        coordinator._api_client.control_device = AsyncMock(side_effect=_slow_reply)
+        assert await coordinator.async_control_device(H7150_ID, WorkModeCommand(work_mode=1, mode_value=1)) is True
+        coordinator._apply_optimistic_update.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("outcome", [False, GoveeApiError("timeout")])
+    async def test_a_failed_cloud_command_already_replaced_raises_nothing(self, outcome):
+        coordinator = self._routing_coordinator()
+        manager = coordinator.dehumidifier_ble
+        manager.async_try_command = AsyncMock(return_value=False)  # type: ignore[method-assign]
+
+        async def _fail(*_args: Any) -> bool:
+            manager._latest[H7150_ID, "mode"] = WorkModeCommand(work_mode=3, mode_value=50)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        coordinator._api_client.control_device = AsyncMock(side_effect=_fail)
+        assert await coordinator.async_control_device(H7150_ID, WorkModeCommand(work_mode=1, mode_value=1)) is True
+
+    @pytest.mark.asyncio
     async def test_unconfirmed_local_write_falls_back_to_the_cloud(self):
         coordinator = self._routing_coordinator()
         coordinator.dehumidifier_ble.async_try_command = AsyncMock(return_value=False)  # type: ignore[method-assign]
@@ -1022,6 +1298,7 @@ class TestHumidifierEntity:
         coordinator.get_state = MagicMock(return_value=state)
         coordinator.async_control_device = AsyncMock(return_value=True)
         coordinator.command_carried_locally = MagicMock(return_value=carried)
+        coordinator.command_superseded = MagicMock(return_value=False)
         entity = GoveeHumidifierEntity(coordinator, device)
         entity.async_write_ha_state = MagicMock()
         return entity, coordinator
@@ -1058,6 +1335,39 @@ class TestHumidifierEntity:
         entity, coordinator = self._entity(self._state(), carried=False)
         await entity.async_set_humidity(56)
         assert len(coordinator.async_control_device.call_args_list) == 2
+
+    @pytest.mark.asyncio
+    async def test_a_dropped_target_is_neither_hedged_nor_remembered(self):
+        entity, coordinator = self._entity(self._state())
+        coordinator.command_superseded = MagicMock(return_value=True)
+        entity._optimistic_target = 45
+        await entity.async_set_humidity(56)
+        assert len(coordinator.async_control_device.call_args_list) == 1
+        assert entity._optimistic_target == 45
+
+    @pytest.mark.asyncio
+    async def test_a_target_replaced_during_the_range_write_is_not_remembered(self):
+        entity, coordinator = self._entity(self._state())
+        coordinator.command_superseded = MagicMock(side_effect=[False, True])
+        entity._optimistic_target = 45
+        await entity.async_set_humidity(50)
+        assert len(coordinator.async_control_device.call_args_list) == 2
+        assert entity._optimistic_target == 45
+
+    @pytest.mark.asyncio
+    async def test_auto_chosen_while_a_target_is_sent_keeps_that_target(self):
+        entity, coordinator = self._entity(self._state(), carried=True)
+
+        async def _control(_device_id: str, command: Any) -> bool:
+            if command.mode_value == 50 and coordinator.async_control_device.await_count == 1:
+                await entity.async_set_mode("auto")
+            return True
+
+        coordinator.async_control_device.side_effect = _control
+        await entity.async_set_humidity(50)
+        sent = [call[0][1].mode_value for call in coordinator.async_control_device.call_args_list]
+        assert sent == [50, 50]  # not the unit's old 55
+        assert entity._pending_target is None
 
     @pytest.mark.asyncio
     async def test_auto_from_gear_uses_the_units_setpoint(self):

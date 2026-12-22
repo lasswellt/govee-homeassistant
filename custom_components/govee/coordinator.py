@@ -4786,6 +4786,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         """Whether ``command`` was this device's last command and went over the local BLE path."""
         return self.dehumidifier_ble.carried(device_id, command)
 
+    def command_superseded(self, device_id: str, command: DeviceCommand) -> bool:
+        """Whether a later choice replaced ``command`` while it was being sent (H7150 only)."""
+        return self.dehumidifier_ble.superseded(device_id, command)
+
     @staticmethod
     def _reports_scene_mode(device: GoveeDevice) -> bool:
         """Whether a device's ``aa 05`` mode report is read for its scene / DIY state.
@@ -5859,11 +5863,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 elif (
                     existing_state.power_state != state.power_state
                     and device.supports_ble_local is True
-                    and self.dehumidifier_ble.is_live(device_id)
+                    and self.dehumidifier_ble.is_current(device_id)
                 ):
-                    # The H7150 answered its own Bluetooth read within the stale
-                    # window; the cloud can lag it, or keep an old value while the
-                    # unit is off Wi-Fi (same rule as LAN, #345).
+                    # The H7150 answered its latest Bluetooth read; the cloud can lag
+                    # it, or keep an old value while the unit is off Wi-Fi (same rule
+                    # as LAN, #345).
                     _LOGGER.debug(
                         "Keeping Bluetooth power for %s over the cloud poll (API=%s BLE=%s)",
                         device_id,
@@ -6604,8 +6608,14 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             # H7150 power, setpoint and gear/Auto mode: local BLE write confirmed by a
             # read-back; anything unconfirmed goes on to the cloud below.
             if HAS_BLUETOOTH and device.supports_ble_local is True:
-                if await self.dehumidifier_ble.async_try_command(device_id, command):
+                carried = await self.dehumidifier_ble.async_try_command(device_id, command)
+                if carried:
                     self._record_transport_send(device_id, "ble")
+                if self.command_superseded(device_id, command):
+                    # A later choice is on its way or already applied; neither
+                    # the cloud nor the optimistic state may bring this one back.
+                    return True
+                if carried:
                     self._apply_optimistic_update(device_id, command)
                     self.async_set_updated_data(self._states)
                     return True
@@ -6738,6 +6748,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 # both directions; MQTT publishes are fire-and-forget (send only).
                 self._record_transport_send(device_id, "cloud_api")
                 self._record_transport_success(device_id, "cloud_api")
+                if self.command_superseded(device_id, command):
+                    # Bluetooth carried a later choice while this reply was pending.
+                    return True
                 # Apply optimistic update
                 self._apply_optimistic_update(device_id, command)
                 self.async_set_updated_data(self._states)
@@ -6746,7 +6759,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             else:
                 self._record_transport_failure(device_id, "cloud_api", "control_returned_false")
 
-            return success
+            # A failure of a choice already replaced is not the user's problem.
+            return success or self.command_superseded(device_id, command)
 
         except GoveeAuthError as err:
             self._record_transport_failure(device_id, "cloud_api", "auth_failed")
@@ -6757,7 +6771,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         except GoveeApiError as err:
             _LOGGER.error("Control command failed: %s", err)
             self._record_transport_failure(device_id, "cloud_api", str(err))
-            return False
+            return self.command_superseded(device_id, command)
         finally:
             if is_power_off:
                 self._pending_power_off.discard(device_id)

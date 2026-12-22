@@ -21,10 +21,13 @@ write did. ``33 01 01``/``33 01 00`` switch the power (read back as byte 2 of
 ``aa 01``; tested with an empty bucket). Dryer is not tested locally and stays
 on the cloud.
 
-After a failed connection, reads and writes skip Bluetooth for
-``BACKOFF_INITIAL`` seconds, doubling up to ``BACKOFF_MAX``. Reads and failures
-are recorded as the device's ``ble`` transport health, so the connection mode
-and per-transport connectivity sensors show Bluetooth while the unit answers.
+After ``FAILURES_BEFORE_PAUSE`` failed sessions in a row, Bluetooth is paused for
+``BACKOFF_INITIAL`` seconds, doubling up to ``BACKOFF_MAX``. Power and gear go
+straight to the cloud meanwhile; the Auto setpoint still tries Bluetooth, since
+the cloud accepts that write without moving the unit. When commands overlap, the
+later choice wins and an unwritten older one is dropped. Reads and pauses are
+recorded as the device's ``ble`` transport health, so the connection mode and
+per-transport connectivity sensors show Bluetooth while the unit answers.
 """
 
 from __future__ import annotations
@@ -45,7 +48,6 @@ from homeassistant.util import dt as dt_util
 from .api.ble_packet import build_packet
 from .ble_advertisement import ble_address_from_device_id, sku_from_ble_name
 from .models import DeviceCommand, PowerCommand, WorkModeCommand
-from .transport_health import BLE_STALE_SECONDS
 
 try:
     from bleak_retry_connector import (
@@ -73,7 +75,17 @@ SESSION_TIMEOUT = 30.0
 # so a stuck read or connect delays the cloud fallback by seconds, not a minute.
 COMMAND_LOCK_WAIT = 5.0
 COMMAND_SESSION_TIMEOUT = 15.0
+# The Auto setpoint has no working cloud fallback, so it outlasts a slow connect
+# (up to ~20 s seen through a proxy at -80 dBm).
+SETPOINT_SESSION_TIMEOUT = 25.0
+DISCONNECT_TIMEOUT = 5.0
+# Long enough for the slowest session ahead of it to end and let go of the link.
+SETPOINT_LOCK_WAIT = SESSION_TIMEOUT + DISCONNECT_TIMEOUT + 1.0
+# Two read intervals and a session: one missed read does not end "live".
+LIVE_SECONDS = 2 * POLL_INTERVAL.total_seconds() + SESSION_TIMEOUT
 CONNECT_ATTEMPTS = 2
+# One missed session is retried at the next read; only a run of them is an outage.
+FAILURES_BEFORE_PAUSE = 3
 BACKOFF_INITIAL = 300.0
 BACKOFF_MAX = 1800.0
 # The unit advertises Bluetooth at its Wi-Fi MAC (the one in the cloud device
@@ -178,6 +190,17 @@ def decode_mode(frames: list[bytes]) -> tuple[int | None, int | None, int | None
     return mode, gear, target
 
 
+def _command_kind(command: DeviceCommand) -> str | None:
+    """What a command chooses, for "the later choice wins"; None if it is not tracked."""
+    if isinstance(command, PowerCommand):
+        return "power"
+    return "mode" if isinstance(command, WorkModeCommand) else None
+
+
+class _Superseded(Exception):
+    """A newer command replaced this one before it was written."""
+
+
 class DehumidifierBleManager:
     """Coordinator-owned local Bluetooth path for ``supports_ble_local`` devices."""
 
@@ -192,6 +215,8 @@ class DehumidifierBleManager:
         self._last_write: dict[str, str] = {}
         self._carried: dict[str, DeviceCommand] = {}
         self._command_gen: dict[str, int] = {}
+        # The newest command per device and kind: "mode" (mode and target) or "power".
+        self._latest: dict[tuple[str, str], DeviceCommand] = {}
         self._poll_task: asyncio.Task[None] | None = None
         self._unsub: Callable[[], None] | None = None
 
@@ -268,7 +293,21 @@ class DehumidifierBleManager:
         last = self._last_read.get(device_id)
         if last is None or self._backed_off(device_id):
             return False
-        return (dt_util.utcnow() - last).total_seconds() <= BLE_STALE_SECONDS
+        return (dt_util.utcnow() - last).total_seconds() <= LIVE_SECONDS
+
+    def is_current(self, device_id: str) -> bool:
+        """Whether the latest session succeeded, so its values beat a cloud poll's."""
+        return self.is_live(device_id) and not self._failures.get(device_id)
+
+    def superseded(self, device_id: str, command: DeviceCommand) -> bool:
+        """Whether a later command of its kind (or, for a mode, a power-off) replaced this one.
+
+        A slow Bluetooth session must not write, or hand to the cloud, a choice
+        the user has since changed. Repeating the same choice replaces nothing.
+        """
+        kind = _command_kind(command)
+        latest = self._latest.get((device_id, kind)) if kind is not None else None
+        return latest is not None and latest != command
 
     def diagnostics(self, device_id: str) -> dict[str, Any]:
         """Local Bluetooth state for the diagnostics download (no address)."""
@@ -288,14 +327,23 @@ class DehumidifierBleManager:
     def _backed_off(self, device_id: str) -> bool:
         return time.monotonic() < self._backoff_until.get(device_id, 0)
 
-    def _note_failure(self, device_id: str, err: BaseException | str) -> None:
-        failures = self._failures.get(device_id, 0) + 1
-        self._failures[device_id] = failures
-        delay = min(BACKOFF_INITIAL * 2 ** min(failures - 1, 8), BACKOFF_MAX)
-        self._backoff_until[device_id] = time.monotonic() + delay
+    def _note_failure(self, device_id: str, err: BaseException | str, *, paused: bool = False) -> None:
+        """Count a failed session; pause Bluetooth once several fail in a row."""
         # Bleak's messages name the device's address; diagnostics carry none.
         reason = err if isinstance(err, str) else redact(f"{type(err).__name__}: {err}")
         self._last_error[device_id] = reason
+        if paused or self._backed_off(device_id):
+            # A setpoint tried during a pause must not lengthen it.
+            _LOGGER.debug("Dehumidifier BLE failed for %s (%s); already paused", device_id, reason)
+            return
+        failures = self._failures.get(device_id, 0) + 1
+        self._failures[device_id] = failures
+        if failures < FAILURES_BEFORE_PAUSE:
+            # Transport health ages out by itself if no read follows.
+            _LOGGER.debug("Dehumidifier BLE failed for %s (%s); retrying at the next read", device_id, reason)
+            return
+        delay = min(BACKOFF_INITIAL * 2 ** min(failures - FAILURES_BEFORE_PAUSE, 8), BACKOFF_MAX)
+        self._backoff_until[device_id] = time.monotonic() + delay
         self._coord._record_transport_failure(device_id, "ble", reason)
         _LOGGER.debug("Dehumidifier BLE failed for %s (%s); off for %.0f s", device_id, reason, delay)
 
@@ -338,11 +386,14 @@ class DehumidifierBleManager:
     # GATT session
     # ------------------------------------------------------------------ #
 
-    async def _async_session(self, address: str, frames: list[bytes]) -> list[bytes]:
+    async def _async_session(
+        self, address: str, frames: list[bytes], superseded: Callable[[], bool] = lambda: False
+    ) -> list[bytes]:
         """Connect, send ``frames`` one at a time, collect the replies, disconnect.
 
         Returns the replies in order; a frame the unit did not answer within
-        ``REPLY_TIMEOUT`` adds nothing.
+        ``REPLY_TIMEOUT`` adds nothing. Raises ``_Superseded`` instead of
+        writing when ``superseded()`` is true once connected.
         """
         hass: HomeAssistant = self._coord.hass
         ble_device = bluetooth.async_ble_device_from_address(hass, address, connectable=True)
@@ -364,6 +415,8 @@ class DehumidifierBleManager:
         try:
             await client.start_notify(NOTIFY_UUID, lambda _sender, data: replies.put_nowait(bytes(data)))
             answers: list[bytes] = []
+            if superseded():
+                raise _Superseded
             for frame in frames:
                 while not replies.empty():
                     replies.get_nowait()
@@ -380,7 +433,8 @@ class DehumidifierBleManager:
             return answers
         finally:
             with contextlib.suppress(Exception):
-                await client.disconnect()
+                async with asyncio.timeout(DISCONNECT_TIMEOUT):
+                    await client.disconnect()
 
     async def _async_run(
         self,
@@ -389,14 +443,17 @@ class DehumidifierBleManager:
         *,
         lock_wait: float | None = None,
         session_timeout: float = SESSION_TIMEOUT,
+        during_pause: bool = False,
+        superseded: Callable[[], bool] = lambda: False,
     ) -> list[bytes] | None:
         """One session under the device lock; None when Bluetooth is unusable.
 
         With ``lock_wait`` a session already running (the minute read) is
         waited for that long at most; a busy link then counts as unusable
-        without a failure, so the caller goes to the cloud.
+        without a failure, so the caller goes to the cloud. ``during_pause``
+        tries even while Bluetooth is paused after repeated failures.
         """
-        if self._backed_off(device_id):
+        if self._backed_off(device_id) and not during_pause:
             return None
         address = self._resolve_address(device_id)
         if address is None:
@@ -408,19 +465,23 @@ class DehumidifierBleManager:
         except TimeoutError:
             _LOGGER.debug("Dehumidifier BLE busy for %s; not waiting", device_id)
             return None
+        # The session this one waited for may have failed and started a pause.
+        paused = self._backed_off(device_id)
         try:
-            # The session this one waited for may have failed and backed off.
-            if self._backed_off(device_id):
+            if (paused and not during_pause) or superseded():
                 return None
             async with asyncio.timeout(session_timeout):
-                replies = await self._async_session(address, frames)
+                replies = await self._async_session(address, frames, superseded)
+        except _Superseded:
+            _LOGGER.debug("Dehumidifier BLE write for %s dropped; a newer command replaced it", device_id)
+            return None
         except Exception as err:  # noqa: BLE001 — any failure falls back to the cloud
-            self._note_failure(device_id, err)
+            self._note_failure(device_id, err, paused=paused)
             return None
         finally:
             lock.release()
         if not replies:
-            self._note_failure(device_id, "no reply")
+            self._note_failure(device_id, "no reply", paused=paused)
             return None
         self._note_success(device_id, replies)
         return replies
@@ -433,8 +494,11 @@ class DehumidifierBleManager:
         """Read the unit once and apply what it reported. True if it answered.
 
         A read that overlapped a command (which may have gone to the cloud while
-        this read held the link) is dropped: it can predate the change.
+        this read held the link) is dropped: it can predate the change. A read
+        never queues behind a command, where it would hold up the next one.
         """
+        if self._lock(device_id).locked():
+            return False
         generation = self._command_gen.get(device_id, 0)
         replies = await self._async_run(device_id, list(POLL_QUERIES))
         if replies is None:
@@ -488,6 +552,11 @@ class DehumidifierBleManager:
         command started meanwhile cannot clear another's marker before its caller
         reads it.
         """
+        if (kind := _command_kind(command)) is not None:
+            self._latest[device_id, kind] = command
+        if isinstance(command, PowerCommand) and not command.power_on:
+            # Not known whether a target written after "off" would start the unit.
+            self._latest[device_id, "mode"] = command
         self._command_gen[device_id] = self._command_gen.get(device_id, 0) + 1
         confirmed = await self._async_try_command(device_id, command)
         if confirmed:
@@ -504,11 +573,17 @@ class DehumidifierBleManager:
         if planned is None:
             return False
         frame, readback, check = planned
+        # Auto always carries a setpoint, which the cloud accepts but never moves
+        # on the unit, so it waits for the link and tries even during a pause.
+        # Whether the value is new cannot be told: the last one read may be old.
+        is_setpoint = isinstance(command, WorkModeCommand) and command.work_mode == WORK_MODE_AUTO
         replies = await self._async_run(
             device_id,
             [frame, *readback],
-            lock_wait=COMMAND_LOCK_WAIT,
-            session_timeout=COMMAND_SESSION_TIMEOUT,
+            lock_wait=SETPOINT_LOCK_WAIT if is_setpoint else COMMAND_LOCK_WAIT,
+            session_timeout=SETPOINT_SESSION_TIMEOUT if is_setpoint else COMMAND_SESSION_TIMEOUT,
+            during_pause=is_setpoint,
+            superseded=lambda: self.superseded(device_id, command),
         )
         if replies is None:
             return False
@@ -516,7 +591,9 @@ class DehumidifierBleManager:
         result = check(replies)
         confirmed = acked and result.endswith(" ok")
         self._last_write[device_id] = f"{frame[:7].hex()} ack={acked} {result if acked else 'not confirmed'}"
-        self._coord.apply_local_frames(device_id, [reply for reply in replies if reply[0] == 0xAA])
+        if not self.superseded(device_id, command):
+            # Else the read-back can predate what the later choice already set.
+            self._coord.apply_local_frames(device_id, [reply for reply in replies if reply[0] == 0xAA])
         if not confirmed:
             _LOGGER.debug("Dehumidifier BLE write not confirmed for %s: %s", device_id, self._last_write[device_id])
             return False

@@ -134,6 +134,8 @@ class GoveeHumidifierEntity(GoveeEntity, HumidifierEntity, RestoreEntity):
         # hides HA's humidity dial entirely — making the target UNSETTABLE
         # from the UI (issue #118 follow-up). Restored across restarts.
         self._optimistic_target: int | None = None
+        # A target still on its way to the unit (async_set_humidity in progress).
+        self._pending_target: WorkModeCommand | None = None
 
         # Build per-device maps from the capability so the entity honours
         # whatever the device actually advertises (values may vary by SKU).
@@ -293,7 +295,10 @@ class GoveeHumidifierEntity(GoveeEntity, HumidifierEntity, RestoreEntity):
             if self._auto_modevalue_is_setpoint and self.target_humidity is not None:
                 # The unit's own setpoint when it reported one, else the last
                 # user-set target, else the range minimum (see target_humidity).
-                mode_value = self.target_humidity
+                # A new target still being sent beats the one it replaces.
+                mode_value = (
+                    self._pending_target.mode_value if self._pending_target is not None else self.target_humidity
+                )
             else:
                 mode_value = (
                     state.mode_value
@@ -343,7 +348,14 @@ class GoveeHumidifierEntity(GoveeEntity, HumidifierEntity, RestoreEntity):
             )
 
         mode_command = WorkModeCommand(work_mode=auto_work_mode, mode_value=int(clamped))
-        mode_ok = await self.coordinator.async_control_device(self._device_id, mode_command)
+        self._pending_target = mode_command
+        try:
+            mode_ok = await self.coordinator.async_control_device(self._device_id, mode_command)
+        finally:
+            if self._pending_target is mode_command:
+                self._pending_target = None
+        if self.coordinator.command_superseded(self._device_id, mode_command) is True:
+            return  # dropped for a later choice (H7150 over Bluetooth)
         range_ok = False
         # A local Bluetooth write (H7150) is confirmed by reading the unit
         # back, so the cloud range hedge is not needed after one.
@@ -363,6 +375,8 @@ class GoveeHumidifierEntity(GoveeEntity, HumidifierEntity, RestoreEntity):
         )
         if not (mode_ok or range_ok):
             raise self._command_failed()
+        if self.coordinator.command_superseded(self._device_id, mode_command) is True:
+            return  # replaced while the range write was pending
         # Remember the setpoint — the poll never reports it back (#118).
         self._optimistic_target = int(clamped)
         self.async_write_ha_state()
