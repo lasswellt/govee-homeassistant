@@ -28,7 +28,7 @@ from custom_components.govee.api.ble_packet import (
 from custom_components.govee.const import (
     PTREAL_LIGHT_ZONE_SKUS,
     PTREAL_MAIN_PANEL_BIT,
-    PTREAL_RING_MASK,
+    PTREAL_RING_MASKS,
     PTREAL_SEGMENT_SKUS,
     PTREAL_ZONE_MAX_KELVIN,
     PTREAL_ZONE_MIN_KELVIN,
@@ -96,7 +96,8 @@ class TestFrames:
         assert PTREAL_MAIN_PANEL_BIT["H1252"] == 16
         assert "H1252" in PTREAL_SEGMENT_SKUS
         # Only the H1252's REST zone toggles are inert; the H1232's work.
-        assert PTREAL_LIGHT_ZONE_SKUS == frozenset({"H1252"})
+        assert PTREAL_LIGHT_ZONE_SKUS["H1252"] == 0x30
+        assert "H1232" not in PTREAL_LIGHT_ZONE_SKUS
 
     def test_unknown_zone_is_refused(self):
         with pytest.raises(ValueError):
@@ -111,7 +112,7 @@ class TestFrames:
         assert (frame[7] << 8) | frame[8] == expected
 
     def test_ring_colour_temperature_matches_the_verified_capture(self):
-        frame = build_segment_color_temp_ptreal(6500, RGBColor(0xFF, 0xFF, 0xFF), PTREAL_RING_MASK)
+        frame = build_segment_color_temp_ptreal(6500, RGBColor(0xFF, 0xFF, 0xFF), PTREAL_RING_MASKS["H1252"])
         assert bytes(frame).hex(" ") == "33 05 15 01 ff ff ff 19 64 ff ff ff ff ff 00 00"
 
 
@@ -289,7 +290,7 @@ class TestZoneColourTemperature:
             packet = base64.b64decode(call.args[2])
             mask_at = 12 if packet[3] == 0x01 else 5
             mask = int.from_bytes(packet[mask_at : mask_at + 3], "little")
-            assert mask == PTREAL_RING_MASK
+            assert mask == PTREAL_RING_MASKS["H1252"]
             assert not mask & (1 << 16)
 
     @pytest.mark.asyncio

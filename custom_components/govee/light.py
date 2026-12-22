@@ -40,9 +40,9 @@ from .const import (
     DEFAULT_SEGMENT_MODE,
     DOMAIN,
     MAIN_LIGHT_TOGGLE_SKUS,
-    PTREAL_LIGHT_ZONE_SKUS,
     PTREAL_MAIN_PANEL_BIT,
     PTREAL_ONLY_SEGMENT_SKUS,
+    PTREAL_RING_MASKS,
     PTREAL_ZONE_MAX_KELVIN,
     PTREAL_ZONE_MIN_KELVIN,
     SEGMENT_MODE_BOTH,
@@ -127,7 +127,7 @@ async def async_setup_entry(
                 # over ptReal, alongside the ring segments created elsewhere
                 # in this function (issue #223).
                 entities.append(GoveeMainPanelLight(coordinator, device))
-            if device.sku.upper() in PTREAL_LIGHT_ZONE_SKUS:
+            if device.sku.upper() in PTREAL_RING_MASKS:
                 # H1252: the ring as one light, next to the main panel above
                 # (issue #223).
                 entities.append(GoveeRingLight(coordinator, device))
