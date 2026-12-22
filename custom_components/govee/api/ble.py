@@ -69,7 +69,7 @@ from .ble_crypto import (
 )
 from .ble_crypto_v1 import GoveeBLEV1Session, async_establish_v1_session
 from .ble_packet import build_dreamview_packet, build_packet
-from .ble_status import H6104Report, decode_h6104_status
+from .ble_status import H6104Report, H6604_HDMI_SIGNAL_QUERY, decode_h6104_status, decode_h6604_hdmi_signal
 
 if TYPE_CHECKING:
     from bleak.backends.device import BLEDevice
@@ -302,6 +302,7 @@ class GoveeBLEDevice:
         self._idle_disconnect_task: asyncio.Task[None] | None = None
         self._idle_disconnected = False
         self._report_callbacks: list[Callable[[H6104Report], None]] = []
+        self._hdmi_signal_callbacks: list[Callable[[bool], None]] = []
         self._pending_status: tuple[bytes, asyncio.Future[H6104Report]] | None = None
         self._power_read_validated = False
         self._status_frames: deque[str] = deque(maxlen=12)
@@ -358,6 +359,83 @@ class GoveeBLEDevice:
     def register_report_callback(self, callback: Callable[[H6104Report], None]) -> None:
         """Receive device reports separately from optimistic state callbacks."""
         self._report_callbacks.append(callback)
+
+    def register_hdmi_signal_callback(self, callback: Callable[[bool], None]) -> None:
+        """Receive the H6604 HDMI signal flag from reads and device notifications."""
+        self._hdmi_signal_callbacks.append(callback)
+
+    def _on_v1_report(self, frame: bytes) -> None:
+        """A read reply or device notification on a live v1 link, in receive order."""
+        signal = decode_h6604_hdmi_signal(frame)
+        if signal is not None:
+            self._emit_hdmi_signal(signal)
+
+    def _emit_hdmi_signal(self, signal: bool) -> None:
+        for callback in self._hdmi_signal_callbacks:
+            try:
+                callback(signal)
+            except Exception:
+                _LOGGER.exception("Error applying H6604 HDMI signal")
+
+    async def async_read_hdmi_signal(self) -> bool | None:
+        """Read whether the H6604's selected HDMI input has a picture, without changing the box.
+
+        A link this read opens is released straight away instead of being held
+        for ``DISCONNECT_DELAY``, so a periodic read never keeps the box's only
+        Bluetooth connection from the Govee app or a proxy slot. A link that is
+        already open (a recent command) keeps its own idle timer untouched. The
+        reply reaches listeners through the session's report callback, in
+        receive order with any notification. A missing reply is ``None``,
+        never "no signal".
+        """
+        if self._sku != "H6604":
+            return None
+        async with self._lock:
+            opened = not self.is_connected
+            try:
+                client = await self._ensure_connected()
+                session = self._session
+                if not isinstance(session, GoveeBLEV1Session):
+                    return None
+                try:
+                    reply = await session.async_query(
+                        client,
+                        self._write_uuid,
+                        H6604_HDMI_SIGNAL_QUERY,
+                        accept=lambda frame: decode_h6604_hdmi_signal(frame) is not None,
+                    )
+                except BaseException:
+                    # A late reply must not settle a later read on this link.
+                    await self._release_link()
+                    raise
+            finally:
+                if opened and self._client is not None:
+                    self._cancel_disconnect_timer()
+                    self._idle_disconnected = True
+                    await self._release_link()
+        return decode_h6604_hdmi_signal(reply)
+
+    async def _release_link(self) -> None:
+        """Disconnect under the caller's lock and finish even if the caller is cancelled.
+
+        A cancelled caller (e.g. a timeout around a read) would otherwise
+        abandon a client that is still connected while forgetting it, leaving
+        the box's only connection held with no owner to release it.
+        """
+        task = asyncio.get_running_loop().create_task(self._disconnect_client())
+        cancelled = False
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                # Keep owning the cleanup through repeated cancellations
+                # (a read deadline, then an unload); re-raise once it's done.
+                cancelled = True
+            except Exception:  # surfaced by task.result() below
+                pass
+        if cancelled:
+            raise asyncio.CancelledError
+        task.result()
 
     def _emit_report(self, report: H6104Report) -> None:
         for callback in self._report_callbacks:
@@ -566,7 +644,7 @@ class GoveeBLEDevice:
                 # This verified v1 SKU has no 2b12 version characteristic. An
                 # encrypted advertisement alone cannot distinguish v1 from v2.
                 self._session = await async_establish_v1_session(
-                    self._client, WRITE_CHARACTERISTIC_UUID, READ_CHARACTERISTIC_UUID
+                    self._client, WRITE_CHARACTERISTIC_UUID, READ_CHARACTERISTIC_UUID, on_report=self._on_v1_report
                 )
             elif await async_supports_encryption(self._client):
                 self._session = await async_establish_session(
@@ -780,3 +858,4 @@ class GoveeBLEDevice:
             self._idle_disconnected = False
             await self._disconnect_client()
             self._report_callbacks.clear()
+            self._hdmi_signal_callbacks.clear()

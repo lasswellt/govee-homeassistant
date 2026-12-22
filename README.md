@@ -76,7 +76,7 @@ Govee in Home Assistant has several integrations, and it's easy to pick one that
 
 | Category | Examples | Entities you get |
 |---|---|---|
-| **Lights** (strips, bulbs, bars, TV backlights, sync boxes) | H619x, H61xx, H6058, H6099, H66A0, H6604 | Light (on/off, brightness, RGB, color temp), scene & DIY selectors, music‑mode switch, DreamView switch; sync boxes return to their HDMI/Video source when you clear the scene |
+| **Lights** (strips, bulbs, bars, TV backlights, sync boxes) | H619x, H61xx, H6058, H6099, H66A0, H6604 | Light (on/off, brightness, RGB, color temp), scene & DIY selectors, music‑mode switch, DreamView switch; sync boxes return to their HDMI/Video source when you clear the scene, and the H6604 can report its HDMI signal (opt-in) |
 | **RGBIC lights** | H619C, H6198, H60A6, H1270 | Everything above **plus** per‑segment color control (see [Segments](#rgbic-segment-control)); Ceiling Light Pro (H60A6) adds main‑light and ambient/backlight‑ring switches that show the light's own report with account login (optimistic with an API key only), and the H1270 gets an independently switchable main panel |
 | **Bubble projector** | H1811 | Whole‑projector light, scene selectors and, with account login, five ambient lights and a **Bubble light** (color and brightness each) plus **Bubble flow** and **Bubble direction** controls (see [H1811 projector](#h1811-bubble-projector)) |
 | **Multi‑zone lamps** | H60B0, H60B2, H60B3 | Per‑zone on/off switches (Light Zone 1/2/3); the H60B3 uplighter adds Nebula/Side/Bottom light switches, the H60B0 Ripple and Side lights (color, color temperature, brightness) and a Bottom light (color temperature, brightness), any two on at once as on the lamp |
@@ -165,6 +165,7 @@ After setup, open **Settings** > **Devices & services** > **Govee Cloud Integrat
 | **Confirm light commands and resend dropped ones** | `off` | After a power-off, brightness, colour or colour-temperature command to a light, waits a few seconds for the light's own AWS IoT report and resends the command once over the cloud API if it still shows the old value. See [Confirming light commands](#confirming-light-commands-confirm_commands). |
 | **LAN device addresses / subnets (advanced)** | *(blank)* | Only needed when LAN‑enabled devices sit on a different subnet/VLAN than Home Assistant. Comma‑separated IPs, broadcast addresses, and/or CIDR subnets (/24 or smaller). Leave blank when everything shares HA's network — discovery is automatic. Enter `off` to disable LAN discovery and local control entirely. Pin a device with `device_id=ip` (for example `AA:BB:CC:DD:EE:FF:00:11=10.20.0.51`) when its scan reply cannot cross the VLAN; add a trailing `!` only for firmware that accepts LAN commands but never answers a status read, which turns off the LAN health checks for that device. |
 | **Bluetooth-only devices (advanced)** | *(blank)* | Only for an H6604 AI Sync Box the Govee cloud no longer lists, for example after it was paired to Matter. Enter its Govee device ID (`AA:BB:CC:DD:EE:FF:00:11`) or Bluetooth MAC (`AA:BB:CC:DD:EE:FF`), comma‑separated. It gets a **DreamView** switch that returns it to video sync over Bluetooth, through a connectable adapter or ESPHome Bluetooth proxy in range. The box is never polled over the cloud, and an entry the cloud does list is ignored. |
+| **Report H6604 HDMI signal over Bluetooth** | `off` | Adds an **HDMI signal** sensor to each H6604 AI Sync Box, read over Bluetooth. See [H6604 HDMI signal](#h6604-ai-sync-box-hdmi-signal-sensor). |
 
 RGBIC devices get a second step after submitting, where you choose a **segment mode** for each device individually — see [Segments](#rgbic-segment-control).
 
@@ -191,6 +192,17 @@ Only **colour and video sync** are hardware-verified over direct Bluetooth. Powe
 When Bluetooth is ineligible (for example out of range or in retry backoff), cloud-listed boxes retain the previous REST/AWS IoT DreamView path and HDMI-source scene-clear fallback. Those paths are not proof that video sync was restored. An attempted BLE video write that fails does **not** fall back or clear the scene. Bluetooth-only boxes never fall back to the cloud: before their first connectable advertisement, or while Bluetooth is unavailable, commands raise a translated error. Their availability follows current Bluetooth presence/connection and retry backoff, not the last optimistic online flag.
 
 The H6604-specific video frame also applies to AWS IoT passthrough when direct Bluetooth is not used. That passthrough frame has **not** been hardware-tested; only the direct-BLE colour/video path has.
+
+### H6604 AI Sync Box: HDMI signal sensor
+
+When its HDMI source stops (a PC or console asleep), the box stays powered on and in video mode and goes dark by itself, so power and DreamView keep reporting "on". Turn on **Govee → Configure → Report H6604 HDMI signal over Bluetooth** to add an **HDMI signal** binary sensor to each H6604: on while the selected HDMI input has a picture, off when it doesn't. It is the same flag behind the Govee app's "HDMI port is not connected to the playback source" notice.
+
+- Needs a connectable Bluetooth adapter or ESPHome Bluetooth proxy in range. Works for cloud-listed and Bluetooth-only boxes.
+- Read once per poll (60 s by default). A connection opened only for the read is released straight away, so the Govee app and other proxy users aren't locked out; a connection already open for a command is reused and not extended. While a connection is open the box also announces changes itself, and the sensor updates at once.
+- Unknown until the first reply. A missed read keeps the last value; the sensor goes unavailable when Bluetooth can't reach the box or the last reading is older than three polls (at least five minutes). A missed read never counts as "no signal" and doesn't delay later commands.
+- It reports whether the selected input has a picture, not whether the LEDs are lit (brightness, scenes and colour modes are separate).
+
+Hardware-verified on one H6604 (firmware 1.01.02, paired to Matter, through an ESPHome proxy) with one HDMI input. Other firmware and inputs are untested.
 
 ### Experimental H6104 TV backlight Bluetooth control
 

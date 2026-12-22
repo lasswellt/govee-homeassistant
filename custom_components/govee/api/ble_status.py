@@ -65,3 +65,32 @@ def decode_h6104_status(
     if mode in (4, 0x0A):
         return H6104Report(mode="scene" if mode == 4 else "diy")
     return None
+
+
+# H6604 (AI Sync Box 2) HDMI input signal. The reply to the read ``aa a9 03`` and
+# the unsolicited notification ``ee 30 03`` carry the same body: byte 5 bit 7 is
+# set while the selected HDMI input has a picture. Captured from the Govee app
+# (iOS Bluetooth log) and confirmed with the PC asleep and awake: ``02 01 80`` with
+# a picture, ``02 01 00`` without one; the app shows "HDMI-1 port is not connected
+# to the playback source" in the second case. Power and mode stay on/video either way.
+H6604_HDMI_SIGNAL_QUERY: bytes = bytes([0xAA, 0xA9, 0x03])
+_H6604_HDMI_SIGNAL_HEADERS: tuple[bytes, ...] = (H6604_HDMI_SIGNAL_QUERY, bytes([0xEE, 0x30, 0x03]))
+
+
+def decode_h6604_hdmi_signal(frame: bytes) -> bool | None:
+    """Return the H6604 HDMI signal flag from a checksummed reply or notification, else None.
+
+    Only the captured layout is accepted: ``02 <input 1-4> <00|80>`` then zero
+    padding. The padded query itself (``aa a9 03 00 ...``) and any other body
+    are unknown, never "no signal".
+    """
+    if len(frame) != 20 or frame[:3] not in _H6604_HDMI_SIGNAL_HEADERS:
+        return None
+    checksum = 0
+    for value in frame:
+        checksum ^= value
+    if checksum:
+        return None
+    if frame[3] != 0x02 or not 1 <= frame[4] <= 4 or frame[5] not in (0x00, 0x80) or any(frame[6:19]):
+        return None
+    return frame[5] == 0x80

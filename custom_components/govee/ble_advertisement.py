@@ -330,6 +330,10 @@ class BleAdvertisementHandler:
                 sku=ble_sku,
             )
             changed = True
+            if ble_sku == "H6604":
+                coord._ble_devices[matched_id].register_hdmi_signal_callback(
+                    partial(coord._apply_h6604_hdmi_signal, matched_id)
+                )
             if ble_sku == "H6104":
                 coord._ble_devices[matched_id].register_report_callback(
                     partial(coord._apply_h6104_ble_report, matched_id)
