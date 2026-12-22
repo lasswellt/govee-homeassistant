@@ -255,6 +255,17 @@ class TestRedactBffValues:
             "topic": "[REDACTED]",
         }
 
+    @pytest.mark.parametrize(
+        "key",
+        ["manualCode", "discriminator", "matterId", "matterQrCode", "setupCode", "passcode", "pinCode", "pairingCode"],
+    )
+    @pytest.mark.parametrize("value", ["12345678901", 1234])
+    def test_matter_pairing_data_is_masked(self, key, value):
+        """The setup code pairs the device, and it arrives as text or a number."""
+        raw = {"deviceSettings": json.dumps({key: value, "battery": 90, "pactCode": 3})}
+
+        assert _redact_bff_values(raw) == {"deviceSettings": {key: "[REDACTED]", "battery": 90, "pactCode": 3}}
+
     def test_non_string_and_mac_shaped_keys_are_dropped(self):
         assert _redact_bff_values({1: "one", "AA:BB:CC:DD:EE:FF": {"tem": 1}, "hum": 40}) == {"hum": 40}
 

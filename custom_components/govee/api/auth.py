@@ -167,6 +167,18 @@ _BFF_PII_KEY_SUBSTRINGS = (
     "latitude",
     "longitude",
     "email",
+    "password",
+    # Matter pairing data: the setup code commissions the device, so it is a
+    # credential. Govee sends manualCode, discriminator and matterId; the rest
+    # are the other names the same data goes by.
+    "matter",
+    "manualcode",
+    "discriminator",
+    "passcode",
+    "pincode",
+    "setupcode",
+    "qrcode",
+    "pairing",
 )
 
 
