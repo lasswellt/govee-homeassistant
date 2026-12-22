@@ -175,7 +175,7 @@ from .const import (
     PTREAL_LIGHT_ZONE_SKUS,
     PTREAL_MAIN_PANEL_BIT,
     PTREAL_ONLY_SEGMENT_SKUS,
-    PTREAL_RING_MASK,
+    PTREAL_RING_MASKS,
     PTREAL_BATCH_SEGMENT_SKUS,
     SEGMENT_FRAMES_MASKED,
     SEGMENT_FRAMES_SIDE_LIGHT,
@@ -316,7 +316,7 @@ class _ProjectorBatch:
     commands: list[DeviceCommand] = dataclasses.field(default_factory=list)
 
 
-# Toggle instance -> ``33 30`` zone byte for PTREAL_LIGHT_ZONE_SKUS (issue #223).
+# Toggle instance -> zone byte of the PTREAL_LIGHT_ZONE_SKUS zone frame (issue #223).
 _PTREAL_LIGHT_ZONES: Final = {
     INSTANCE_MAIN_LIGHT_TOGGLE: LIGHT_ZONE_MAIN,
     INSTANCE_BACKGROUND_LIGHT_TOGGLE: LIGHT_ZONE_RING,
@@ -6198,19 +6198,18 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         brightness: int | None = None,
         kelvin: int | None = None,
     ) -> bool:
-        """Write the whole RGBIC ring of a ``PTREAL_LIGHT_ZONE_SKUS`` fixture over ptReal.
+        """Write the whole RGBIC ring of a ``PTREAL_RING_MASKS`` fixture over ptReal.
 
-        One masked frame per value covers every ring segment
-        (``PTREAL_RING_MASK``, bits 0-15), so the ring changes in one step and
-        the main panel's bit is never set (issue #223). Returns False when
-        the SKU is not in ``PTREAL_LIGHT_ZONE_SKUS``, the BLE passthrough is
-        down, or any frame fails to send.
+        One masked frame per value covers every ring segment, so the ring
+        changes in one step and the main panel's bit is never set (issue
+        #223). Returns False when the SKU is not in ``PTREAL_RING_MASKS``,
+        the BLE passthrough is down, or any frame fails to send.
         """
         device = self._devices.get(device_id)
-        if not device or device.sku.upper() not in PTREAL_LIGHT_ZONE_SKUS:
+        if not device or device.sku.upper() not in PTREAL_RING_MASKS:
             return False
         return await self._async_set_ptreal_zone(
-            device, PTREAL_RING_MASK, rgb=rgb, brightness=brightness, kelvin=kelvin
+            device, PTREAL_RING_MASKS[device.sku.upper()], rgb=rgb, brightness=brightness, kelvin=kelvin
         )
 
     async def _async_set_ptreal_zone(
@@ -6246,17 +6245,18 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         return True
 
     async def _try_ptreal_light_zone(self, device_id: str, device: GoveeDevice, command: ToggleCommand) -> bool:
-        """Switch a Ceiling Light Pro zone with the app's ``33 30`` frame (issue #223).
+        """Switch a main light or ring with the SKU's ptReal zone frame (``PTREAL_LIGHT_ZONE_SKUS``).
 
         The SKUs in ``PTREAL_LIGHT_ZONE_SKUS`` accept ``mainLightToggle`` /
         ``backgroundLightToggle`` over REST with HTTP 200 and then ignore
-        them. Returns False, leaving REST to carry the command, when the SKU
+        them (issue #223). Returns False, leaving REST to carry the command, when the SKU
         or toggle is not affected or the passthrough is down or fails.
         """
         zone = _PTREAL_LIGHT_ZONES.get(command.toggle_instance)
-        if zone is None or device.sku.upper() not in PTREAL_LIGHT_ZONE_SKUS or not self._ble_manager.available:
+        opcode = PTREAL_LIGHT_ZONE_SKUS.get(device.sku.upper())
+        if zone is None or opcode is None or not self._ble_manager.available:
             return False
-        packet = build_packet(build_light_zone_ptreal(zone, command.enabled))
+        packet = build_packet(build_light_zone_ptreal(zone, command.enabled, opcode))
         ok = await self._ble_manager.async_send_ble_packet(device_id, device.sku, encode_packet_base64(packet))
         self._record_local_command(
             device_id,
@@ -6264,7 +6264,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             "mqtt",
             command,
             delivered=ok,
-            detail=f"ptReal 33 30 {zone:02x} {int(command.enabled):02x}",
+            detail=f"ptReal 33 {opcode:02x} {zone:02x} {int(command.enabled):02x}",
         )
         if not ok:
             return False

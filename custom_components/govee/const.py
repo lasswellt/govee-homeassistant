@@ -340,23 +340,23 @@ PTREAL_BATCH_SEGMENT_SKUS: Final = {
 # H1232 and the H1252 (#223).
 PTREAL_MAIN_PANEL_BIT: Final = {"H1232": 16, "H1252": 16}
 
-# The ring of those fixtures: internal segments 1-16, bits 0-15 of the mask.
-# Fixed, never derived from a segment count, so a ring write can never carry
-# the main panel's bit.
-PTREAL_RING_MASK: Final = 0xFFFF
+# The ring of the fixtures with a ring light, as one mask per SKU: internal
+# segments 1-16 (bits 0-15) on the H1252. Fixed per SKU, never derived from a
+# segment count, so a ring write can never carry the main panel's bit.
+PTREAL_RING_MASKS: Final = {"H1252": 0xFFFF}
 
-# SKUs whose mainLightToggle / backgroundLightToggle the Platform API accepts
-# (HTTP 200 "success") but ignores, while the app's ``33 30 <zone> <on>``
-# ptReal frame switches each zone (zone 0 = main panel, 1 = ring). The device
-# reports both zones in an ``aa 30 <main> <ring>`` status frame. Verified on
-# an H1252 (#223); the H1232's REST toggles work.
-PTREAL_LIGHT_ZONE_SKUS: Final = frozenset({"H1252"})
+# SKUs whose mainLightToggle / backgroundLightToggle go as the app's ptReal
+# zone frame ``33 <opcode> <zone> <on>`` instead of REST (zone 0 = main
+# light, 1 = ring). SKU -> opcode.
+# - H1252 (#223): ``33 30``; the Platform API accepts the REST toggles with
+#   HTTP 200 and ignores them (the H1232's REST toggles work). The device
+#   reports both zones in an ``aa 30 <main> <ring>`` status frame.
+PTREAL_LIGHT_ZONE_SKUS: Final = {"H1252": 0x30}
 # SKUs whose ``aa 30 <main> <ring>`` zone frame in the AWS IoT push is read
-# back into the main/background light switches. A superset of
-# PTREAL_LIGHT_ZONE_SKUS: the H60A6 Ceiling Light's REST toggles work, so it
-# keeps the REST write path, but the poll returns "" for both toggles and the
-# push frame is the only live report of each zone.
-LIGHT_ZONE_FRAME_SKUS: Final = PTREAL_LIGHT_ZONE_SKUS | frozenset({"H60A6"})
+# back into the main/background light switches. The H60A6 Ceiling Light's
+# REST toggles work, so it keeps the REST write path, but the poll returns ""
+# for both toggles and the push frame is the only live report of each zone.
+LIGHT_ZONE_FRAME_SKUS: Final = frozenset({"H1252", "H60A6"})
 
 # SKUs whose ripple light's flow speed the app sets with ``33 05 2c 01 03
 # <0-100>`` over ptReal; the Platform API has no capability for it and reads
