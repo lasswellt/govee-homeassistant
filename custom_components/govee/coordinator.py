@@ -8312,6 +8312,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         return True
 
     async def async_send_raw_ptreal(self, device_id: str, frame: bytes | list[bytes]) -> bool:
+        """Send raw ptReal frame(s) to a device; True if they went out (see ``_async_send_ptreal``)."""
+        return await self._async_send_ptreal(device_id, frame) is not None
+
+    async def _async_send_ptreal(self, device_id: str, frame: bytes | list[bytes]) -> str | None:
         """Send raw ptReal BLE frame(s) to a device (developer/debug aid).
 
         This is a debug path for issue #208 (H7026 and similar RGBIC devices
@@ -8339,27 +8343,28 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 first 19.
 
         Returns:
-            True if the frame(s) were sent successfully.
+            ``"lan"`` or ``"mqtt"`` for the transport that carried the
+            frame(s), or None if they were not sent.
         """
         device = self._devices.get(device_id)
         if not device or device.is_group:
             _LOGGER.debug("Unknown or group device for raw ptReal: %s", device_id)
-            return False
+            return None
 
         frames = frame if isinstance(frame, list) else [frame]
         if not frames:
             _LOGGER.debug("No raw ptReal frames for %s", device_id)
-            return False
+            return None
 
         packets: list[bytes] = []
         for raw in frames:
             if not raw or len(raw) > 20:
                 _LOGGER.debug("Invalid raw ptReal frame length for %s: %d bytes", device_id, len(raw))
-                return False
+                return None
             if len(raw) == 20:
                 if calculate_checksum(list(raw[:19])) != raw[19]:
                     _LOGGER.debug("Invalid raw ptReal checksum for %s", device_id)
-                    return False
+                    return None
                 packets.append(bytes(raw))
             else:
                 packets.append(build_packet(list(raw)))
@@ -8371,7 +8376,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             if await self._lan_client.async_send_command(lan_ip, "ptReal", {"command": encoded}):
                 self._record_transport_send(device_id, "lan")
                 _LOGGER.debug("Sent %d raw ptReal frame(s) to %s over LAN", len(packets), device_id)
-                return True
+                return "lan"
             self._record_transport_failure(device_id, "lan", "send_failed")
 
         if not self._ble_manager.available:
@@ -8379,7 +8384,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 "Cannot send raw ptReal for %s: AWS IoT passthrough not connected",
                 device_id,
             )
-            return False
+            return None
 
         payload: str | list[str] = encoded if isinstance(frame, list) else encoded[0]
         result: bool = await self._ble_manager.async_send_ble_packet(device_id, device.sku, payload)
@@ -8391,7 +8396,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             "ok" if result else "failed",
         )
 
-        return result
+        return "mqtt" if result else None
 
     def _lan_ptreal_ip(self, device_id: str, device: GoveeDevice) -> str | None:
         """Return the LAN IP to carry a raw ptReal write, or None to use AWS IoT.
