@@ -2223,6 +2223,15 @@ Key observations:
 - Has both `gradientToggle` AND `dreamViewToggle` (hardware HDMI passthrough)
 - `dreamViewToggle` is accepted (HTTP 200) but inert: the light answers `33 60 01 00…` for both on and off and never enters screen sync (issue #213). The integration skips it (`PTREAL_DREAMVIEW_SKUS`) and sends the `33 05 00` video-mode frame over AWS IoT instead (unverified on hardware; `33 60 01 01 01…`, the frame the H2A41 reports when the app starts screen sync, is the other candidate); off restores the last colour
 
+#### H605C — TV Backlight (Envisual T2)
+
+Video modes, AI Filter and blank-screen auto-off, captured and read back by the reporter of #382 (Wi-Fi hardware 1.03.30, BLE hardware 3.02.01). Offsets are zero-based; frames are padded to 19 bytes plus the XOR checksum.
+
+- **Video mode:** `33 05 00 <style> <mode> 64 00 01 00 32 32 32 32`, reported as `aa 05 00` with the same bytes. Style: `00` Vivid, `01` Single colour, `02` Smooth. Mode: `00` Movie, `01` Game. All six combinations are verified. Byte 5 (`64`) is probably the saturation; bytes 6–12 are not decoded, so the integration sends back whatever the light last reported there. The H6099 layout does not apply, and the generic frame `33 05 00 01 00 64` is Single colour + Movie here.
+- **AI Filter** (not implemented): `33 a9 10 0f <on> <8 profile bytes> <6 timestamp bytes>`, reported as `aa a9 10 0f`. Off is `00` plus eight zero bytes. Football Match is `01 35 26 13 1e 2d 01 00 00` (write verified); Rocky is `01 2b 0f 18 1e 76 00 00 00` (captured only). The timestamp looks like year (LE), month, day, hour, minute.
+- **Blank-screen auto-off** (not implemented): `33 a9 0a 06 <on> 01 <seconds> 00 78 00`, reported as `aa a9 0a 06`. `1e` = 30 s, `3c` = 60 s. Turning it on with 30 s is verified; turning it off by command is not.
+- One push carries several `aa a9` frames, so match on four bytes. Pushes with only `bsDetectType` / `bsOnOff` carry no mode.
+
 #### H605B — DreamView screen sync note
 
 Diagnostics show `dreamViewToggle` 0 accepted (HTTP 200) but an `aa 05 00` MQTT op frame
@@ -2768,6 +2777,15 @@ accounts see one per hour, at hh:56). These frames are the **origin** of the
 reading everything else mirrors: the cloud copy in BFF `lastDeviceData` lands
 5–7 minutes later, and for some accounts Govee never fills it at all, leaving a
 gateway-bridged H5310 with no reading source whatsoever (#151).
+
+On one account (#353, H5044 firmware 1.04.11) the frames stopped on 26 Sep 2026
+and the cloud copy did not. A router capture there showed the gateway holding a
+connection to AWS IoT and sending one 453-byte packet near its hourly slot,
+while the account topic received nothing, and a separate HTTPS upload just before
+the cloud reading changed. Another account still got `ee34` frames that week.
+`govee.request_status` on the gateway, or on a sensor behind it, publishes the
+status query to the gateway's topic. Whether AWS IoT allows that is not known; a
+refusal drops the session and shows in the diagnostics as a status query strike.
 
 ```
 ee 34 00 08 00 64 29 15 c2 6a 7e ca 3c 89 ba cc ff 80 00 2a
@@ -4820,9 +4838,9 @@ Model-specific behaviour is kept in named allow-lists, all in `custom_components
 | `PTREAL_MAIN_PANEL_BIT` | H1232, H1252 (bit 16) | The 17th internal segment is the main panel, addressed by bit 16 of the same mask | #223 |
 | `PTREAL_LIGHT_ZONE_SKUS` | H1252 | `mainLightToggle` / `backgroundLightToggle` are accepted and ignored; zones switch with `33 30 <zone> <on>` and report as `aa 30 <main> <ring>` | #223 |
 | `LIGHT_ZONE_FRAME_SKUS` | H1252, H60A6 | The main/background light switches follow the `aa 30 <main> <ring>` frame of the AWS IoT push. The H60A6 keeps its REST toggles (they work) and reports `00 00` while powered off | #223 |
-| `DREAMVIEW_STATE_FROM_FRAMES_SKUS` | H66A0, H6099 | The DreamView switch follows the light's own `aa 05 <mode>` report instead of optimistic state | #213, #241 |
+| `DREAMVIEW_STATE_FROM_FRAMES_SKUS` | H605C, H66A0, H6099 | The DreamView switch follows the light's own `aa 05 <mode>` report instead of optimistic state | #213, #241 |
 | `FRAME_DREAMVIEW_SKUS` | H6099 | Video mode is read from the light's own `aa 05` status frame (`aa 05 00 …` = video on, identical in two users' captures); the account list carries no DreamView state | #241 |
-| `PTREAL_DREAMVIEW_SKUS` | H66A0, H6099 | REST `dreamViewToggle` is skipped; ON sends the video-mode frame over AWS IoT, OFF restores the last colour. ON (the H66A0's `33 05 00 01 00 64` frame) is unverified on hardware, and on the H6099 unverified too | #213, #241 |
+| `PTREAL_DREAMVIEW_SKUS` | H605C, H66A0, H6099 | REST `dreamViewToggle` is skipped; ON sends the video-mode frame over AWS IoT, OFF restores the last colour. ON (the H66A0's `33 05 00 01 00 64` frame) is unverified on hardware, and on the H6099 unverified too; the H605C's six ON frames are verified by read-back | #213, #241, #382 |
 | `DREAMVIEW_OFF_VIA_COLOUR_SKUS` | H605B | DreamView OFF over REST is accepted but the light stays in video mode; OFF is rerouted to the colour-restore path, ON stays on REST | #220 |
 | `MQTT_STATUS_QUERY_EXCLUDED_SKUS` | H5074, H5075, H5108, H5110, H5111, H5220 | Never sent an AWS IoT status query: these BLE/gateway-bridged sensors have a topic they never answer, and AWS closes the session on each query. Readings still come through the cloud poll | #195, #197, #237 |
 | `MAIN_LIGHT_TOGGLE_SKUS` | H1270 | `mainLightToggle` / `backgroundLightToggle` are inert and `powerSwitch` is whole-fixture; a dedicated main-panel light entity switches the panel through the whole-device colour channel (`GoveeMainLightEntity`, `light.py`) | #131 |

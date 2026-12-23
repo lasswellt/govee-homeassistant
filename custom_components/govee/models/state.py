@@ -71,7 +71,7 @@ MODE_REPORT_DIY = 0x0A
 MODE_REPORT_PLAIN_COLOUR = frozenset({0x02, 0x15})
 
 
-def _mode_report(frames: Iterable[bytes]) -> bytes | None:
+def mode_report(frames: Iterable[bytes]) -> bytes | None:
     """The first ``aa 05`` mode report among ``op.command`` frames: 20 bytes with a valid XOR checksum."""
     return _checked_frame(frames, 0x05)
 
@@ -855,7 +855,7 @@ class GoveeDeviceState:
         Returns:
             True if ``dreamview_enabled`` changed.
         """
-        report = _mode_report(frames)
+        report = mode_report(frames)
         if report is None:
             return False
         enabled = report[2] == 0x00
@@ -901,7 +901,7 @@ class GoveeDeviceState:
         Returns:
             True if the scene, DIY or music state changed.
         """
-        report = _mode_report(frames)
+        report = mode_report(frames)
         if report is None:
             return False
         before = self._scene_fields()

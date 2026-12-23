@@ -231,7 +231,13 @@
           "part_movie": "Part, pel·lícula",
           "part_game": "Part, joc",
           "all_movie": "Tot, pel·lícula",
-          "all_game": "Tot, joc"
+          "all_game": "Tot, joc",
+          "vivid_movie": "Viu, pel·lícula",
+          "vivid_game": "Viu, joc",
+          "smooth_movie": "Suau, pel·lícula",
+          "smooth_game": "Suau, joc",
+          "single_color_movie": "Un sol color, pel·lícula",
+          "single_color_game": "Un sol color, joc"
         }
       },
       "kettle_brew_mode": {

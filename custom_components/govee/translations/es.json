@@ -231,7 +231,13 @@
           "part_movie": "Parcial, película",
           "part_game": "Parcial, juego",
           "all_movie": "Todo, película",
-          "all_game": "Todo, juego"
+          "all_game": "Todo, juego",
+          "vivid_movie": "Vivo, película",
+          "vivid_game": "Vivo, juego",
+          "smooth_movie": "Suave, película",
+          "smooth_game": "Suave, juego",
+          "single_color_movie": "Un solo color, película",
+          "single_color_game": "Un solo color, juego"
         }
       },
       "kettle_brew_mode": {

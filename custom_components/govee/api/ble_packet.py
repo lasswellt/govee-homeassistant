@@ -34,15 +34,19 @@ DREAMVIEW_INDICATOR = 0x00  # Video mode indicator (0x04 is a scene preset!)
 DREAMVIEW_SEGMENTS_ALL = 0x01  # 0x00 = partial, 0x01 = all segments
 DREAMVIEW_STYLE_MOVIE = 0x00  # 0x00 = movie, 0x01 = game
 DREAMVIEW_SATURATION_MAX = 0x64  # Saturation, 0x00-0x64
-# Per-model ON frames that replace the generic one. The H6099 enters video mode
-# on the generic frame but shows nothing (the app lists neither Part nor All);
-# this frame, posted and confirmed on two H6099s, starts the sync (#241).
+# Per-model ON frames that replace the generic one. Models with several sync
+# modes have theirs in DREAMVIEW_SYNC_MODE_FRAMES: the H6099 enters video mode on
+# the generic frame but shows nothing (the app lists neither Part nor All, #241),
+# and on the H605C the generic frame is the single-colour style (#382).
 DREAMVIEW_FRAME_OVERRIDES: dict[str, tuple[int, ...]] = {
     # AI Sync Box 2: same layout as the H6099 (byte 5 = saturation, 0x50 = 80%). The short frame left neither
     # Part nor All selected and the backlight one solid colour; this one restores Part sync (owner-verified 2026-12-05).
     "H6604": (0x33, 0x05, 0x00, 0x01, 0x08, 0x50, 0x00, 0x02),
-    "H6099": (0x33, 0x05, 0x00, 0x01, 0x08, 0x64, 0x00, 0x02),  # Part + Game
 }
+
+# Bytes 5-12 of every H605C video frame captured (#382): 0x64 is probably the
+# saturation, the rest is not decoded.
+_H605C_VIDEO_SETTINGS: tuple[int, ...] = (0x64, 0x00, 0x01, 0x00, 0x32, 0x32, 0x32, 0x32)
 
 # Sync modes the app offers, per model: Part (zone aware) or All (average
 # screen colour), each as Movie (smooth) or Game (fast). Byte 3 is Movie 00 /
@@ -55,7 +59,24 @@ DREAMVIEW_SYNC_MODE_FRAMES: dict[str, dict[str, tuple[int, ...]]] = {
         "all_movie": (0x33, 0x05, 0x00, 0x00, 0x09, 0x64, 0x00, 0x02),
         "all_game": (0x33, 0x05, 0x00, 0x01, 0x09, 0x64, 0x00, 0x02),
     },
+    # Byte 3 is the style (Vivid 00 / Single colour 01 / Smooth 02) and byte 4
+    # Movie 00 / Game 01; all six sent and read back on an H605C (#382). The
+    # rest are that light's own settings, see VIDEO_FRAME_READBACK_SKUS.
+    "H605C": {
+        "vivid_movie": (0x33, 0x05, 0x00, 0x00, 0x00, *_H605C_VIDEO_SETTINGS),
+        "vivid_game": (0x33, 0x05, 0x00, 0x00, 0x01, *_H605C_VIDEO_SETTINGS),
+        "smooth_movie": (0x33, 0x05, 0x00, 0x02, 0x00, *_H605C_VIDEO_SETTINGS),
+        "smooth_game": (0x33, 0x05, 0x00, 0x02, 0x01, *_H605C_VIDEO_SETTINGS),
+        "single_color_movie": (0x33, 0x05, 0x00, 0x01, 0x00, *_H605C_VIDEO_SETTINGS),
+        "single_color_game": (0x33, 0x05, 0x00, 0x01, 0x01, *_H605C_VIDEO_SETTINGS),
+    },
 }
+# The mode the DreamView switch starts in until one is chosen or reported.
+DREAMVIEW_DEFAULT_SYNC_MODES: dict[str, str] = {"H6099": "part_game", "H605C": "vivid_movie"}
+# Models whose ``aa 05 00`` report mirrors the command: bytes 3-4 name the sync
+# mode, and bytes 5-18 hold settings made in the Govee app (saturation and
+# others not decoded), which a mode change must send back unchanged (#382).
+VIDEO_FRAME_READBACK_SKUS: frozenset[str] = frozenset({"H605C"})
 DIY_MODE_INDICATOR = 0x0A  # DIY mode indicator
 
 # DIY style name to value mapping for select entity
@@ -524,7 +545,27 @@ def build_sound_play_ptreal(sound_id: int | None) -> list[int]:
     return [MUSIC_PACKET_PREFIX, 0x31, 0x01, sound_id]
 
 
-def build_dreamview_packet(sku: str | None = None, sync_mode: str | None = None) -> bytes:
+def parse_video_frame(sku: str, frame: bytes) -> tuple[str | None, bytes] | None:
+    """Read the sync mode and the settings bytes from a light's ``aa 05 00`` report.
+
+    Args:
+        sku: Device model.
+        frame: A checksum-checked 20-byte ``aa 05`` status frame.
+
+    Returns:
+        The sync mode (None for a combination not known) and bytes 5-18, or
+        None when the model has no such report or is not in video mode.
+    """
+    if sku.upper() not in VIDEO_FRAME_READBACK_SKUS or frame[2] != DREAMVIEW_INDICATOR:
+        return None
+    modes = DREAMVIEW_SYNC_MODE_FRAMES[sku.upper()]
+    mode = next((name for name, command in modes.items() if command[3:5] == tuple(frame[3:5])), None)
+    return mode, bytes(frame[5:19])
+
+
+def build_dreamview_packet(
+    sku: str | None = None, sync_mode: str | None = None, settings: bytes | None = None
+) -> bytes:
     """Build the DreamView (video/camera sync) activation packet.
 
     Byte 2 of a ``0x33 0x05`` frame selects the colour operation mode, and
@@ -544,13 +585,18 @@ def build_dreamview_packet(sku: str | None = None, sync_mode: str | None = None)
         sku: Device model; a model in ``DREAMVIEW_FRAME_OVERRIDES`` gets its own frame.
         sync_mode: A key of the model's ``DREAMVIEW_SYNC_MODE_FRAMES`` entry; an
             unknown mode, or a model without one, gets the default frame.
+        settings: Bytes 5-18 the light last reported (``parse_video_frame``), sent
+            back in place of the captured ones.
 
     Returns:
         20-byte BLE packet that enables video mode.
     """
-    if sku and sync_mode:
-        mode_frame = DREAMVIEW_SYNC_MODE_FRAMES.get(sku.upper(), {}).get(sync_mode)
+    if sku:
+        modes = DREAMVIEW_SYNC_MODE_FRAMES.get(sku.upper(), {})
+        mode_frame = modes.get(sync_mode or "") or modes.get(DREAMVIEW_DEFAULT_SYNC_MODES.get(sku.upper(), ""))
         if mode_frame is not None:
+            if settings is not None:
+                mode_frame = (*mode_frame[:5], *settings)
             return build_packet(list(mode_frame))
     override = DREAMVIEW_FRAME_OVERRIDES.get(sku.upper()) if sku else None
     if override is not None:

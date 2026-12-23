@@ -1227,7 +1227,7 @@ class TestDreamview:
         assert await coord.async_send_dreamview(DEV, True) is True
 
         assert _sent(coord) == []
-        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H66A0", None)
+        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H66A0", None, None)
         assert state.dreamview_enabled is True
 
     @pytest.mark.asyncio
@@ -1282,7 +1282,7 @@ class TestDreamview:
 
         assert await coord.async_send_dreamview(DEV, True) is True
 
-        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H6072", None)
+        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H6072", None, None)
         assert state.dreamview_enabled is True
 
 

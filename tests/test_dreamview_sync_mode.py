@@ -80,7 +80,7 @@ class TestCoordinator:
 
         # The switch then starts syncing in the chosen mode.
         assert await coord.async_send_dreamview(DEV, True) is True
-        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H6099", "all_movie")
+        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H6099", "all_movie", None)
         assert _sent(coord) == []
 
     @pytest.mark.asyncio
@@ -91,7 +91,7 @@ class TestCoordinator:
         coord._ble_manager = _ble_manager()
 
         assert await coord.async_set_dreamview_sync_mode(DEV, "part_movie") is True
-        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H6099", "part_movie")
+        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H6099", "part_movie", None)
 
     @pytest.mark.asyncio
     async def test_rejected_send_while_on_reports_failure(self) -> None:

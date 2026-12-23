@@ -411,8 +411,8 @@ TOGGLE_LEFT_SIDE: Final = "leftSideSwitch"
 TOGGLE_RIGHT_SIDE: Final = "rightSideSwitch"
 # SKUs whose DreamView switch follows the light's own ``aa 05 <mode>`` report
 # (issue #213: the H66A0 kept HA's optimistic ON while the app ran another
-# mode). Add a model only once a capture confirms its report.
-DREAMVIEW_STATE_FROM_FRAMES_SKUS: Final = frozenset({"H66A0", "H6099"})
+# mode). Add a model only once a capture confirms its report (H605C: #382).
+DREAMVIEW_STATE_FROM_FRAMES_SKUS: Final = frozenset({"H66A0", "H6099", "H605C"})
 
 # Lights whose ``aa 05`` mode report in the AWS IoT push sets their scene / DIY
 # state (#337, PR #365): a scene or DIY started in the Govee app then shows in
@@ -776,8 +776,9 @@ FRAME_DREAMVIEW_SKUS: Final = frozenset({"H6099"})
 # SKUs that advertise ``dreamViewToggle`` but ignore it: Govee answers HTTP 200
 # and the light never enters screen sync (issue #213). The REST toggle is
 # skipped for them, so DreamView ON goes straight to the video-mode frame over
-# AWS IoT and OFF restores the last colour. Unverified on hardware.
-PTREAL_DREAMVIEW_SKUS: Final = frozenset({"H66A0", "H6099"})
+# AWS IoT and OFF restores the last colour. Unverified on hardware, except the
+# H605C's ON frames (#382): Govee rejects its toggle, which carries no sync mode.
+PTREAL_DREAMVIEW_SKUS: Final = frozenset({"H66A0", "H6099", "H605C"})
 
 # SKUs that accept ``dreamViewToggle`` OFF over REST (HTTP 200) but stay in
 # video mode: diagnostics for the H605B showed an MQTT op frame (``aa 05 00``)

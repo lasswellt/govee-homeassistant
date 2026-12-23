@@ -122,6 +122,15 @@ def _get_coordinator_for_device(hass: HomeAssistant, raw_id: str) -> tuple[Govee
     return None
 
 
+def _get_coordinator_for_gateway(hass: HomeAssistant, raw_id: str) -> tuple[GoveeCoordinator, str] | None:
+    """Return ``(coordinator, gateway_id)`` for a gateway, which is not among the devices (#353)."""
+    gateway_id = _resolve_device_id(hass, raw_id)
+    for coordinator in _loaded_coordinators(hass):
+        if coordinator.is_gateway(gateway_id):
+            return coordinator, gateway_id
+    return None
+
+
 def _device_not_found(raw_id: str) -> ServiceValidationError:
     """Error for a ``device_id`` that no loaded entry knows."""
     return ServiceValidationError(
@@ -274,9 +283,10 @@ async def async_request_status_handler(hass: HomeAssistant, call: ServiceCall) -
     one every ``interval`` seconds until it has passed. The device's pushes
     are applied as usual. MQTT only: no cloud requests are spent.
     """
-    found = _get_coordinator_for_device(hass, call.data[ATTR_DEVICE_ID])
+    raw_id = call.data[ATTR_DEVICE_ID]
+    found = _get_coordinator_for_device(hass, raw_id) or _get_coordinator_for_gateway(hass, raw_id)
     if found is None:
-        raise _device_not_found(call.data[ATTR_DEVICE_ID])
+        raise _device_not_found(raw_id)
     coordinator, device_id = found
     if not coordinator.status_query_possible(device_id):
         device = coordinator.devices.get(device_id)
