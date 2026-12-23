@@ -385,6 +385,7 @@ Actions raise an error when a device is unknown or Govee rejects the command, so
 - `govee.refresh_scenes` re-fetches the scene catalog from Govee, for one device or for every device when `device_id` is omitted.
 - `govee.set_segment_color` sets the RGB color of specific segments on an RGBIC device.
 - `govee.request_status` asks a device to report its status over the real‑time connection (account login), once or every `interval` seconds for `duration` seconds. It spends no cloud API requests; use it to follow a heating kettle closely.
+- `govee.ble_keep_connected` (admin only) opens a device's direct Bluetooth link, or keeps it open, without sending a command, so a timed Bluetooth command (for example returning an H6604 to video sync right after a scene) skips the several‑second connect. One hold never lasts more than 5 minutes even when calls extend it; after a hold reaches that cap, new holds are refused for 5 minutes. While the link is held, the Govee app and other clients can't use that device's Bluetooth connection, and it holds one Bluetooth proxy slot. Afterwards the link closes 2 minutes after the last command, as usual.
 
 `device_id` accepts the Home Assistant device or the Govee device ID for every action.
 
@@ -397,6 +398,8 @@ Actions raise an error when a device is unknown or Govee rejects the command, so
 | `govee.request_status` | `device_id` (required) | The device to ask. |
 | | `duration` (optional) | Keep asking for this many seconds, up to 120; 0 (default) asks once. |
 | | `interval` (optional) | Seconds between queries, at least 3 (default 5). |
+| `govee.ble_keep_connected` | `device_id` (required) | A device with a direct Bluetooth transport. |
+| | `duration` (optional) | Seconds to keep the link open, 1 to 300 (default 120). |
 
 ```yaml
 action: govee.refresh_scenes

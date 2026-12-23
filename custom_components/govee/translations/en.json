@@ -850,6 +850,20 @@
           "description": "Seconds between queries while repeating (at least 3)."
         }
       }
+    },
+    "ble_keep_connected": {
+      "name": "Keep Bluetooth connected",
+      "description": "Opens the direct Bluetooth link to a device, or keeps it open for a while, without sending a command, so a timed Bluetooth command skips the connect (several seconds). Calls during a hold extend it, but one hold never lasts more than 5 minutes; after a hold reaches 5 minutes, new holds are refused for 5 minutes. When the hold ends the link closes 2 minutes after the last command, as usual.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The device to connect to. Accepts a Home Assistant device or a Govee device ID."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Seconds to keep the link open (1–300). Default 120."
+        }
+      }
     }
   },
   "exceptions": {
@@ -930,6 +944,12 @@
     },
     "kettle_preset_while_on": {
       "message": "Turn {device} off to change a preset's temperature. The kettle selects the preset it is given, so while it is on it would start heating."
+    },
+    "ble_keep_connected_failed": {
+      "message": "Could not open a Bluetooth link to {device}: it has no direct Bluetooth transport, or the connection failed."
+    },
+    "ble_keep_connected_cooldown": {
+      "message": "Not keeping the Bluetooth link to {device} open: its last hold reached the 5-minute limit, so new holds are paused for 5 minutes."
     }
   },
   "issues": {

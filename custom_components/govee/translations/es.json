@@ -648,6 +648,20 @@
           "description": "Segundos entre consultas mientras se repite (al menos 3)."
         }
       }
+    },
+    "ble_keep_connected": {
+      "name": "Mantener Bluetooth conectado",
+      "description": "Abre el enlace Bluetooth directo con un dispositivo, o lo mantiene abierto un tiempo, sin enviar ningún comando, para que un comando Bluetooth temporizado se ahorre la conexión (varios segundos). Las llamadas durante una retención la prolongan, pero una retención nunca dura más de 5 minutos; cuando una retención llega a 5 minutos, se rechazan nuevas durante 5 minutos. Al terminar la retención, el enlace se cierra 2 minutos después del último comando, como siempre.",
+      "fields": {
+        "device_id": {
+          "name": "Dispositivo",
+          "description": "El dispositivo al que conectarse. Acepta un dispositivo de Home Assistant o un ID de dispositivo Govee."
+        },
+        "duration": {
+          "name": "Duración",
+          "description": "Segundos que el enlace se mantiene abierto (1–300). Por defecto 120."
+        }
+      }
     }
   },
   "issues": {

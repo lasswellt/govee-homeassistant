@@ -1560,6 +1560,49 @@ class TestBleAdvertisementHandling:
         assert new_state.online is True
 
 
+class TestBleKeepConnected:
+    """Test async_ble_keep_connected."""
+
+    def _coord(self, side_effect=None):
+        from custom_components.govee.coordinator import GoveeCoordinator
+
+        coord = object.__new__(GoveeCoordinator)
+        coord._ble_devices = {}
+        coord._transport = TransportHealthTracker()
+        coord._record_transport_failure = MagicMock()
+        ble = MagicMock()
+        ble.async_keep_connected = AsyncMock(side_effect=side_effect)
+        return coord, ble
+
+    @pytest.mark.asyncio
+    async def test_no_ble_device(self):
+        coord, _ = self._coord()
+        assert await coord.async_ble_keep_connected("AA:BB:CC:DD:EE:FF:00:11") == "no_ble"
+
+    @pytest.mark.asyncio
+    async def test_success_passes_duration(self):
+        coord, ble = self._coord()
+        coord._ble_devices["AA:BB:CC:DD:EE:FF:00:11"] = ble
+        assert await coord.async_ble_keep_connected("AA:BB:CC:DD:EE:FF:00:11", 300) == "ok"
+        ble.async_keep_connected.assert_awaited_once_with(300)
+
+    @pytest.mark.asyncio
+    async def test_cooldown_is_not_a_transport_failure(self):
+        from custom_components.govee.api.ble import KeepConnectedCooldownError
+
+        coord, ble = self._coord(KeepConnectedCooldownError(120))
+        coord._ble_devices["AA:BB:CC:DD:EE:FF:00:11"] = ble
+        assert await coord.async_ble_keep_connected("AA:BB:CC:DD:EE:FF:00:11") == "cooldown"
+        coord._record_transport_failure.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_failure_is_recorded_not_raised(self):
+        coord, ble = self._coord(TimeoutError("connect timed out"))
+        coord._ble_devices["AA:BB:CC:DD:EE:FF:00:11"] = ble
+        assert await coord.async_ble_keep_connected("AA:BB:CC:DD:EE:FF:00:11") == "failed"
+        coord._record_transport_failure.assert_called_once_with("AA:BB:CC:DD:EE:FF:00:11", "ble", "connect timed out")
+
+
 class TestTryBleCommand:
     """Test the _try_ble_command method."""
 

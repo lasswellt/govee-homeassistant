@@ -54,6 +54,7 @@ SERVICE_REFRESH_SCENES = "refresh_scenes"
 SERVICE_SET_SEGMENT_COLOR = "set_segment_color"
 SERVICE_SEND_RAW_PTREAL = "send_raw_ptreal"
 SERVICE_REQUEST_STATUS = "request_status"
+SERVICE_BLE_KEEP_CONNECTED = "ble_keep_connected"
 
 SERVICE_REFRESH_SCENES_SCHEMA = vol.Schema(
     {
@@ -75,6 +76,13 @@ SERVICE_REQUEST_STATUS_SCHEMA = vol.Schema(
             vol.Coerce(float), vol.Range(min=0, max=STATUS_BURST_MAX_DURATION)
         ),
         vol.Optional(ATTR_INTERVAL, default=5): vol.All(vol.Coerce(float), vol.Range(min=STATUS_BURST_MIN_INTERVAL)),
+    }
+)
+
+SERVICE_BLE_KEEP_CONNECTED_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_DEVICE_ID): cv.string,
+        vol.Optional(ATTR_DURATION, default=120): vol.All(vol.Coerce(float), vol.Range(min=1, max=300)),
     }
 )
 
@@ -302,6 +310,29 @@ async def async_request_status_handler(hass: HomeAssistant, call: ServiceCall) -
     await coordinator.async_request_status(device_id, user=True)
 
 
+async def async_ble_keep_connected_handler(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Handle ``govee.ble_keep_connected``.
+
+    Opens the direct BLE link to a device, or keeps it open for ``duration``
+    seconds (1-300), without sending a command, so the next BLE command doesn't
+    pay for the connect and handshake. One hold lasts at most 5 minutes; after
+    that the device refuses holds for 5 minutes (see ``api.ble``).
+    """
+    found = _get_coordinator_for_device(hass, call.data[ATTR_DEVICE_ID])
+    if found is None:
+        raise _device_not_found(call.data[ATTR_DEVICE_ID])
+    coordinator, device_id = found
+    status = await coordinator.async_ble_keep_connected(device_id, call.data.get(ATTR_DURATION, 120))
+    if status == "ok":
+        return
+    device = coordinator.devices.get(device_id)
+    raise HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key=("ble_keep_connected_cooldown" if status == "cooldown" else "ble_keep_connected_failed"),
+        translation_placeholders={"device": device.name if device is not None else device_id},
+    )
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the Govee service actions (called once from ``async_setup``)."""
@@ -317,6 +348,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def _request_status(call: ServiceCall) -> None:
         await async_request_status_handler(hass, call)
+
+    async def _ble_keep_connected(call: ServiceCall) -> None:
+        await async_ble_keep_connected_handler(hass, call)
 
     hass.services.async_register(
         DOMAIN,
@@ -346,4 +380,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         SERVICE_REQUEST_STATUS,
         _request_status,
         schema=SERVICE_REQUEST_STATUS_SCHEMA,
+    )
+    # Admin-only: a held link takes a Bluetooth proxy slot and locks the Govee
+    # app out of the device for up to 5 minutes.
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_BLE_KEEP_CONNECTED,
+        _ble_keep_connected,
+        schema=SERVICE_BLE_KEEP_CONNECTED_SCHEMA,
     )

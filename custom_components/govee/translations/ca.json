@@ -648,6 +648,20 @@
           "description": "Segons entre consultes mentre es repeteix (com a mínim 3)."
         }
       }
+    },
+    "ble_keep_connected": {
+      "name": "Mantén el Bluetooth connectat",
+      "description": "Obre l'enllaç Bluetooth directe amb un dispositiu, o el manté obert una estona, sense enviar cap ordre, perquè una ordre Bluetooth cronometrada s'estalviï la connexió (diversos segons). Les crides durant una retenció l'allarguen, però una retenció no dura mai més de 5 minuts; quan una retenció arriba als 5 minuts, se'n rebutgen de noves durant 5 minuts. Quan acaba la retenció, l'enllaç es tanca 2 minuts després de l'última ordre, com sempre.",
+      "fields": {
+        "device_id": {
+          "name": "Dispositiu",
+          "description": "El dispositiu al qual connectar-se. Accepta un dispositiu de Home Assistant o un ID de dispositiu Govee."
+        },
+        "duration": {
+          "name": "Durada",
+          "description": "Segons que l'enllaç es manté obert (1–300). Per defecte 120."
+        }
+      }
     }
   },
   "issues": {
