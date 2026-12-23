@@ -69,6 +69,10 @@ _PM25_FRAME_IGNORED_PREFIXES = frozenset(
 MODE_REPORT_SCENE = 0x04
 MODE_REPORT_DIY = 0x0A
 MODE_REPORT_PLAIN_COLOUR = frozenset({0x02, 0x15})
+# ``BLE_LEGACY_COLOR_SKUS`` (the H6008) report a plain colour as mode ``0d``,
+# the mode their colour command uses: ``aa 05 0d 00 <r> <g> <b>``.
+MODE_REPORT_LEGACY_COLOUR = 0x0D
+MODE_REPORT_LEGACY_PLAIN_COLOUR = MODE_REPORT_PLAIN_COLOUR | {MODE_REPORT_LEGACY_COLOUR}
 
 
 def mode_report(frames: Iterable[bytes]) -> bytes | None:
@@ -868,6 +872,7 @@ class GoveeDeviceState:
         frames: Iterable[bytes],
         resolve_scene: Callable[[int], ReportedScene | None],
         known_diy: Callable[[str], bool],
+        colour_modes: frozenset[int] = MODE_REPORT_PLAIN_COLOUR,
     ) -> bool:
         """Apply a light's own ``aa 05 <mode>`` report to its scene and DIY state.
 
@@ -886,7 +891,8 @@ class GoveeDeviceState:
           shown, since a DIY started from Home Assistant may be listed under
           another number.
         - ``aa 05 02`` / ``aa 05 15``: a plain colour or colour temperature,
-          so neither a scene nor a DIY runs.
+          so neither a scene nor a DIY runs. ``colour_modes`` names these
+          modes; the H6008 adds ``0d`` (``MODE_REPORT_LEGACY_PLAIN_COLOUR``).
 
         Video mode (``00``, DreamView, see :meth:`update_dreamview_from_frames`)
         and the music modes are left alone, and so is the colour. Only a full
@@ -897,6 +903,8 @@ class GoveeDeviceState:
             resolve_scene: Scene code to scene, or None when unknown.
             known_diy: Whether a DIY id (as ``active_diy_scene`` holds it) is
                 one of the device's DIY scenes.
+            colour_modes: The mode bytes that mean a plain colour or colour
+                temperature on this model.
 
         Returns:
             True if the scene, DIY or music state changed.
@@ -920,7 +928,7 @@ class GoveeDeviceState:
             self._end_music_mode()
             if not self.active_diy_scene or known_diy(diy_id):
                 self.active_diy_scene = diy_id
-        elif mode in MODE_REPORT_PLAIN_COLOUR:
+        elif mode in colour_modes:
             self._clear_catalog_scene()
             self.active_diy_scene = None
         return self._scene_fields() != before

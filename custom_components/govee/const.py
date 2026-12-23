@@ -419,9 +419,13 @@ DREAMVIEW_STATE_FROM_FRAMES_SKUS: Final = frozenset({"H66A0", "H6099", "H605C"})
 # Home Assistant. Only models with captured frames: H16B0 and H6022 (PR #365),
 # H1AB1 (PR #332), H60A1 and H1A43 (#337), the H6093 (#377; it reports code 100,
 # which its library does not list, for a scene started through the Developer API,
-# so the scene chosen in Home Assistant stays), and the H66A0, whose aa 05 frames
-# already drive its DreamView state.
-SCENE_STATE_FROM_FRAMES_SKUS: Final = frozenset({"H16B0", "H6022", "H1AB1", "H60A1", "H1A43", "H6093", "H66A0"})
+# so the scene chosen in Home Assistant stays), the H66A0, whose aa 05 frames
+# already drive its DreamView state, and the H6008 bulb (its app scene Dusk
+# reported code 123; it reports a plain colour as mode 0d, see
+# BLE_LEGACY_COLOR_SKUS).
+SCENE_STATE_FROM_FRAMES_SKUS: Final = frozenset(
+    {"H16B0", "H6022", "H1AB1", "H60A1", "H1A43", "H6093", "H66A0", "H6008"}
+)
 
 # Colour-temperature range of those zones, the fixture's whole-device
 # colorTemperatureK range. The frame builder clamps to it.
