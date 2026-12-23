@@ -575,6 +575,8 @@ Developer API type `devices.types.light`; seen in #131, #150, #158, #203, #281.
 
 Direct BLE (field-tested on hardware with state read-back): plaintext frames, sends a constant advertisement from the address one above the MAC in its cloud ID, brightness 0–100, and takes colour only in mode `0x0D` (`0x02` is rejected).
 
+Scene state from frames (`SCENE_STATE_FROM_FRAMES_SKUS`): an app scene arrives as `aa 05 04 <code LE>` (Dusk = 123 in its library) and a plain colour as `aa 05 0d 00 R G B`, which clears the scene.
+
 Capabilities:
 
 - `color_setting/colorRgb` — range 0–16777215

@@ -1503,7 +1503,7 @@ Community notes describe `AA 01 00 … 00 AB` sent every 2 seconds as a keep-ali
 | `0x15` | Segment colour / masked colour / colour temp / brightness | Segmented BLE colour `33 05 15 01 RR GG BB 00 00 00 00 00 FF 7F` (`SEGMENTED_MODELS`, incl. H1270 and H6076); masked ptReal colour `33 05 15 01 RR GG BB 00×5 <mask 4B LE>` (mask at data bytes 12-15; a 3-byte mask cannot address bulbs 25-30 of the H7038, #310); colour temp `33 05 15 01 FF FF FF <K hi> <K lo> <white RGB> <mask>`; brightness `33 05 15 02 <pct> <mask 3B LE>` (brightness keeps its 3-byte mask at data bytes 5-7) (#223, #261) |
 | `0x0B` | Segment color + color temp | Community-reported for H6199; not used by the integration |
 | `0x0C` | Music mode | Community-reported H6199 variant; not used by the integration |
-| `0x0D` | Manual color | `33 05 0d RR GG BB` for `BLE_LEGACY_COLOR_SKUS` (H6008, which rejects `0x02`; confirmed by read-back). Community-reported for H615B |
+| `0x0D` | Manual color | `33 05 0d RR GG BB` for `BLE_LEGACY_COLOR_SKUS` (H6008, which rejects `0x02`; confirmed by read-back). The H6008 also reports a plain colour this way, `aa 05 0d 00 RR GG BB` in its AWS IoT push, which ends an app-started scene (`MODE_REPORT_LEGACY_PLAIN_COLOUR`). Community-reported for H615B |
 
 > **Important:** The colour sub-command differs between models. The integration uses `0x02` for single-zone lights, `0x0D` for `BLE_LEGACY_COLOR_SKUS` and `0x15` for `SEGMENTED_MODELS`; `0x0B`/`0x0C` are community-reported only (not confirmed in submitted diagnostics).
 
