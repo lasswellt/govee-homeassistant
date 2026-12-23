@@ -1116,6 +1116,32 @@ class GoveeDevice:
                             return bool(mn != mx)
         return False
 
+    def get_auto_fixed_mode_value(self) -> int | None:
+        """The Auto modeValue Govee accepts when Auto carries no setpoint.
+
+        The H7152 pins Auto to one point (80/80, #114) and the H7147 lists only
+        ``defaultValue: 0`` (#363); Govee rejects any other Auto modeValue with
+        "Parameter value out of range". Returns None when Auto has a real
+        setpoint range or advertises no value.
+        """
+        for cap in self.capabilities:
+            if cap.type != CAPABILITY_WORK_MODE or cap.instance != INSTANCE_WORK_MODE:
+                continue
+            for f in cap.parameters.get("fields", []):
+                if f.get("fieldName") != "modeValue":
+                    continue
+                for opt in f.get("options", []):
+                    if str(opt.get("name", "")).strip().lower() != "auto":
+                        continue
+                    rng = opt.get("range") or {}
+                    mn, mx = rng.get("min"), rng.get("max")
+                    if mn is not None and mx is not None:
+                        return int(mn) if mn == mx else None
+                    for key in ("defaultValue", "value"):
+                        if opt.get(key) is not None:
+                            return int(opt[key])
+        return None
+
     def get_humidifier_work_mode_options(self) -> list[dict[str, Any]]:
         """Extract top-level work mode options for humidifier/dehumidifier.
 
@@ -1134,6 +1160,44 @@ class GoveeDevice:
                             if o.get("value") is not None
                         ]
         return []
+
+    def get_humidifier_level_options(self) -> tuple[int, list[int]] | None:
+        """Numbered manual levels of a humidifier: ``(work_mode, levels)``, or None.
+
+        Some humidifiers list their manual mist levels as bare numbers under the
+        modeValue option matching a workMode option, e.g. the H7147's
+        ``Manual`` (workMode 1) with unnamed values 1-9 (#363). Named
+        sub-options (Low/High, Sleep) are not numbered levels and return None,
+        so those devices keep the gearMode mapping.
+        """
+        work_modes = {
+            str(opt.get("name", "")).strip().lower(): int(opt["value"])
+            for opt in self.get_humidifier_work_mode_options()
+        }
+        for cap in self.capabilities:
+            if cap.type != CAPABILITY_WORK_MODE or cap.instance != INSTANCE_WORK_MODE:
+                continue
+            for f in cap.parameters.get("fields", []):
+                if f.get("fieldName") != "modeValue":
+                    continue
+                for opt in f.get("options", []):
+                    work_mode = work_modes.get(str(opt.get("name", "")).strip().lower())
+                    subs = opt.get("options")
+                    if work_mode is None or not isinstance(subs, list) or not subs:
+                        continue
+                    levels: set[int] = set()
+                    for sub in subs:
+                        value = sub.get("value")
+                        name = str(sub.get("name") or "").strip()
+                        if value is None:
+                            continue
+                        if name and not name.isdigit():
+                            break
+                        levels.add(int(value))
+                    else:
+                        if levels:
+                            return work_mode, sorted(levels)
+        return None
 
     def get_humidifier_gear_options(self) -> list[dict[str, Any]]:
         """Extract gearMode sub-options (e.g. Low/High) for humidifiers.

@@ -194,6 +194,9 @@
       },
       "kettle_preset_temperature": {
         "name": "Temperatura {mode}"
+      },
+      "govee_mist_level": {
+        "name": "Nivell de boira"
       }
     },
     "select": {
@@ -540,6 +543,7 @@
               "low": "Baix",
               "medium": "Mitjà",
               "high": "Alt",
+              "manual": "Manual",
               "auto": "Automàtic",
               "dryer": "Assecatge"
             }

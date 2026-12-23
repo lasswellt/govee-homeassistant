@@ -518,6 +518,14 @@ class TestH7152PinnedAuto:
         assert cmd.value == 55
         assert not any(isinstance(call[0][1], WorkModeCommand) for call in calls)
 
+    @pytest.mark.asyncio
+    async def test_set_mode_auto_sends_the_pinned_value(self, h7152_entity, h7152_coordinator):
+        state = h7152_coordinator.get_state.return_value
+        state.work_mode, state.mode_value = 1, 2  # gearMode
+        await h7152_entity.async_set_mode("auto")
+        cmd = h7152_coordinator.async_control_device.call_args[0][1]
+        assert cmd == WorkModeCommand(work_mode=3, mode_value=80)
+
 
 # --------------------------------------------------------------------------- #
 # State parsing — water-full event

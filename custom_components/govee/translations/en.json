@@ -260,6 +260,9 @@
       },
       "kettle_preset_temperature": {
         "name": "{mode} temperature"
+      },
+      "govee_mist_level": {
+        "name": "Mist level"
       }
     },
     "select": {
@@ -720,6 +723,7 @@
               "low": "Low",
               "medium": "Medium",
               "high": "High",
+              "manual": "Manual",
               "auto": "Auto",
               "dryer": "Dryer"
             }
