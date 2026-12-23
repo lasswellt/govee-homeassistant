@@ -1500,7 +1500,7 @@ Community notes describe `AA 01 00 … 00 AB` sent every 2 seconds as a keep-ali
 | `0x06` | Microphone | Defined in `LedColorMode` (Beshelmek reference); not sent |
 | `0x0A` | DIY custom animation | `DIY_MODE_INDICATOR` |
 | `0x13` | Music mode (app's SubModeMusicV3) | `33 05 13 <effect> <sensitivity 0-100> [<style> <fixed> <R G B>]`; tail only for the four legacy effects. Sent over ptReal for `MQTT_MUSIC_MODE_SKUS`; `aa 05 13` status confirms it (#215) |
-| `0x15` | Segment colour / masked colour / colour temp / brightness | Segmented BLE colour `33 05 15 01 RR GG BB 00 00 00 00 00 FF 7F` (`SEGMENTED_MODELS`, incl. H1270); masked ptReal colour `33 05 15 01 RR GG BB 00×5 <mask 4B LE>` (mask at data bytes 12-15; a 3-byte mask cannot address bulbs 25-30 of the H7038, #310); colour temp `33 05 15 01 FF FF FF <K hi> <K lo> <white RGB> <mask>`; brightness `33 05 15 02 <pct> <mask 3B LE>` (brightness keeps its 3-byte mask at data bytes 5-7) (#223, #261) |
+| `0x15` | Segment colour / masked colour / colour temp / brightness | Segmented BLE colour `33 05 15 01 RR GG BB 00 00 00 00 00 FF 7F` (`SEGMENTED_MODELS`, incl. H1270 and H6076); masked ptReal colour `33 05 15 01 RR GG BB 00×5 <mask 4B LE>` (mask at data bytes 12-15; a 3-byte mask cannot address bulbs 25-30 of the H7038, #310); colour temp `33 05 15 01 FF FF FF <K hi> <K lo> <white RGB> <mask>`; brightness `33 05 15 02 <pct> <mask 3B LE>` (brightness keeps its 3-byte mask at data bytes 5-7) (#223, #261) |
 | `0x0B` | Segment color + color temp | Community-reported for H6199; not used by the integration |
 | `0x0C` | Music mode | Community-reported H6199 variant; not used by the integration |
 | `0x0D` | Manual color | `33 05 0d RR GG BB` for `BLE_LEGACY_COLOR_SKUS` (H6008, which rejects `0x02`; confirmed by read-back). Community-reported for H615B |
@@ -3253,6 +3253,8 @@ Capability lists below are as the Developer API `/user/devices` returned them in
 - Readback: real values for `brightness`, `colorRgb`, `colorTemperatureK`, `online`, `powerSwitch`; `""` for `diyScene`, `dreamViewToggle`, `gradientToggle`, `lightScene`, `musicMode`, `segmentedBrightness`, `segmentedColorRgb`, `snapshot`.
 - Segments: `elementRange` 0–14 but `size.max` 7 — the count is clamped to 7 (see §13.6).
 - Seen in #60, #104.
+- Direct BLE, plaintext, characteristic `…2b11` (#385; hardware 3.01.01, firmware 1.04.08): power `33 01 00/01` and brightness `33 04 <1-100>` confirmed by `aa 01` / `aa 04` read-back; values above 100 are ignored. Colour needs the segmented frame `33 05 15 01 RR GG BB 00 00 00 00 00 FF 7F` (checked by eye); `33 05 02` is ignored. The lamp answers `33 xx 00` even to frames it ignores, so that reply proves nothing.
+- BLE advertisement: name `Govee_H6076_XXXX`, manufacturer data `0x8802` = `ec 00 01 01 <power>`. It changes only with the power state, so the SKU is in `BLE_STATIC_ADVERT_SKUS`. Colour temperature and single segments are untested over BLE.
 
 
 #### H607C (`devices.types.light`)

@@ -475,10 +475,11 @@ DEFAULT_BLE_ONLY_DEVICES: Final = ""
 BLE_ONLY_SKU: Final = "H6604"
 # Only colour and video mode have been verified on hardware; not power/brightness.
 BLE_COLOR_VIDEO_ONLY_SKUS: Final = frozenset({"H6604"})
-# SKUs whose BLE advertisement never changes. Home Assistant only calls back when
+# SKUs whose BLE advertisement never changes, or (H6076) changes only with the
+# power state. Home Assistant only calls back when
 # advertisement data changes, so for these, scanner presence (not callback age)
 # decides whether BLE is still reachable.
-BLE_STATIC_ADVERT_SKUS: Final = frozenset({"H6008", "H6604"})
+BLE_STATIC_ADVERT_SKUS: Final = frozenset({"H6008", "H6076", "H6604"})
 DEFAULT_WATER_DETECTOR_POLL_INTERVAL: Final = 120  # seconds (2 minutes)
 # Probe thermometers are pull devices, so this interval is the entire
 # update rate while cooking. 30 s keeps a roast legible without hammering
@@ -733,6 +734,11 @@ LAN_STALE_SECONDS: Final = 90
 # a device is stale once its last read is older than this many current poll
 # intervals (1.5 tolerates one missed read, as 90s does at the 60s default).
 LAN_STALE_POLL_FACTOR: Final = 1.5
+# How long (seconds) after a device's last LAN read a cloud power value which that
+# read contradicted is still ignored while the cloud keeps repeating it (#345).
+# Covers a run of missed LAN reads; after that the cloud is trusted again, so a
+# light that left LAN for good cannot hold an old state forever.
+LAN_CONTRADICTED_CLOUD_HOLD_SECONDS: Final = 1800
 # Time-to-live (seconds) for a scan MAC↔IP correlation. A devStatus read is only
 # applied for an IP whose correlation is fresher than this, guarding against
 # DHCP IP reassignment mis-routing a read to the wrong device. Kept at or above

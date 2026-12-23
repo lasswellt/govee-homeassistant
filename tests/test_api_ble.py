@@ -125,6 +125,11 @@ class TestConstants:
         """H6008 was field-tested: power, brightness and colour read back as sent."""
         assert "H6008" in BLE_COMMAND_SUPPORTED_MODELS
 
+    def test_h6076_is_command_capable_and_segmented(self):
+        """H6076 was field-tested: it takes plaintext frames but ignores single-zone colour (#385)."""
+        assert "H6076" in BLE_COMMAND_SUPPORTED_MODELS
+        assert "H6076" in SEGMENTED_MODELS
+
 
 # ==============================================================================
 # Frame construction (pure functions, no BLE)

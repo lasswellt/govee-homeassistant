@@ -48,6 +48,8 @@ def coordinator(light_capabilities):
         DEV_B: GoveeDeviceState.create_empty(DEV_B),
     }
     coord._transport = TransportHealthTracker()
+    coord._cloud_power = {}
+    coord._lan_contradicted_power = {}
     for did in coord._devices:
         coord._transport.ensure(did)
     coord._api_client = MagicMock()

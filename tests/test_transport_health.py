@@ -28,6 +28,8 @@ def _bare_coordinator() -> GoveeCoordinator:
     coord._states = {}
     coord._ble_devices = {}
     coord._transport = TransportHealthTracker()
+    coord._cloud_power = {}
+    coord._lan_contradicted_power = {}
     coord._mqtt_client = None
     # The LAN control tier (story LAN-012) reads self._lan_client first; a
     # bypassed __init__ must still provide it so async_control_device can fall

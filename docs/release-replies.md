@@ -13,3 +13,7 @@ Add one `##` section per thread:
 
 
 
+
+## #347
+close: yes
+brief: Thank brain169 for confirming that LAN control stays fast on the H61E6 since v2026.12.2, and say the issue is being closed; they can reopen or comment if the 300-second LAN pauses come back.

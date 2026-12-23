@@ -132,6 +132,7 @@ from .const import (
     IOT_RELOGIN_MIN_INTERVAL,
     KEY_IOT_CREDENTIALS,
     KEY_IOT_LOGIN_FAILED,
+    LAN_CONTRADICTED_CLOUD_HOLD_SECONDS,
     LAN_CORRELATION_TTL_SECONDS,
     LAN_PTREAL_EXCLUDED_SKUS,
     LAN_READ_MISS_DEMOTE_THRESHOLD,
@@ -928,6 +929,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # poll, and promoted back on their first reply instead of waiting for
         # the next rescan (#361).
         self._lan_demoted: dict[str, LanDeviceInfo] = {}
+        # Power value the cloud last reported per device, and the one a LAN read
+        # has since contradicted. The cloud can repeat a stale value for hours
+        # (#345).
+        self._cloud_power: dict[str, bool] = {}
+        self._lan_contradicted_power: dict[str, bool] = {}
         # Consecutive LAN write-confirm failures (value mismatch / no reply) per
         # device. Drives WRITE suppression only — never transport health, which
         # is read-driven — so a device that reports a write late never flaps the
@@ -1997,6 +2003,48 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         age = (datetime.now(timezone.utc) - health.last_read_ts).total_seconds()
         return age < 2 * poll_seconds
 
+    def _note_cloud_power(self, device_id: str, state: GoveeDeviceState) -> None:
+        """Remember the power the cloud poll reported, before any local override.
+
+        A changed value is news, so it ends the distrust a LAN read put on the
+        previous one. An offline reply carries no real power value.
+        """
+        if not state.online:
+            return
+        self._cloud_power[device_id] = state.power_state
+        if self._lan_contradicted_power.get(device_id) != state.power_state:
+            self._lan_contradicted_power.pop(device_id, None)
+
+    def _note_lan_power(self, device_id: str, power_on: bool | None) -> None:
+        """Record whether the device's own LAN answer contradicts the cloud's power."""
+        if power_on is None:
+            return
+        cloud_power = self._cloud_power.get(device_id)
+        if cloud_power is not None and cloud_power != power_on:
+            self._lan_contradicted_power[device_id] = cloud_power
+        else:
+            self._lan_contradicted_power.pop(device_id, None)
+
+    def _cloud_power_is_contradicted(self, device_id: str, cloud_power: bool) -> bool:
+        """Return ``True`` when the cloud only repeats a power value LAN disproved (#345).
+
+        One missed LAN read is enough to age the last one past
+        :meth:`_lan_read_is_fresh`, and the stale cloud value would then turn the
+        light back on. Not trusted once a command went out after that read (the
+        cloud may be reporting that it failed), nor beyond
+        ``LAN_CONTRADICTED_CLOUD_HOLD_SECONDS``.
+        """
+        if self._lan_contradicted_power.get(device_id) != cloud_power:
+            return False
+        health = self._transport.get(device_id, "lan")
+        if health is None or health.last_read_ts is None:
+            return False
+        sent = self.device_last_command_sent(device_id)
+        if sent is not None and sent > health.last_read_ts:
+            return False
+        age = (datetime.now(timezone.utc) - health.last_read_ts).total_seconds()
+        return age < LAN_CONTRADICTED_CLOUD_HOLD_SECONDS
+
     def _apply_lan_read(self, device_id: str, status: LanDevStatus, *, notify: bool = True) -> None:
         """Overlay a parsed LAN ``devStatus`` onto a device's existing state.
 
@@ -2053,6 +2101,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # leaves it active instead of demoting it to stale_lan.
         self._record_transport_success(device_id, "lan")
         self._transport.record_read(device_id, "lan")
+        self._note_lan_power(device_id, status.on)
         # NOTE: a confirmed inbound READ proves the transport is alive (recorded
         # above) but says nothing about whether WRITES land, so it must NOT reset
         # the write-miss streak — only a confirmed write
@@ -5758,6 +5807,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             if device.mqtt_outlet_count:
                 self._apply_outlet_mask(device, state, self._raw_power_switch_value(device_id))
 
+            self._note_cloud_power(device_id, state)
+
             # Preserve optimistic state fields that API doesn't reliably return.
             # Clear them when device is turned off (no longer active).
             existing_state = self._states.get(device_id)
@@ -5779,9 +5830,13 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                     state.brightness = existing_state.brightness
                     state.source = "optimistic"
                     state.last_optimistic_update = existing_state.last_optimistic_update
-                elif existing_state.power_state != state.power_state and self._lan_read_is_fresh(device_id):
+                elif existing_state.power_state != state.power_state and (
+                    self._lan_read_is_fresh(device_id)
+                    or self._cloud_power_is_contradicted(device_id, state.power_state)
+                ):
                     # The device itself answered over LAN within the last two
-                    # polls; the cloud's power report lags it after a change and
+                    # polls, or the cloud repeats a value a LAN read already
+                    # disproved; the cloud's power report lags the device and
                     # would flip the light back on for minutes (#345).
                     _LOGGER.debug(
                         "Keeping LAN power for %s over the cloud poll (API=%s LAN=%s)",

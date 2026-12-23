@@ -255,12 +255,13 @@ class TestH6008:
             handler.enroll_from_cache()
         assert bt.async_last_service_info.call_args[0][1] == "C0:EB:32:C1:19:0D"
 
-    def test_stays_available_while_the_scanners_still_hear_it(self):
-        """Its advert never changes, so HA stops calling back while it is in range."""
+    @pytest.mark.parametrize("sku", ["H6008", "H6076"])
+    def test_stays_available_while_the_scanners_still_hear_it(self, sku):
+        """Its advert (almost) never changes, so HA stops calling back while it is in range."""
         from tests.test_cov_coordinator_control import DEV, _add, _coordinator, _device
 
         coord = _coordinator()
-        _add(coord, _device(sku="H6008"))
+        _add(coord, _device(sku=sku))
         coord._ble_devices[DEV] = MagicMock(address="C0:EB:32:C1:19:0D", supports_readback=False, is_connected=False)
         coord._record_transport_success(DEV, "ble")
         health = coord._transport._health[DEV]["ble"]
