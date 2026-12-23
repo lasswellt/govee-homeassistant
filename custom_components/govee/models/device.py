@@ -1116,6 +1116,32 @@ class GoveeDevice:
                             return bool(mn != mx)
         return False
 
+    def get_auto_fixed_mode_value(self) -> int | None:
+        """The Auto modeValue Govee accepts when Auto carries no setpoint.
+
+        The H7152 pins Auto to one point (80/80, #114) and the H7147 lists only
+        ``defaultValue: 0`` (#363); Govee rejects any other Auto modeValue with
+        "Parameter value out of range". Returns None when Auto has a real
+        setpoint range or advertises no value.
+        """
+        for cap in self.capabilities:
+            if cap.type != CAPABILITY_WORK_MODE or cap.instance != INSTANCE_WORK_MODE:
+                continue
+            for f in cap.parameters.get("fields", []):
+                if f.get("fieldName") != "modeValue":
+                    continue
+                for opt in f.get("options", []):
+                    if str(opt.get("name", "")).strip().lower() != "auto":
+                        continue
+                    rng = opt.get("range") or {}
+                    mn, mx = rng.get("min"), rng.get("max")
+                    if mn is not None and mx is not None:
+                        return int(mn) if mn == mx else None
+                    for key in ("defaultValue", "value"):
+                        if opt.get(key) is not None:
+                            return int(opt[key])
+        return None
+
     def get_humidifier_work_mode_options(self) -> list[dict[str, Any]]:
         """Extract top-level work mode options for humidifier/dehumidifier.
 

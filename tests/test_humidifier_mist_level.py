@@ -214,6 +214,33 @@ class TestHumidifierManualMode:
         coordinator.async_control_device.assert_awaited_once_with(DEV, WorkModeCommand(work_mode=1, mode_value=1))
 
     @pytest.mark.asyncio
+    async def test_auto_from_manual_sends_the_default_value(self):
+        # Govee answers {3, 40} with "Parameter value out of range" on an H7147.
+        device = _device()
+        coordinator = _coordinator(device, _state(1, 8))
+        entity = GoveeHumidifierEntity(coordinator, device)
+        await entity.async_set_mode(MODE_AUTO)
+        coordinator.async_control_device.assert_awaited_once_with(DEV, WorkModeCommand(work_mode=3, mode_value=0))
+
+    @pytest.mark.parametrize(
+        ("auto", "expected"),
+        [
+            ({"name": "Auto", "defaultValue": 0}, 0),
+            ({"name": "Auto", "value": 2}, 2),
+            ({"name": "auto", "range": {"min": 80, "max": 80}}, 80),
+            ({"name": "Auto", "range": {"min": 30, "max": 80}}, None),  # H7150: a real setpoint
+            ({"name": "Auto"}, None),
+            ({"name": "Manual", "defaultValue": 0}, None),
+        ],
+    )
+    def test_auto_fixed_mode_value(self, auto, expected):
+        cap = _work_mode_cap([{"name": "Manual", "value": 1}, {"name": "Auto", "value": 3}], [auto])
+        assert _device([cap]).get_auto_fixed_mode_value() == expected
+
+    def test_auto_fixed_mode_value_without_work_mode(self):
+        assert _device([]).get_auto_fixed_mode_value() is None
+
+    @pytest.mark.asyncio
     async def test_unknown_mode_still_rejected(self):
         device = _device()
         entity = GoveeHumidifierEntity(_coordinator(device, _state(3, 0)), device)

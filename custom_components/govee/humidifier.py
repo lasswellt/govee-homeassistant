@@ -133,6 +133,7 @@ class GoveeHumidifierEntity(GoveeEntity, HumidifierEntity, RestoreEntity):
         # capability instead. Pick the right read/write path per device (#114).
         self._auto_modevalue_is_setpoint = device.auto_mode_value_is_setpoint()
         self._has_humidity_range = device.supports_humidity_range
+        self._auto_fixed_value = device.get_auto_fixed_mode_value()
 
         # Last user-set target for Auto-setpoint devices (H7150). Govee's poll
         # never reports the live Auto setpoint, and a None target_humidity
@@ -299,6 +300,10 @@ class GoveeHumidifierEntity(GoveeEntity, HumidifierEntity, RestoreEntity):
             # Keep the current level, else the last one seen, else the lowest.
             current = self._current_level()
             mode_value = current if current is not None else (self._last_level or self._levels[0])
+        elif mode == MODE_AUTO and self._auto_fixed_value is not None:
+            # Auto carries no setpoint here (H7152 80/80, H7147 0): send the
+            # value Govee advertises, as any other is "out of range".
+            mode_value = self._auto_fixed_value
         elif mode == MODE_AUTO:
             # Preserve the current target humidity if one was set; fall back
             # to the last user-set target, then the device's minimum, so the
