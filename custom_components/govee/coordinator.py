@@ -174,6 +174,7 @@ from .const import (
     PTREAL_DREAMVIEW_SKUS,
     DREAMVIEW_STATE_FROM_FRAMES_SKUS,
     SCENE_STATE_FROM_FRAMES_SKUS,
+    BLE_LEGACY_COLOR_SKUS,
     LIGHT_ZONE_FRAME_SKUS,
     PTREAL_LIGHT_ZONE_SKUS,
     PTREAL_MAIN_PANEL_BIT,
@@ -205,7 +206,12 @@ from .models import (
     TransportHealth,
     TransportKind,
 )
-from .models.state import _coerce_int, mode_report
+from .models.state import (
+    MODE_REPORT_LEGACY_PLAIN_COLOUR,
+    MODE_REPORT_PLAIN_COLOUR,
+    _coerce_int,
+    mode_report,
+)
 from .models.transport import TRANSPORT_KINDS
 from .transport_health import TransportHealthTracker
 from .models.commands import (
@@ -4818,10 +4824,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
     def _apply_scene_mode_report(self, device: GoveeDevice, state: GoveeDeviceState, frames: list[bytes]) -> None:
         """Apply a light's ``aa 05`` mode report to its scene / DIY state; never does I/O."""
         device_id = device.device_id
+        legacy_colour = device.sku.upper() in BLE_LEGACY_COLOR_SKUS
         state.update_scene_from_frames(
             frames,
             lambda code: self._resolve_reported_scene(device, code),
             lambda diy_id: self._scene_cache.knows_diy(device_id, diy_id),
+            MODE_REPORT_LEGACY_PLAIN_COLOUR if legacy_colour else MODE_REPORT_PLAIN_COLOUR,
         )
 
     def _resolve_reported_scene(self, device: GoveeDevice, code: int) -> ReportedScene | None:

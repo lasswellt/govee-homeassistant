@@ -41,6 +41,7 @@ from custom_components.govee.models.scene_library import (
     match_developer_scene,
     parse_scene_library,
 )
+from custom_components.govee.models.state import MODE_REPORT_LEGACY_PLAIN_COLOUR
 from custom_components.govee.scene_cache import SceneCacheManager
 from custom_components.govee.scene_library_cache import SCENE_LIBRARY_TTL, SceneLibraryCache
 from tests.test_cov_coordinator_control import _POWER, _RGB, _add, _coordinator
@@ -52,6 +53,10 @@ DEV = "AA:BB:CC:DD:EE:FF:00:22"
 GRADIENT = bytes.fromhex("aa050403000000000000000000000000000000a8")
 FIREFLY = bytes.fromhex("aa05047e3e0000000000000000000000000000eb")
 H6022_DIY = bytes.fromhex("aa050ab500000000000000000000000000000010")
+# An H6008 bulb: the app's "Dusk" (scene code 123), then a plain cyan, which
+# this model reports as mode 0d.
+H6008_DUSK = bytes.fromhex("aa05047b000000000000000000000000000000d0")
+H6008_CYAN = bytes.fromhex("aa050d00ffff00000000000000000000000000a2")
 # Other frames of the same pushes, which carry no mode.
 OTHER_FRAMES = [
     bytes.fromhex(frame)
@@ -317,6 +322,14 @@ class TestStateSceneReport:
         # Music is not this report's to end.
         assert state.music_mode_enabled is True
         assert state.update_scene_from_frames([_frame(mode)], _never, _no_diy) is False
+
+    def test_mode_0d_is_a_colour_only_where_the_caller_says_so(self) -> None:
+        state = _state()
+        state.apply_optimistic_scene("28495", "Firefly", 40201)
+        assert state.update_scene_from_frames([H6008_CYAN], _never, _no_diy) is False
+        assert state.active_scene == "28495"
+        assert state.update_scene_from_frames([H6008_CYAN], _never, _no_diy, MODE_REPORT_LEGACY_PLAIN_COLOUR) is True
+        assert state.active_scene is None
 
     @pytest.mark.parametrize("mode", [0x00, 0x01, 0x13, 0x05, 0x06])
     def test_video_and_music_modes_are_left_alone(self, mode: int) -> None:
@@ -662,7 +675,42 @@ class TestSceneStateSkuGate:
         assert state.active_scene is None
 
     def test_allow_list_names_the_captured_models(self) -> None:
-        assert {"H16B0", "H6022", "H1AB1", "H60A1", "H1A43", "H6093"} <= SCENE_STATE_FROM_FRAMES_SKUS
+        assert {"H16B0", "H6022", "H1AB1", "H60A1", "H1A43", "H6093", "H6008"} <= SCENE_STATE_FROM_FRAMES_SKUS
+
+    def test_mode_0d_is_no_colour_on_other_models(self) -> None:
+        coord = _coordinator()
+        state = _add(coord, _light())
+        state.apply_optimistic_scene("28495", "Firefly", 40201)
+        state.clear_optimistic_window()
+        _push(coord, H6008_CYAN)
+        assert state.active_scene == "28495"
+
+
+class TestH6008:
+    """Frames captured on an H6008 bulb, which reports a plain colour as mode 0d."""
+
+    def _bulb(self) -> tuple[Any, GoveeDeviceState]:
+        coord = _coordinator()
+        state = _add(coord, _light("H6008"))
+        # Its real library entry for Dusk, and the Developer list's numbering.
+        coord._scene_library._libraries["H6008"] = {123: LibraryScene(1172, 1234, "Dusk")}
+        coord._scene_library._attempted["H6008"] = time.monotonic()
+        scenes = [{"name": "Dusk", "value": {"id": 1172, "paramId": 1234}}]
+        coord._scene_cache._scene_cache[DEV] = (time.monotonic(), scenes)
+        return coord, state
+
+    def test_scene_started_in_the_app_is_shown(self) -> None:
+        coord, state = self._bulb()
+        _push(coord, H6008_DUSK)
+        assert (state.active_scene, state.active_scene_name, state.active_scene_param_id) == ("1172", "Dusk", 1234)
+
+    def test_colour_set_in_the_app_ends_the_scene(self) -> None:
+        coord, state = self._bulb()
+        _push(coord, H6008_DUSK)
+        state.clear_optimistic_window()
+        _push(coord, H6008_CYAN)
+        assert state.active_scene is None and state.active_scene_name is None
+        assert state.color == RGBColor(0, 255, 255)
 
 
 class TestH6093:
