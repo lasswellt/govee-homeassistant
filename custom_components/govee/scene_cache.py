@@ -244,11 +244,11 @@ class SceneCacheManager:
 
         jobs: list[asyncio.Future[list[dict[str, Any]]]] = []
         for device in devices:
-            if device.is_group:
-                continue
+            # A group gets the catalog scenes its lightScene capability lists, but
+            # no DIY scenes: there is no groups-diys probe for a group.
             if enable_scenes and device.supports_scenes:
                 jobs.append(start(self.async_get_scenes(device.device_id, device), "govee_scene_prefetch"))
-            if enable_diy_scenes and device.supports_diy_scenes:
+            if enable_diy_scenes and device.supports_diy_scenes and not device.is_group:
                 jobs.append(start(self.async_get_diy_scenes(device.device_id, device), "govee_diy_scene_prefetch"))
         pending: set[asyncio.Future[list[dict[str, Any]]]] = set()
         if jobs:
@@ -416,7 +416,9 @@ class SceneCacheManager:
             # light/select ``async_added_to_hass``, so an uncaught timeout there
             # aborts adding the entity entirely (issue #146). Scenes are optional
             # effect support — degrade to cached/empty and let the entity load.
-            _LOGGER.error(
+            # A group may be refused ("scene not supported"): that is not an error.
+            _LOGGER.log(
+                logging.DEBUG if device.is_group else logging.ERROR,
                 "%s fetching scenes for %s: %s",
                 type(err).__name__,
                 device.name,

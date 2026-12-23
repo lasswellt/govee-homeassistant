@@ -317,27 +317,37 @@ class TestLightEffectSupport:
         assert entity.effect_list is None
 
     @pytest.mark.asyncio
-    async def test_async_added_to_hass_skips_scenes_for_group(self, mock_coordinator, mock_group_device):
-        """Test async_added_to_hass does NOT load scenes for group devices."""
+    async def test_async_added_to_hass_loads_scenes_for_group_with_light_scene(
+        self, mock_coordinator, mock_group_device, mock_scenes
+    ):
+        """A group that lists a lightScene capability (GeneralGroup) gets scene effects."""
         entity = GoveeLightEntity(mock_coordinator, mock_group_device, enable_scenes=True)
 
-        with (
-            patch.object(
-                GoveeLightEntity.__bases__[0],
-                "async_added_to_hass",
-                new_callable=AsyncMock,
-            ),
-            patch.object(
-                entity,
-                "async_get_last_state",
-                new_callable=AsyncMock,
-                return_value=None,
-            ),
-        ):
-            await entity.async_added_to_hass()
+        await _add_to_hass(entity)
+
+        mock_coordinator.async_get_scenes.assert_called_once_with(mock_group_device.device_id)
+        assert entity.effect_list == [scene["name"] for scene in mock_scenes]
+
+    @pytest.mark.asyncio
+    async def test_async_added_to_hass_no_scenes_for_group_without_light_scene(self, mock_coordinator):
+        """A group without a lightScene capability (SameModeGroup) keeps no effects."""
+        from custom_components.govee.models.device import CAPABILITY_ON_OFF, INSTANCE_POWER
+
+        group = GoveeDevice(
+            device_id="12345678",
+            sku="SameModeGroup",
+            name="Plain group",
+            device_type="devices.types.light",
+            capabilities=(GoveeCapability(type=CAPABILITY_ON_OFF, instance=INSTANCE_POWER, parameters={}),),
+            is_group=True,
+        )
+        entity = GoveeLightEntity(mock_coordinator, group, enable_scenes=True)
+
+        await _add_to_hass(entity)
 
         mock_coordinator.async_get_scenes.assert_not_called()
         assert entity.effect_list is None
+        assert not entity.supported_features & LightEntityFeature.EFFECT
 
 
 @pytest.fixture
@@ -512,7 +522,7 @@ class TestLightDIYEffects:
         assert entity.effect_list == ["Sunrise", "Sunset", "Party", "Movie"]
 
     async def test_diy_scenes_not_loaded_for_group(self, diy_coordinator, light_capabilities, diy_capability):
-        """Groups have no DIY scene API, same as catalog scenes."""
+        """Groups have no DIY scene API: only the catalog scenes become effects."""
         group = GoveeDevice(
             device_id="GROUP:AA:BB",
             sku="GROUP",
@@ -525,7 +535,7 @@ class TestLightDIYEffects:
         await _add_to_hass(entity)
 
         diy_coordinator.async_get_diy_scenes.assert_not_called()
-        assert entity.effect_list is None
+        assert entity.effect_list == ["Sunrise", "Sunset", "Party", "Movie"]
 
     def test_diy_names_deduplicated(self, diy_coordinator, mock_diy_light_device):
         """Duplicate DIY names, and a catalog scene that already uses the prefix, get a counter."""
