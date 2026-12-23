@@ -556,8 +556,10 @@ class GoveeLightEntity(GoveeEntity, LightEntity, RestoreEntity):
                     brightness = self._ha_to_device_brightness(last_state.attributes["brightness"])
                 self.coordinator.restore_group_state(self._device_id, power, brightness)
 
-        # Load scenes for effect support (skip group devices - no scene API support)
-        if self._enable_scenes and not self._device.is_group:
+        # Load scenes for effect support. Groups take part when the API lists a
+        # lightScene capability for them: since December 2026 an app group is a
+        # "GeneralGroup" and the cloud returns a scene list for it.
+        if self._enable_scenes:
             scenes = await self.coordinator.async_get_scenes(self._device_id)
             if scenes:
                 self._build_effect_mapping(scenes)
@@ -570,7 +572,7 @@ class GoveeLightEntity(GoveeEntity, LightEntity, RestoreEntity):
                 self._build_diy_effect_mapping(diy_scenes)
 
         # A "Refresh scenes" press rebuilds the effect list too.
-        if (self._enable_scenes or self._enable_diy_scenes) and not self._device.is_group:
+        if self._enable_scenes or (self._enable_diy_scenes and not self._device.is_group):
             self.async_on_remove(
                 async_dispatcher_connect(
                     self.hass,

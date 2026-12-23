@@ -155,17 +155,23 @@ async def test_unload_cancels_fetches_hung_on_the_cloud():
     await cache.async_cancel_pending()  # a second unload is harmless
 
 
-async def test_groups_are_skipped_and_a_failing_save_never_breaks_a_fetch():
+async def test_groups_get_catalog_scenes_only_and_a_failing_save_never_breaks_a_fetch():
     api = _api(0)
     cache = SceneCacheManager(api)
     store = FakeStore()
     store.async_delay_save = MagicMock(side_effect=RuntimeError("stopping"))
     cache.attach_store(store)
-    group = _device("group", "SameModeGroup", "devices.types.light", _POWER, _SCENES, _DIY, is_group=True)
+    # A GeneralGroup lists lightScene (catalog scenes) and, in this fixture, a DIY
+    # capability too: only the catalog list is fetched for it.
+    group = _device("group", "GeneralGroup", "devices.types.light", _POWER, _SCENES, _DIY, is_group=True)
+    # A plain group (SameModeGroup) lists neither and is never asked.
+    plain = _device("plain", "SameModeGroup", "devices.types.light", _POWER, is_group=True)
 
-    assert await cache.async_prefetch([group, *_lights(1)], True, True, timeout=1) == 0
-    assert api.get_dynamic_scenes.await_count == 1
+    assert await cache.async_prefetch([group, plain, *_lights(1)], True, True, timeout=1) == 0
+    assert api.get_dynamic_scenes.await_count == 2  # the group and dev0
+    assert api.get_diy_scenes.await_count == 1  # dev0 only
     assert await cache.async_get_scenes("dev0", MagicMock()) == SCENES
+    assert await cache.async_get_scenes("group", MagicMock()) == SCENES
 
 
 # --- Through Home Assistant -----------------------------------------------------

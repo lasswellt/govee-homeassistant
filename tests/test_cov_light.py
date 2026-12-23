@@ -250,6 +250,10 @@ class TestLightTurnOn:
 
 class TestLightGroupRestore:
     async def _add(self, entity: GoveeLightEntity, last_state: State | None) -> None:
+        if entity.hass is None:
+            # A group with a lightScene capability subscribes to scene refreshes.
+            entity.hass = MagicMock()
+            entity.hass.data = {}
         with (
             patch.object(GoveeEntity, "async_added_to_hass", new_callable=AsyncMock),
             patch.object(entity, "async_get_last_state", new_callable=AsyncMock, return_value=last_state),
@@ -262,8 +266,8 @@ class TestLightGroupRestore:
         await self._add(entity, State("light.all_lights", "on", {"brightness": 255}))
 
         entity.coordinator.restore_group_state.assert_called_once_with(mock_group_device.device_id, True, 100)
-        # Groups have no scene API.
-        entity.coordinator.async_get_scenes.assert_not_awaited()
+        # The group lists a lightScene capability, so its scene list is loaded too.
+        entity.coordinator.async_get_scenes.assert_awaited_once_with(mock_group_device.device_id)
 
     async def test_group_restores_off_without_brightness(self, mock_group_device):
         entity = GoveeLightEntity(_coordinator(None, mock_group_device), mock_group_device)
