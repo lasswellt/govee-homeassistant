@@ -14,10 +14,3 @@ Add one `##` section per thread:
 
 
 
-## #347
-close: yes
-brief: Thank brain169 for confirming that LAN control stays fast on the H61E6 since v2026.12.2, and say the issue is being closed; they can reopen or comment if the 300-second LAN pauses come back.
-
-## #353
-close: no
-brief: Thank Araknus13 for the router capture. It shows the H5044 is still connected to AWS IoT and sends something near its hourly slot, so our earlier statement that the gateway had stopped publishing was too strong; the account's session simply receives nothing from it. This release does not fix that: it makes the test possible. `govee.request_status` now accepts the H5044 itself, or the H5310 behind it, and sends the query to the gateway's topic. Say that whether AWS IoT allows that publish is unknown, and that a refusal drops the MQTT session, which then reconnects; after two such drops the gateway is left out until a reload. Ask them to run the action once on the H5044, wait a minute, and report from a new diagnostics download the values of inbound_messages, last_inbound_at, status_query_strikes and connected_since (quoted fields are fine, no need to attach the file). If the query is accepted but nothing arrives, the remaining cause is on Govee's side and the hourly cloud reading stays the source.
