@@ -8730,8 +8730,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             state.apply_optimistic_color_temp(command.kelvin)
         elif isinstance(command, SceneCommand):
             state.apply_optimistic_scene(str(command.scene_id), command.scene_name, command.param_id)
+            # The light switches itself on for a scene; otherwise it reads off until the next poll.
+            state.apply_optimistic_power(True)
         elif isinstance(command, DIYSceneCommand):
             state.apply_optimistic_diy_scene(str(command.scene_id))
+            # Same for a DIY scene.
+            state.apply_optimistic_power(True)
         elif isinstance(command, ModeCommand):
             if command.mode_instance == INSTANCE_HDMI_SOURCE:
                 state.apply_optimistic_hdmi_source(command.value)
