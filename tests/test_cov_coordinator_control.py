@@ -14,7 +14,7 @@ import asyncio
 import base64
 import time
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -33,7 +33,11 @@ from custom_components.govee.api.ble_packet import (
 )
 from custom_components.govee.api.exceptions import GoveeApiError, GoveeAuthError
 from custom_components.govee.api.lan_client import LanDevStatus, LanDeviceInfo
-from custom_components.govee.const import CONF_ENABLE_H6104_BLE, CONF_ENABLE_MQTT_CONTROL
+from custom_components.govee.const import (
+    CONF_ENABLE_H6104_BLE,
+    CONF_ENABLE_MQTT_CONTROL,
+    LAN_CONTRADICTED_CLOUD_HOLD_SECONDS,
+)
 from custom_components.govee.ble_passthrough import BlePassthroughManager
 from custom_components.govee.coordinator import GoveeCoordinator
 from custom_components.govee.models import (
@@ -1223,7 +1227,7 @@ class TestDreamview:
         assert await coord.async_send_dreamview(DEV, True) is True
 
         assert _sent(coord) == []
-        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H66A0", None)
+        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H66A0", None, None)
         assert state.dreamview_enabled is True
 
     @pytest.mark.asyncio
@@ -1278,7 +1282,7 @@ class TestDreamview:
 
         assert await coord.async_send_dreamview(DEV, True) is True
 
-        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H6072", None)
+        coord._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H6072", None, None)
         assert state.dreamview_enabled is True
 
 
@@ -2375,6 +2379,100 @@ class TestFreshLanPowerBeatsCloudPoll:
         coord.update_interval = None
 
         assert coord._lan_read_is_fresh(DEV) is True
+
+    # -- the cloud repeats a value a LAN read already disproved ------------- #
+
+    async def _disproved(self, *, age: float = 300) -> GoveeCoordinator:
+        """The cloud says on, the light answered off over LAN ``age`` seconds ago, then went quiet."""
+        coord, _ = self._setup()
+        await self._poll(coord)
+        coord._apply_lan_read(
+            DEV, LanDevStatus(on=False, brightness_0_100=None, color=None, color_temp_kelvin=None), notify=False
+        )
+        self._age_lan_read(coord, age)
+        return coord
+
+    async def _poll(self, coord: GoveeCoordinator, *, power: bool = True, online: bool = True) -> GoveeDeviceState:
+        reported = self._poll_state(power, 80)
+        reported.online = online
+        coord._api_client.get_device_state = AsyncMock(return_value=reported)
+        result = await coord._fetch_device_state(DEV, coord._devices[DEV])
+        assert isinstance(result, GoveeDeviceState)
+        coord._states[DEV] = result
+        return result
+
+    @staticmethod
+    def _age_lan_read(coord: GoveeCoordinator, seconds: float) -> None:
+        health = coord._transport.get(DEV, "lan")
+        health.last_read_ts = datetime.now(timezone.utc) - timedelta(seconds=seconds)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("demoted", [False, True])
+    async def test_repeated_cloud_value_stays_ignored_through_missed_reads(self, demoted):
+        coord = await self._disproved()
+        if demoted:
+            coord._lan_devices.clear()
+            coord._record_transport_failure(DEV, "lan", "no_lan_presence")
+        assert coord._lan_read_is_fresh(DEV) is False
+
+        for _ in range(3):
+            assert (await self._poll(coord)).power_state is False
+
+    @pytest.mark.asyncio
+    async def test_changed_cloud_value_is_applied(self):
+        coord = await self._disproved()
+
+        assert (await self._poll(coord, power=False)).power_state is False
+        assert (await self._poll(coord, power=True)).power_state is True
+
+    @pytest.mark.asyncio
+    async def test_offline_reply_is_not_a_change(self):
+        coord = await self._disproved()
+
+        await self._poll(coord, power=False, online=False)
+
+        assert (await self._poll(coord)).power_state is False
+
+    @pytest.mark.asyncio
+    async def test_command_after_the_lan_read_trusts_the_cloud_again(self):
+        """The cloud still saying on may mean the off command failed."""
+        coord = await self._disproved()
+        coord._record_transport_send(DEV, "cloud_api")
+
+        assert (await self._poll(coord)).power_state is True
+
+    @pytest.mark.asyncio
+    async def test_hold_ends_when_lan_stays_silent(self):
+        coord = await self._disproved(age=LAN_CONTRADICTED_CLOUD_HOLD_SECONDS + 1)
+
+        assert (await self._poll(coord)).power_state is True
+
+    @pytest.mark.asyncio
+    async def test_lan_read_agreeing_with_the_cloud_ends_the_distrust(self):
+        coord = await self._disproved()
+        coord._apply_lan_read(
+            DEV, LanDevStatus(on=True, brightness_0_100=None, color=None, color_temp_kelvin=None), notify=False
+        )
+        self._age_lan_read(coord, 300)
+        coord._states[DEV].power_state = False
+
+        assert (await self._poll(coord)).power_state is True
+
+    @pytest.mark.asyncio
+    async def test_lan_read_without_power_keeps_the_distrust(self):
+        coord = await self._disproved()
+        coord._apply_lan_read(
+            DEV, LanDevStatus(on=None, brightness_0_100=None, color=None, color_temp_kelvin=None), notify=False
+        )
+        self._age_lan_read(coord, 300)
+
+        assert (await self._poll(coord)).power_state is False
+
+    def test_no_lan_read_on_record_trusts_the_cloud(self):
+        coord, _ = self._setup()
+        coord._lan_contradicted_power[DEV] = True
+
+        assert coord._cloud_power_is_contradicted(DEV, True) is False
 
 
 class TestColorTempRange:

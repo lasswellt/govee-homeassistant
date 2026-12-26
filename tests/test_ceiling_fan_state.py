@@ -265,6 +265,8 @@ def _coordinator() -> GoveeCoordinator:
         LAMP_ID: GoveeDeviceState.create_empty(LAMP_ID),
     }
     coordinator._transport = TransportHealthTracker()
+    coordinator._cloud_power = {}
+    coordinator._lan_contradicted_power = {}
     coordinator.async_set_updated_data = MagicMock()
     return coordinator
 
@@ -355,6 +357,8 @@ class TestPollPreservesCeilingFanState:
         coordinator._devices = {FAN_ID: _h1310()}
         coordinator._states = {FAN_ID: existing}
         coordinator._transport = TransportHealthTracker()
+        coordinator._cloud_power = {}
+        coordinator._lan_contradicted_power = {}
         coordinator._bff_thermometer_ids = set()
         coordinator._ble_only_ids = set()
         coordinator._sensor_reading_changed_at = {}

@@ -478,6 +478,8 @@ class TestPollKeepsPushedState:
         coordinator._devices = {DEV: _h8120()}
         coordinator._states = {DEV: existing}
         coordinator._transport = TransportHealthTracker()
+        coordinator._cloud_power = {}
+        coordinator._lan_contradicted_power = {}
         coordinator._bff_thermometer_ids = set()
         coordinator._sensor_reading_changed_at = {}
         coordinator._lan_devices = {}

@@ -126,6 +126,8 @@ def _push_coordinator(sku: str) -> GoveeCoordinator:
     coordinator._devices = {DEV: _device(sku)}
     coordinator._states = {DEV: GoveeDeviceState.create_empty(DEV)}
     coordinator._transport = TransportHealthTracker()
+    coordinator._cloud_power = {}
+    coordinator._lan_contradicted_power = {}
     coordinator.async_set_updated_data = MagicMock()
     return coordinator
 
@@ -153,6 +155,8 @@ class TestPollPreservesVolume:
         coordinator._devices = {DEV: _device()}
         coordinator._states = {DEV: existing}
         coordinator._transport = TransportHealthTracker()
+        coordinator._cloud_power = {}
+        coordinator._lan_contradicted_power = {}
         coordinator._bff_thermometer_ids = set()
         coordinator._ble_only_ids = set()
         coordinator._lan_devices = {}

@@ -230,6 +230,72 @@ class TestStatusQuery:
             coordinator._mqtt_client.async_publish_status_query.assert_not_awaited()
 
 
+class TestGateway:
+    """A gateway, or a sensor with only its gateway's topic, is asked at the gateway (#353)."""
+
+    GATEWAY = "11:22:33:44:55:66:50:44"
+
+    @pytest.fixture
+    def bridged(self, coordinator):
+        coordinator._device_topics.clear()
+        coordinator._gateway_routes = {DEVICE_ID: {"device": self.GATEWAY, "sku": "H5044", "topic": "GD/gateway"}}
+        return coordinator
+
+    @pytest.mark.parametrize("target", ["sensor", "gateway"])
+    async def test_user_query_goes_to_the_gateway_topic(self, bridged, target):
+        device_id = self.GATEWAY if target == "gateway" else DEVICE_ID
+        assert bridged.status_query_possible(device_id) is True
+        assert await bridged.async_request_status(device_id, user=True) is True
+        bridged._mqtt_client.async_publish_status_query.assert_awaited_once_with("GD/gateway")
+        # One limit for the gateway, whichever of the two was asked for.
+        assert bridged.status_query_throttled(DEVICE_ID) and bridged.status_query_throttled(self.GATEWAY)
+
+    async def test_never_automatic(self, bridged):
+        assert await bridged.async_request_status(DEVICE_ID) is False
+        assert bridged._mqtt_status_poll_targets == []
+        bridged._mqtt_client.async_publish_status_query.assert_not_awaited()
+
+    async def test_drops_are_charged_to_the_gateway_until_it_is_left_alone(self, bridged):
+        for strikes in (1, 2):
+            bridged._status_query_in_flight = self.GATEWAY
+            bridged._blame_status_query_for_drop()
+            assert bridged.mqtt_status_query_strikes == [
+                {"device_id": self.GATEWAY, "sku": "H5044", "strikes": strikes, "quarantined": strikes == 2}
+            ]
+        assert bridged.status_query_possible(DEVICE_ID) is False
+        assert bridged.status_query_possible(self.GATEWAY) is False
+
+    async def test_own_topic_comes_first(self, bridged):
+        bridged._device_topics[DEVICE_ID] = "GD/own"
+        assert await bridged.async_request_status(DEVICE_ID, user=True) is True
+        bridged._mqtt_client.async_publish_status_query.assert_awaited_once_with("GD/own")
+
+    async def test_gateway_listed_with_its_own_topic(self, bridged):
+        bridged._device_topics[self.GATEWAY] = "GD/gateway-own"
+        assert await bridged.async_request_status(self.GATEWAY) is False
+        assert await bridged.async_request_status(self.GATEWAY, user=True) is True
+        bridged._mqtt_client.async_publish_status_query.assert_awaited_once_with("GD/gateway-own")
+
+    async def test_gateway_without_a_topic(self, bridged):
+        bridged._gateway_routes[DEVICE_ID]["topic"] = ""
+        assert bridged.status_query_possible(self.GATEWAY) is False
+
+    async def test_service_finds_the_gateway(self, bridged, monkeypatch):
+        other = MagicMock()
+        other.is_gateway.return_value = False
+        monkeypatch.setattr(LOOKUP, lambda hass, raw: None)
+        monkeypatch.setattr("custom_components.govee.services._loaded_coordinators", lambda hass: [other, bridged])
+        monkeypatch.setattr("custom_components.govee.services._resolve_device_id", lambda hass, raw: raw)
+        call = SimpleNamespace(data=SERVICE_REQUEST_STATUS_SCHEMA({"device_id": self.GATEWAY}))
+        await async_request_status_handler(MagicMock(), call)
+        bridged._mqtt_client.async_publish_status_query.assert_awaited_once_with("GD/gateway")
+
+        unknown = SimpleNamespace(data=SERVICE_REQUEST_STATUS_SCHEMA({"device_id": "nope"}))
+        with pytest.raises(ServiceValidationError) as err:
+            await async_request_status_handler(MagicMock(), unknown)
+        assert err.value.translation_key == "device_not_found"
+
+
 class TestService:
     def _call(self, **data):
         return SimpleNamespace(data=SERVICE_REQUEST_STATUS_SCHEMA({"device_id": DEVICE_ID, **data}))
@@ -247,6 +313,7 @@ class TestService:
 
     async def test_errors(self, monkeypatch):
         monkeypatch.setattr(LOOKUP, lambda hass, raw: None)
+        monkeypatch.setattr("custom_components.govee.services._get_coordinator_for_gateway", lambda hass, raw: None)
         with pytest.raises(ServiceValidationError):
             await async_request_status_handler(MagicMock(), self._call())
         coordinator = MagicMock(devices={})

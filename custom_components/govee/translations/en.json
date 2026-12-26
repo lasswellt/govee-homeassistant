@@ -303,7 +303,13 @@
           "part_movie": "Part, movie",
           "part_game": "Part, game",
           "all_movie": "All, movie",
-          "all_game": "All, game"
+          "all_game": "All, game",
+          "vivid_movie": "Vivid, movie",
+          "vivid_game": "Vivid, game",
+          "smooth_movie": "Smooth, movie",
+          "smooth_game": "Smooth, game",
+          "single_color_movie": "Single color, movie",
+          "single_color_game": "Single color, game"
         }
       },
       "kettle_brew_mode": {
@@ -408,6 +414,9 @@
       },
       "govee_right_light": {
         "name": "Right light"
+      },
+      "govee_sound": {
+        "name": "Sound"
       },
       "govee_left_side": {
         "name": "Left side"
@@ -859,6 +868,9 @@
     "command_failed": {
       "message": "Govee did not accept the command for {device}. Check the device's connectivity and the API rate limit, then try again."
     },
+    "no_sound_to_start": {
+      "message": "No sound is known for {device}. Start a scene that has a sound first."
+    },
     "one_click_failed": {
       "message": "Govee did not accept the Tap-to-Run {name}"
     },
@@ -911,7 +923,7 @@
       "message": "Setting a target temperature puts {device} in Manual, so it cannot be combined with the {mode} mode."
     },
     "status_query_unavailable": {
-      "message": "Cannot ask {device} for its status: this needs the account (email/password) login with AWS IoT connected, and the device must have a topic, not be a group, a model left out of status queries or quarantined, and AWS IoT must not be refusing status queries for the account."
+      "message": "Cannot ask {device} for its status: this needs the account (email/password) login with AWS IoT connected, the device or its gateway must have a topic, it must not be a group, a model left out of status queries or quarantined, and AWS IoT must not be refusing status queries for the account."
     },
     "status_query_throttled": {
       "message": "{device} was asked for its status less than {seconds} seconds ago. Wait a moment and try again."

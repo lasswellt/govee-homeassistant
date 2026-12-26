@@ -353,6 +353,12 @@
       "govee_right_light": {
         "default": "mdi:dock-right"
       },
+      "govee_sound": {
+        "default": "mdi:volume-high",
+        "state": {
+          "off": "mdi:volume-off"
+        }
+      },
       "govee_left_side": {
         "default": "mdi:dock-left"
       },

@@ -93,7 +93,8 @@ BLE_DISCOVERY_NAMES: tuple[str, ...] = ("Govee_", "ihoment_", "GBK_")
 # H1270 is not in that reference list but requires the segmented encoding:
 # field testing showed it silently discards the single-zone frame (the colour
 # read-back stays black) and only acts on mode 0x15.
-SEGMENTED_MODELS: frozenset[str] = frozenset({"H6053", "H6072", "H6102", "H6199", "H1270"})
+# The H6076 ignores the single-zone frame too (field-tested, #385).
+SEGMENTED_MODELS: frozenset[str] = frozenset({"H6053", "H6072", "H6076", "H6102", "H6199", "H1270"})
 
 # SKUs with verified BLE command support. BLE command dispatch is only
 # attempted for devices on this list — advertising over BLE is not
@@ -117,6 +118,9 @@ BLE_COMMAND_SUPPORTED_MODELS: frozenset[str] = frozenset(
         # Plaintext. Field-tested on hardware with state read-back: power,
         # brightness (0-100) and colour (mode 0x0D only) all confirmed.
         "H6008",
+        # Plaintext. Field-tested on hardware (#385): power and brightness (1-100)
+        # confirmed by read-back, segmented colour by eye.
+        "H6076",
     }
 )
 

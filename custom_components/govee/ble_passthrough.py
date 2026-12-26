@@ -134,6 +134,7 @@ class BlePassthroughManager:
         device_id: str,
         sku: str,
         sync_mode: str | None = None,
+        settings: bytes | None = None,
     ) -> bool:
         """Enable DreamView (video/camera sync) via BLE passthrough.
 
@@ -144,11 +145,12 @@ class BlePassthroughManager:
             device_id: Device identifier.
             sku: Device SKU.
             sync_mode: Sync mode for models that offer several (#241).
+            settings: Video settings bytes the light last reported (#382).
 
         Returns:
             True if command was sent successfully.
         """
-        packet = build_dreamview_packet(sku, sync_mode)
+        packet = build_dreamview_packet(sku, sync_mode, settings)
         encoded = encode_packet_base64(packet)
         return await self.async_send_ble_packet(device_id, sku, encoded)
 

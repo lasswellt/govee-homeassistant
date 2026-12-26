@@ -189,11 +189,12 @@ class TestDreamviewOffOnPassthrough:
         coordinator = GoveeCoordinator.__new__(GoveeCoordinator)
         device = MagicMock()
         device.name = "TV backlight"
-        device.sku = "H605C"
+        device.sku = "H6168"
         coordinator._devices = {DEV: device}
         coordinator._ble_only_ids = set()
         coordinator._states = {DEV: state}
         coordinator._dreamview_sync_modes = {}
+        coordinator._video_settings = {}
         coordinator._ble_manager = MagicMock()
         coordinator._ble_manager.available = True
         coordinator._ble_manager.async_send_dreamview = AsyncMock(return_value=True)
@@ -239,5 +240,5 @@ class TestDreamviewOffOnPassthrough:
 
         assert await coordinator.async_send_dreamview(DEV, True) is True
 
-        coordinator._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H605C", None)
+        coordinator._ble_manager.async_send_dreamview.assert_awaited_once_with(DEV, "H6168", None, None)
         assert state.dreamview_enabled is True
