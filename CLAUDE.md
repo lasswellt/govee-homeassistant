@@ -68,6 +68,7 @@ custom_components/govee/
 ├── transport_health.py  # Per-device, per-transport health tracker
 ├── ble_advertisement.py # BLE advertisement correlation and enrolment
 ├── ble_passthrough.py   # BLE frames tunnelled over AWS IoT
+├── dehumidifier_ble.py  # H7150 local Bluetooth reads and power/setpoint/fan writes
 ├── brightness.py        # HA <-> device brightness scaling (lights and segments)
 ├── status_burst.py      # Repeated AWS IoT status queries (govee.request_status)
 ├── ice_maker.py         # Ice maker entities (H8120, #329); status decoder in models/ice_maker.py

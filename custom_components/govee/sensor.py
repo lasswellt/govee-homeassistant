@@ -45,6 +45,7 @@ from .const import (
     resolve_fahrenheit_conversion,
 )
 from .coordinator import GoveeConfigEntry, GoveeCoordinator
+from .dehumidifier_ble import HAS_BLUETOOTH as BLE_LOCAL_AVAILABLE
 from .entity import GoveeEntity
 from .ice_maker import ice_maker_sensors
 from .kettle.entities import kettle_sensors
@@ -145,6 +146,9 @@ async def async_setup_entry(
         # fallback for some fields). This is the MQTT-only signal.
         if coordinator.mqtt_client is not None:
             entities.append(GoveeMqttLastReceivedPerDeviceSensor(coordinator, device))
+        # Same signal for the local Bluetooth path (H7150, dehumidifier_ble.py).
+        if device.supports_ble_local and BLE_LOCAL_AVAILABLE:
+            entities.append(GoveeBleLastReadSensor(coordinator, device))
         # Probe thermometers get dedicated per-probe entities instead of the
         # generic temperature sensor: one reading per probe and channel
         # cannot be expressed by a single sensorTemperature value.
@@ -1032,6 +1036,32 @@ class GoveeMqttLastReceivedPerDeviceSensor(GoveeEntity, SensorEntity):
     @property
     def native_value(self) -> datetime | None:
         return self.coordinator.mqtt_last_receive_for(self._device.device_id)
+
+
+class GoveeBleLastReadSensor(GoveeEntity, SensorEntity):
+    """When the device last answered a local Bluetooth read (H7150).
+
+    Disabled by default like its MQTT counterpart: it moves every minute
+    while the local path works, which is one recorder row a minute.
+    """
+
+    _attr_has_entity_name = True
+    _attr_entity_registry_enabled_default = False
+    _attr_translation_key = "ble_last_read_device"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self,
+        coordinator: GoveeCoordinator,
+        device: GoveeDevice,
+    ) -> None:
+        super().__init__(coordinator, device)
+        self._attr_unique_id = f"{device.device_id}_ble_last_read"
+
+    @property
+    def native_value(self) -> datetime | None:
+        return self.coordinator.dehumidifier_ble.last_read(self._device.device_id)
 
 
 class GoveeConnectionModeSensor(GoveeEntity, SensorEntity):

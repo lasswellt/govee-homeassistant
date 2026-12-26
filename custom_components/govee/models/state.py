@@ -348,6 +348,12 @@ class GoveeDeviceState:
     # issue #114). Distinct from the Auto-mode modeValue setpoint used by the
     # H7150 — see GoveeDevice.auto_mode_value_is_setpoint.
     configured_humidity: int | None = None
+    # Auto setpoint the unit itself reports (H7150 ``aa 05 03`` frame, from the
+    # AWS IoT push or a local BLE read), and that frame's byte 3, which a local
+    # setpoint write sends back unchanged (meaning unknown). The Developer poll
+    # reports ``modeValue: 0`` in Auto, so this is the only live setpoint.
+    frame_target_humidity: int | None = None
+    frame_target_flag: int | None = None
 
     # Pump-fault status for pump-model dehumidifiers (H7152 "Max"). Not
     # advertised as a capability by the Developer API and never carried in the
@@ -1404,6 +1410,50 @@ class GoveeDeviceState:
         for raw in frames:
             if len(raw) >= 13 and raw[0] == 0xAA and raw[1] == 0x17:
                 self.pump_state = raw[12] == 0x01
+                return True
+        return False
+
+    def update_target_humidity_from_frames(self, frames: Iterable[bytes]) -> bool:
+        """Apply the Auto setpoint an H7150 reports in its ``aa 05 03`` frame.
+
+        Bytes 4-6 are the setpoint in hundredths of a percent, big-endian
+        (``00 15 7c`` = 55.00 %). Verified on hardware: a local write of
+        56.00 % read back as ``00 15 e0`` and the original frame restored 55.
+        Byte 3 is kept as reported (``0x01`` before any write, ``0x00`` after a
+        cloud command; meaning unknown). A value outside 1-100 % is skipped.
+
+        Args:
+            frames: Decoded (not base64) frames from ``op.command`` or a BLE read.
+
+        Returns:
+            True if the frame was recognised and applied.
+        """
+        for raw in frames:
+            if len(raw) >= 7 and raw[0] == 0xAA and raw[1] == 0x05 and raw[2] == 0x03:
+                hundredths = int.from_bytes(raw[4:7], "big")
+                if not 100 <= hundredths <= 10000:
+                    continue
+                self.frame_target_humidity = round(hundredths / 100)
+                self.frame_target_flag = raw[3]
+                return True
+        return False
+
+    def update_power_from_frames(self, frames: Iterable[bytes]) -> bool:
+        """Apply the power state an H7150 reports in its ``aa 01`` frame.
+
+        Byte 2 is ``0x01`` while on and ``0x00`` while off: verified on
+        hardware by switching the unit off and on over Bluetooth (the Govee
+        cloud reported the same change seconds later). Other values are skipped.
+
+        Args:
+            frames: Decoded (not base64) frames from a BLE read or a push.
+
+        Returns:
+            True if the frame was recognised and applied.
+        """
+        for raw in frames:
+            if len(raw) >= 3 and raw[0] == 0xAA and raw[1] == 0x01 and raw[2] in (0x00, 0x01):
+                self.power_state = raw[2] == 0x01
                 return True
         return False
 

@@ -374,6 +374,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoveeConfigEntry) -> boo
     # local transport enhancement — no user configuration needed).
     for unsub in coordinator.setup_ble_subscriptions():
         entry.async_on_unload(unsub)
+    # H7150: local Bluetooth status reads every minute (dehumidifier_ble.py).
+    entry.async_on_unload(coordinator.dehumidifier_ble.async_start())
 
     # Scene lists: load the copy saved at the last run, then fetch every
     # device's lists at once, so the light and select platforms do not wait on

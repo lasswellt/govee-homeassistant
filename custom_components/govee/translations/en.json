@@ -538,6 +538,9 @@
       "mqtt_last_received_device": {
         "name": "Last MQTT received"
       },
+      "ble_last_read_device": {
+        "name": "Last Bluetooth reading"
+      },
       "leak_battery": {
         "name": "Battery"
       },

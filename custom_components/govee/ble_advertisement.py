@@ -285,6 +285,10 @@ class BleAdvertisementHandler:
         if matched_id is None:
             return
 
+        if coord._devices[matched_id].supports_ble_local is True:
+            # Read and controlled by dehumidifier_ble.py, not enrolled as a light.
+            return
+
         # BLE advertisement visibility != BLE command capability (issue #59).
         # Only enroll verified SKUs or an explicitly opted-in H6104.
         if not self._supports_commands(ble_sku):
