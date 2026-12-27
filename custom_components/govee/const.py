@@ -151,10 +151,15 @@ LOCAL_COLOR_TEMP_SKUS: Final[dict[str, tuple[int, int]]] = {"H80A1": (2700, 6500
 # the exclusion. Power-on and every other LAN command still go over LAN.
 LAN_POWER_OFF_EXCLUDED_SKUS: Final[dict[str, str]] = {"H60A6": "1.00.48"}
 
-# SKUs whose raw ptReal frames (``govee.send_raw_ptreal``) the device ignores
-# over LAN but applies over AWS IoT (#346, H60A6 firmware 1.00.49: the UDP send
-# succeeds and the colour never changes; the same frames work with LAN off).
-LAN_PTREAL_EXCLUDED_SKUS: Final = frozenset({"H60A6"})
+# SKUs whose ptReal frames (``govee.send_raw_ptreal``, light zones, masked
+# segments) always go over AWS IoT, never LAN:
+# - H60A6 (#346, firmware 1.00.49): ignores them over LAN; the UDP send
+#   succeeds and the colour never changes, the same frames work with LAN off.
+# - H1252 (#380, firmware 1.02.08): ignores the zone and masked segment frames
+#   over LAN, while the same zone frame works over AWS IoT, as do its regular
+#   LAN commands.
+# - H1232: untested over LAN; kept on AWS IoT until an owner confirms LAN.
+LAN_PTREAL_EXCLUDED_SKUS: Final = frozenset({"H1232", "H1252", "H60A6"})
 
 # SKUs whose reported brightness (REST poll and AWS IoT push) is on a raw
 # (low, high) scale instead of the 1-100 the API advertises: the H6054 reports
@@ -344,29 +349,39 @@ PTREAL_BATCH_SEGMENT_SKUS: Final = {
     "H60B0": SEGMENT_FRAMES_SIDE_LIGHT,
 }
 
-# SKUs whose 17th internal segment is a separate main panel, not a ring
-# segment, addressed by this bit in the same little-endian ptReal
-# segment mask (bit i = internal segment i+1). Reporter-verified on the
-# H1232 and the H1252 (#223).
-PTREAL_MAIN_PANEL_BIT: Final = {"H1232": 16, "H1252": 16}
+# SKUs with a separate main (down) light addressed by this bit in the
+# little-endian masked ptReal segment frames. On the Ceiling Light Pro it is
+# the 17th internal segment (bit i = internal segment i+1), reporter-verified
+# on the H1232 and the H1252 (#223); on the H1310 ceiling fan it is segment 0
+# (verified over LAN, 2026-12).
+PTREAL_MAIN_PANEL_BIT: Final = {"H1232": 16, "H1252": 16, "H1310": 0}
 
-# The ring of those fixtures: internal segments 1-16, bits 0-15 of the mask.
-# Fixed, never derived from a segment count, so a ring write can never carry
-# the main panel's bit.
-PTREAL_RING_MASK: Final = 0xFFFF
+# The ring of those fixtures as one mask: internal segments 1-16 (bits 0-15)
+# on the H1252, segments 1-8 (bits 1-8) on the H1310. Fixed per SKU, never
+# derived from a segment count, so a ring write can never carry the main
+# light's bit.
+PTREAL_RING_MASKS: Final = {"H1252": 0xFFFF, "H1310": 0x01FE}
 
-# SKUs whose mainLightToggle / backgroundLightToggle the Platform API accepts
-# (HTTP 200 "success") but ignores, while the app's ``33 30 <zone> <on>``
-# ptReal frame switches each zone (zone 0 = main panel, 1 = ring). The device
-# reports both zones in an ``aa 30 <main> <ring>`` status frame. Verified on
-# an H1252 (#223); the H1232's REST toggles work.
-PTREAL_LIGHT_ZONE_SKUS: Final = frozenset({"H1252"})
+# SKUs whose mainLightToggle / backgroundLightToggle go as the app's ptReal
+# zone frame ``33 <opcode> <zone> <on>`` instead of REST (zone 0 = main
+# light, 1 = ring), over LAN when healthy (not for LAN_PTREAL_EXCLUDED_SKUS),
+# else AWS IoT. SKU -> opcode.
+# - H1252 (#223): ``33 30``; the Platform API accepts the REST toggles with
+#   HTTP 200 and ignores them (the H1232's REST toggles work). The device
+#   reports both zones in an ``aa 30 <main> <ring>`` status frame.
+# - H1310 ceiling fan: ``33 36``; the REST toggles work but only through the
+#   cloud. The fan reports both lights in its ``aa 36`` frame
+#   (GoveeDeviceState.update_ceiling_fan_from_frames), but pushes it by itself
+#   only when the whole unit's power changes (verified over LAN, 2026-12).
+# Every zone switch is followed by one status query LIGHT_ZONE_CONFIRM_DELAY
+# seconds later, so a fixture that does not push the change still reports it.
+PTREAL_LIGHT_ZONE_SKUS: Final = {"H1252": 0x30, "H1310": 0x36}
+LIGHT_ZONE_CONFIRM_DELAY: Final = 0.6
 # SKUs whose ``aa 30 <main> <ring>`` zone frame in the AWS IoT push is read
-# back into the main/background light switches. A superset of
-# PTREAL_LIGHT_ZONE_SKUS: the H60A6 Ceiling Light's REST toggles work, so it
-# keeps the REST write path, but the poll returns "" for both toggles and the
-# push frame is the only live report of each zone.
-LIGHT_ZONE_FRAME_SKUS: Final = PTREAL_LIGHT_ZONE_SKUS | frozenset({"H60A6"})
+# back into the main/background light switches. The H60A6 Ceiling Light's
+# REST toggles work, so it keeps the REST write path, but the poll returns ""
+# for both toggles and the push frame is the only live report of each zone.
+LIGHT_ZONE_FRAME_SKUS: Final = frozenset({"H1252", "H60A6"})
 
 # SKUs whose ripple light's flow speed the app sets with ``33 05 2c 01 03
 # <0-100>`` over ptReal; the Platform API has no capability for it and reads
