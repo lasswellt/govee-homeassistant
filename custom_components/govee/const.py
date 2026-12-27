@@ -151,10 +151,15 @@ LOCAL_COLOR_TEMP_SKUS: Final[dict[str, tuple[int, int]]] = {"H80A1": (2700, 6500
 # the exclusion. Power-on and every other LAN command still go over LAN.
 LAN_POWER_OFF_EXCLUDED_SKUS: Final[dict[str, str]] = {"H60A6": "1.00.48"}
 
-# SKUs whose raw ptReal frames (``govee.send_raw_ptreal``) the device ignores
-# over LAN but applies over AWS IoT (#346, H60A6 firmware 1.00.49: the UDP send
-# succeeds and the colour never changes; the same frames work with LAN off).
-LAN_PTREAL_EXCLUDED_SKUS: Final = frozenset({"H60A6"})
+# SKUs whose ptReal frames (``govee.send_raw_ptreal``, light zones, masked
+# segments) always go over AWS IoT, never LAN:
+# - H60A6 (#346, firmware 1.00.49): ignores them over LAN; the UDP send
+#   succeeds and the colour never changes, the same frames work with LAN off.
+# - H1252 (#380, firmware 1.02.08): ignores the zone and masked segment frames
+#   over LAN, while the same zone frame works over AWS IoT, as do its regular
+#   LAN commands.
+# - H1232: untested over LAN; kept on AWS IoT until an owner confirms LAN.
+LAN_PTREAL_EXCLUDED_SKUS: Final = frozenset({"H1232", "H1252", "H60A6"})
 
 # SKUs whose reported brightness (REST poll and AWS IoT push) is on a raw
 # (low, high) scale instead of the 1-100 the API advertises: the H6054 reports
@@ -359,7 +364,8 @@ PTREAL_RING_MASKS: Final = {"H1252": 0xFFFF, "H1310": 0x01FE}
 
 # SKUs whose mainLightToggle / backgroundLightToggle go as the app's ptReal
 # zone frame ``33 <opcode> <zone> <on>`` instead of REST (zone 0 = main
-# light, 1 = ring), over LAN when healthy, else AWS IoT. SKU -> opcode.
+# light, 1 = ring), over LAN when healthy (not for LAN_PTREAL_EXCLUDED_SKUS),
+# else AWS IoT. SKU -> opcode.
 # - H1252 (#223): ``33 30``; the Platform API accepts the REST toggles with
 #   HTTP 200 and ignores them (the H1232's REST toggles work). The device
 #   reports both zones in an ``aa 30 <main> <ring>`` status frame.

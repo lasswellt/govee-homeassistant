@@ -17,6 +17,7 @@ and opcode ``0x36``, its main light is segment 0 and its ring segments 1-8
 from __future__ import annotations
 
 import base64
+import time
 from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.components.light import ColorMode
@@ -41,6 +42,7 @@ from custom_components.govee.const import (
     PTREAL_ZONE_MIN_KELVIN,
 )
 from custom_components.govee import light as light_platform
+from custom_components.govee.api.lan_client import LanDeviceInfo
 from custom_components.govee.coordinator import GoveeCoordinator
 from custom_components.govee.light import GoveeMainPanelLight, GoveeRingLight
 from custom_components.govee.models import (
@@ -390,6 +392,45 @@ class TestZoneColourTemperature:
         ]
         assert colour[12:14].hex() == "fe01"
         assert brightness[4:7].hex() == "64fe01"
+
+
+class TestLanRouting:
+    """Only the H1310 takes zone and panel frames over LAN; the H1232/H1252 stay on AWS IoT (#380)."""
+
+    @staticmethod
+    def _lan_ready(coordinator: GoveeCoordinator, sku: str) -> MagicMock:
+        client = MagicMock()
+        client.async_send_command = AsyncMock(return_value=True)
+        coordinator._lan_client = client
+        coordinator._lan_devices[DEV] = LanDeviceInfo(
+            device_id=DEV, ip="192.0.2.10", mac=DEV, sku=sku, firmware="1.0.0", last_correlated_ts=time.monotonic()
+        )
+        coordinator._record_transport_success(DEV, "lan")
+        return client
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("sku", "lan"), [("H1310", True), ("H1252", False)])
+    async def test_zone_switch_route(self, sku, lan):
+        coordinator = _control_coordinator(sku)
+        coordinator.status_burst = MagicMock()
+        client = self._lan_ready(coordinator, sku)
+        command = ToggleCommand(toggle_instance=INSTANCE_MAIN_LIGHT_TOGGLE, enabled=False)
+
+        assert await coordinator.async_control_device(DEV, command) is True
+
+        assert client.async_send_command.await_count == (1 if lan else 0)
+        assert coordinator._ble_manager.async_send_ble_packet.await_count == (0 if lan else 1)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("sku", "lan"), [("H1310", True), ("H1252", False), ("H1232", False)])
+    async def test_main_light_frames_route(self, sku, lan):
+        coordinator = _control_coordinator(sku)
+        client = self._lan_ready(coordinator, sku)
+
+        assert await coordinator.async_set_main_panel(DEV, rgb=RGBColor(255, 0, 0), brightness=40) is True
+
+        assert client.async_send_command.await_count == (2 if lan else 0)
+        assert coordinator._ble_manager.async_send_ble_packet.await_count == (0 if lan else 2)
 
 
 class TestEntities:

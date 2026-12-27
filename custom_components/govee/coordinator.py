@@ -6367,7 +6367,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         The H1252 accepts ``mainLightToggle`` / ``backgroundLightToggle`` over
         REST with HTTP 200 and then ignores them (issue #223); the H1310's
         REST toggles work, but only through the cloud. The frame goes over LAN
-        when healthy, else AWS IoT. Neither fixture reliably pushes the
+        when healthy, else AWS IoT; ``LAN_PTREAL_EXCLUDED_SKUS`` (the H1252)
+        always use AWS IoT. Neither fixture reliably pushes the
         change, so one status query follows (``LIGHT_ZONE_CONFIRM_DELAY``).
         Returns False, leaving REST to carry the command, when the SKU or
         toggle is not affected or the frame cannot be sent.
