@@ -137,6 +137,16 @@ _STATUS_REPLY_TIMEOUT = 0.5
 # lets the Govee phone app connect again.
 DISCONNECT_DELAY = 120
 
+# Seconds one command may take, counting the wait for the device lock, the
+# connect and the write. BlueZ D-Bus calls have no deadline of their own, so
+# without this a stalled one holds the lock forever and the coordinator never
+# reaches its LAN/cloud fallback (issue #399).
+BLE_COMMAND_TIMEOUT = 5.0
+
+# Seconds a disconnect may take before the link is given up on. The idle
+# release disconnects while holding the device lock, and stop() waits for it.
+BLE_DISCONNECT_TIMEOUT = 5.0
+
 
 class LedPacketCmd(IntEnum):
     """Command byte values (Beshelmek reference, light.py:37-41)."""
@@ -305,6 +315,8 @@ class GoveeBLEDevice:
         self._lock = asyncio.Lock()
         self._idle_disconnect_task: asyncio.Task[None] | None = None
         self._idle_disconnected = False
+        # Disconnects of links given up on after a timed-out or cancelled command.
+        self._abandoned_links: set[asyncio.Task[None]] = set()
         self._report_callbacks: list[Callable[[H6104Report], None]] = []
         self._hdmi_signal_callbacks: list[Callable[[bool], None]] = []
         self._pending_status: tuple[bytes, asyncio.Future[H6104Report]] | None = None
@@ -590,12 +602,31 @@ class GoveeBLEDevice:
         client = self._client
         try:
             if client is not None and client.is_connected:
-                await client.disconnect()
-        except BleakError:
-            _LOGGER.debug("Error disconnecting Govee BLE client %s (ignored)", self.address)
+                await self._disconnect_within_timeout(client)
         finally:
             self._client = None
             self._session = None
+
+    async def _disconnect_within_timeout(self, client: BleakClient) -> None:
+        """Disconnect ``client``, giving up after ``BLE_DISCONNECT_TIMEOUT``."""
+        try:
+            async with asyncio.timeout(BLE_DISCONNECT_TIMEOUT):
+                await client.disconnect()
+        except (BleakError, TimeoutError) as err:
+            _LOGGER.debug("Error disconnecting Govee BLE client %s (ignored): %r", self.address, err)
+
+    def _abandon_link(self) -> None:
+        """Forget the cached client and disconnect it in the background.
+
+        Used when a command is cut short: the link may be the thing that is
+        stuck, so the caller must neither reuse it nor wait for it to close.
+        """
+        client, self._client, self._session = self._client, None, None
+        if client is None:
+            return
+        task = asyncio.get_running_loop().create_task(self._disconnect_within_timeout(client))
+        self._abandoned_links.add(task)
+        task.add_done_callback(self._abandoned_links.discard)
 
     async def _ensure_connected(self) -> BleakClient:
         """Open or return the cached ``BleakClient`` for this device.
@@ -655,6 +686,9 @@ class GoveeBLEDevice:
                     self._client, WRITE_CHARACTERISTIC_UUID, READ_CHARACTERISTIC_UUID
                 )
                 _LOGGER.debug("Negotiated encrypted BLE session with %s", self.address)
+        except asyncio.CancelledError:
+            self._abandon_link()
+            raise
         except BaseException:
             # Drop the link rather than caching a connected-but-unnegotiated
             # client. Keeping it would send the next command as plaintext,
@@ -664,7 +698,7 @@ class GoveeBLEDevice:
             # time.
             client, self._client, self._session = self._client, None, None
             with contextlib.suppress(Exception):
-                await client.disconnect()
+                await self._disconnect_within_timeout(client)
             raise
 
         return self._client
@@ -675,36 +709,54 @@ class GoveeBLEDevice:
         Devices on the encrypted protocol take the identical frame wrapped in
         the session cipher, so every command encoding above is shared.
         """
-        async with self._lock:
-            self._cancel_disconnect_timer()
-            self._idle_disconnected = False
-            try:
-                client = await self._ensure_connected()
-                if client.services.get_characteristic(self._write_uuid) is None:
-                    # Expose structure only, never characteristic values. Older
-                    # H6104 firmware can connect without exposing our control UUID;
-                    # its actual GATT layout is needed before selecting a protocol.
-                    services = [
-                        f"{service.uuid}: "
-                        + ", ".join(f"{char.uuid} ({'/'.join(char.properties)})" for char in service.characteristics)
-                        for service in client.services
-                    ]
-                    _LOGGER.debug("Discovered GATT services for %s: %s", self.address, services)
-                    raise BleakError(f"Control characteristic {self._write_uuid} was not found")
-                if isinstance(self._session, GoveeBLEV1Session):
+        deadline = asyncio.timeout(BLE_COMMAND_TIMEOUT)
+        try:
+            async with deadline:
+                async with self._lock:
+                    self._cancel_disconnect_timer()
+                    self._idle_disconnected = False
                     try:
-                        await self._session.async_write(client, self._write_uuid, frame)
-                    except BaseException:
-                        # No retry: after a timeout/cancel a late ack could
-                        # settle the next command with the same opcode.
-                        await self._disconnect_client()
+                        client = await self._ensure_connected()
+                        if client.services.get_characteristic(self._write_uuid) is None:
+                            # Expose structure only, never characteristic values. Older
+                            # H6104 firmware can connect without exposing our control UUID;
+                            # its actual GATT layout is needed before selecting a protocol.
+                            services = [
+                                f"{service.uuid}: "
+                                + ", ".join(
+                                    f"{char.uuid} ({'/'.join(char.properties)})" for char in service.characteristics
+                                )
+                                for service in client.services
+                            ]
+                            _LOGGER.debug("Discovered GATT services for %s: %s", self.address, services)
+                            raise BleakError(f"Control characteristic {self._write_uuid} was not found")
+                        if isinstance(self._session, GoveeBLEV1Session):
+                            try:
+                                await self._session.async_write(client, self._write_uuid, frame)
+                            except asyncio.CancelledError:
+                                self._abandon_link()
+                                raise
+                            except BaseException:
+                                # No retry: after a timeout/cancel a late ack could
+                                # settle the next command with the same opcode.
+                                await self._disconnect_client()
+                                raise
+                        else:
+                            if self._session is not None:
+                                frame = self._session.wrap(frame)
+                            await client.write_gatt_char(self._write_uuid, frame, response=False)
+                    except asyncio.CancelledError:
+                        # Only the holder of the lock drops the link: a command that
+                        # times out while still waiting leaves it to its owner.
+                        if deadline.expired():
+                            self._abandon_link()
                         raise
-                else:
-                    if self._session is not None:
-                        frame = self._session.wrap(frame)
-                    await client.write_gatt_char(self._write_uuid, frame, response=False)
-            finally:
-                self._reset_disconnect_timer()
+                    finally:
+                        self._reset_disconnect_timer()
+        except TimeoutError as err:
+            if not deadline.expired():
+                raise
+            raise TimeoutError(f"BLE command timed out after {BLE_COMMAND_TIMEOUT:g} s") from err
 
     def _cancel_disconnect_timer(self) -> None:
         """Cancel a pending idle disconnect, if one is armed."""
@@ -733,10 +785,7 @@ class GoveeBLEDevice:
                 return
             self._idle_disconnected = True
             _LOGGER.debug("Releasing idle BLE connection to %s", self.address)
-            try:
-                await client.disconnect()
-            except BleakError:
-                _LOGGER.debug("Error disconnecting idle Govee BLE client %s (ignored)", self.address)
+            await self._disconnect_within_timeout(client)
 
     # ------------------------------------------------------------------ #
     # High-level command API
@@ -861,5 +910,7 @@ class GoveeBLEDevice:
             self._cancel_disconnect_timer()
             self._idle_disconnected = False
             await self._disconnect_client()
+            if self._abandoned_links:
+                await asyncio.wait(self._abandoned_links)
             self._report_callbacks.clear()
             self._hdmi_signal_callbacks.clear()

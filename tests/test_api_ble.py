@@ -37,6 +37,7 @@ from custom_components.govee.api.ble import (
     _build_rgb_single_frame,
 )
 from custom_components.govee.api.ble_crypto import GoveeBLESession
+from custom_components.govee.api.ble_crypto_v1 import GoveeBLEV1Session
 from bleak.exc import BleakError
 
 
@@ -1296,3 +1297,154 @@ class TestNegotiationFailureNeverDowngrades:
         assert device._session is session
         sent = client.write_gatt_char.call_args[0][1]
         assert sent != _build_power_frame(True)  # it went out encrypted
+
+
+# ==============================================================================
+# Command and disconnect deadlines (issue #399)
+# ==============================================================================
+
+
+async def _never_returns(*_args, **_kwargs):
+    await asyncio.Event().wait()
+
+
+@pytest.fixture
+def _short_deadlines():
+    with (
+        patch("custom_components.govee.api.ble.BLE_COMMAND_TIMEOUT", 0.05),
+        patch("custom_components.govee.api.ble.BLE_DISCONNECT_TIMEOUT", 0.05),
+    ):
+        yield
+
+
+@pytest.mark.usefixtures("_short_deadlines")
+class TestDeadlines:
+    @pytest.mark.asyncio
+    async def test_stalled_write_raises_and_drops_the_link(self):
+        device = GoveeBLEDevice(_make_ble_device())
+        client = _install_fake_client(device)
+        client.write_gatt_char = AsyncMock(side_effect=_never_returns)
+
+        with pytest.raises(TimeoutError, match="timed out"):
+            await device.turn_on()
+
+        assert device._client is None
+        assert not device._lock.locked()
+        await asyncio.wait(set(device._abandoned_links))
+        client.disconnect.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_stalled_disconnect_does_not_delay_the_timeout_or_stop(self):
+        device = GoveeBLEDevice(_make_ble_device())
+        client = _install_fake_client(device)
+        client.write_gatt_char = AsyncMock(side_effect=_never_returns)
+        client.disconnect = AsyncMock(side_effect=_never_returns)
+
+        async with asyncio.timeout(1):
+            with pytest.raises(TimeoutError):
+                await device.turn_off()
+            await device.stop()
+
+        assert not device._abandoned_links
+
+    @pytest.mark.asyncio
+    async def test_stalled_connect_raises(self):
+        device = GoveeBLEDevice(_make_ble_device())
+
+        with (
+            patch("custom_components.govee.api.ble.close_stale_connections_by_address", AsyncMock()),
+            patch("custom_components.govee.api.ble.establish_connection", AsyncMock(side_effect=_never_returns)),
+        ):
+            with pytest.raises(TimeoutError):
+                await device.turn_on()
+
+        assert device._client is None
+        assert not device._lock.locked()
+
+    @pytest.mark.asyncio
+    async def test_stalled_negotiation_and_disconnect_raise(self):
+        device = GoveeBLEDevice(_make_ble_device())
+        client = MagicMock()
+        client.is_connected = True
+        client.disconnect = AsyncMock(side_effect=_never_returns)
+
+        with (
+            patch("custom_components.govee.api.ble.close_stale_connections_by_address", AsyncMock()),
+            patch("custom_components.govee.api.ble.establish_connection", AsyncMock(return_value=client)),
+            patch(
+                "custom_components.govee.api.ble.async_supports_encryption",
+                AsyncMock(side_effect=_never_returns),
+            ),
+        ):
+            async with asyncio.timeout(1):
+                with pytest.raises(TimeoutError):
+                    await device.turn_on()
+                await device.stop()
+
+        assert device._client is None
+
+    @pytest.mark.asyncio
+    async def test_timeout_while_waiting_for_the_lock_keeps_the_link(self):
+        device = GoveeBLEDevice(_make_ble_device())
+        client = _install_fake_client(device)
+
+        async with device._lock:
+            with pytest.raises(TimeoutError):
+                await device.turn_on()
+
+        assert device._client is client
+        client.disconnect.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_cancelled_caller_is_not_reported_as_a_timeout(self):
+        device = GoveeBLEDevice(_make_ble_device())
+        client = _install_fake_client(device)
+        client.write_gatt_char = AsyncMock(side_effect=_never_returns)
+
+        task = asyncio.create_task(device.turn_on())
+        await asyncio.sleep(0.01)
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert device._client is client
+        assert not device._lock.locked()
+
+    @pytest.mark.asyncio
+    async def test_stalled_idle_disconnect_frees_the_lock(self):
+        device = GoveeBLEDevice(_make_ble_device())
+        client = _install_fake_client(device)
+        client.disconnect = AsyncMock(side_effect=_never_returns)
+
+        async with asyncio.timeout(1):
+            await device._async_idle_disconnect()
+
+        assert not device._lock.locked()
+        assert device._client is None
+
+    @pytest.mark.asyncio
+    async def test_stop_returns_when_disconnect_stalls(self):
+        device = GoveeBLEDevice(_make_ble_device())
+        client = _install_fake_client(device)
+        client.disconnect = AsyncMock(side_effect=_never_returns)
+
+        async with asyncio.timeout(1):
+            await device.stop()
+
+        assert device._client is None
+
+    @pytest.mark.asyncio
+    async def test_stalled_v1_write_drops_the_link_without_waiting_for_it(self):
+        device = GoveeBLEDevice(_make_ble_device(), sku="H6604")
+        client = _install_fake_client(device)
+        client.disconnect = AsyncMock(side_effect=_never_returns)
+        session = MagicMock(spec=GoveeBLEV1Session)
+        session.async_write = AsyncMock(side_effect=_never_returns)
+        device._session = session
+
+        async with asyncio.timeout(1):
+            with pytest.raises(TimeoutError):
+                await device.set_rgb(1, 2, 3)
+            await device.stop()
+
+        assert device._client is None
