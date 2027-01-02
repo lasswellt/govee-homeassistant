@@ -979,7 +979,7 @@ class GoveeAuthClient:
             if data is None:
                 raise GoveeApiError("Scene library returned invalid JSON", code=response.status)
             _raise_for_bff_status(data, "scene library")
-        library = parse_scene_library(data)
+        library = parse_scene_library(data, sku)
         _LOGGER.debug("Scene library for %s: %d scene code(s)", sku, len(library))
         return library
 

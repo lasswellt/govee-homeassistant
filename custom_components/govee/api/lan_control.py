@@ -16,8 +16,10 @@ to confirm and falls through to REST. Routing colour over LAN matters for the
 strips whose colour the Govee cloud accepts with HTTP 200 and then never
 delivers (issues #149, #158).
 
-Everything else (scenes, segments, music, DIY, work modes, toggles) has no LAN
-representation and keeps using REST. The H5080/H5083 power-quirk SKUs that
+Everything else (scenes, segments, music, DIY, work modes, toggles) has no
+readable LAN field and is not mapped here. The coordinator sends some of it over
+LAN as raw ``ptReal`` frames (segments, and catalog scenes on
+``LAN_SCENE_SKUS``); the rest keeps using REST. The H5080/H5083 power-quirk SKUs that
 :mod:`mqtt_control` special-cases (17/16 power encoding) also fall back to REST
 so their quirk is honoured.
 

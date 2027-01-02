@@ -104,6 +104,7 @@ from .const import (
     CONF_API_TEMPERATURE_UNIT,
     CONF_EMAIL,
     CONF_CONFIRM_COMMANDS,
+    CONF_ENABLE_LAN_SCENES,
     CONF_ENABLE_MQTT_CONTROL,
     CONF_DAILY_REQUEST_BUDGET,
     CONF_LAN_TARGETS,
@@ -113,6 +114,7 @@ from .const import (
     CONF_WATER_DETECTOR_POLL_INTERVAL,
     DEFAULT_API_TEMPERATURE_UNIT,
     DEFAULT_CONFIRM_COMMANDS,
+    DEFAULT_ENABLE_LAN_SCENES,
     DEFAULT_DAILY_REQUEST_BUDGET,
     KETTLE_FOLLOWUP_MIN_REMAINING,
     DEFAULT_ENABLE_MQTT_CONTROL,
@@ -138,6 +140,12 @@ from .const import (
     LAN_READ_MISS_DEMOTE_THRESHOLD,
     LAN_READ_RETRY_WINDOW,
     LAN_RESCAN_INTERVAL,
+    LAN_SCENE_MAX_FRAMES,
+    LAN_SCENE_MESSAGE_INTERVAL,
+    LAN_SCENE_REPORT_REQUESTS,
+    LAN_SCENE_REPORT_SECONDS,
+    LAN_SCENE_SETTLE_SECONDS,
+    LAN_SCENE_SKUS,
     LAN_SETUP_RETRY_MAX_INTERVAL,
     LAN_STALE_POLL_FACTOR,
     LAN_STALE_SECONDS,
@@ -205,7 +213,7 @@ from .models import (
     TransportHealth,
     TransportKind,
 )
-from .models.state import _coerce_int, mode_report
+from .models.state import MODE_REPORT_SCENE, _coerce_int, mode_report
 from .models.transport import TRANSPORT_KINDS
 from .transport_health import TransportHealthTracker
 from .models.commands import (
@@ -231,11 +239,14 @@ from .models.commands import (
 from .api.ble_packet import (
     LIGHT_ZONE_MAIN,
     LIGHT_ZONE_RING,
+    MODE_REPORT_REQUEST,
     build_light_zone_ptreal,
     parse_video_frame,
     build_bottom_brightness_ptreal,
     build_bottom_color_temp_ptreal,
     build_packet,
+    SCENE_PICTURE_FRAME,
+    build_scene_packets,
     build_ripple_brightness_ptreal,
     build_ripple_color_ptreal,
     build_ripple_flow_ptreal,
@@ -280,7 +291,7 @@ from .models.device import (
 )
 from .models.account_diy import AccountDiy
 from .models.device import GoveeLeakSensor, GoveeLeakSensorState
-from .models.scene_library import LibraryScene, ReportedScene, match_developer_scene
+from .models.scene_library import LibraryScene, ReportedScene, find_library_scene, match_developer_scene
 from .scene_cache import SceneCacheManager, scenes_refreshed_signal
 from .scene_library_cache import SceneLibraryCache
 from .repairs import (
@@ -554,6 +565,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
     _mqtt_silence_handling = False
     # Confirm-and-resend for light commands, when the option is on (#245).
     _command_confirmer: CommandConfirmer | None = None
+    # Answers awaited from lights sent a scene over LAN.
+    _lan_scene_answers: dict[str, tuple[SceneCommand, asyncio.Future[tuple[bytes, bool]]]] = {}
     # Probe polling (#266): sweeps run so far (limits are read on every Nth),
     # and the running timer-driven sweep, cancelled on shutdown. Class
     # defaults for the same reason as above.
@@ -642,19 +655,20 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
 
         self._segment_batches: dict[str, _SegmentBatch] = {}
 
-        # Scene cache manager
-        self._scene_cache = SceneCacheManager(
-            api_client,
-            diy_probe=self._probe_account_diys,
-        )
-        # How the last app-only DIY started, per device (#314, #298), for diagnostics.
-        self._app_diy_activation: dict[str, str] = {}
         # The app's scene library per SKU: turns the scene code a light reports
         # in its pushes into the scene (fetched in the background, daily at most).
         self._scene_library = SceneLibraryCache(
             self._async_fetch_scene_library,
             lambda coro, name: config_entry.async_create_background_task(self.hass, coro, name),
         )
+        # Scene cache manager
+        self._scene_cache = SceneCacheManager(
+            api_client,
+            diy_probe=self._probe_account_diys,
+            library=self._scene_library,
+        )
+        # How the last app-only DIY started, per device (#314, #298), for diagnostics.
+        self._app_diy_activation: dict[str, str] = {}
 
         # Observers for state changes
 
@@ -695,6 +709,11 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             if config_entry.options.get(CONF_CONFIRM_COMMANDS, DEFAULT_CONFIRM_COMMANDS)
             else None
         )
+        # Checks of scenes sent over LAN: the running task, and the answer it waits for.
+        self._lan_scene_tasks: dict[str, asyncio.Task[None]] = {}
+        # Scene being sent in several LAN messages; gone once a newer command replaces it.
+        self._lan_scene_uploads: dict[str, SceneCommand] = {}
+        self._lan_scene_answers = {}
         # Repeated status queries for one device (status_burst.py).
         self.status_burst = StatusBurst(self)
 
@@ -2182,6 +2201,13 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         }
         if not ip_to_device and not demoted_ips:
             return
+
+        # Loaded ahead of time (fetched once a day at most), so that the first
+        # scene after a start goes over LAN too.
+        for device_id in ip_to_device.values():
+            device = self._devices.get(device_id)
+            if device is not None and self._scenes_go_over_lan(device):
+                self._scene_library.get(device.sku)
 
         replies = await self._lan_client.async_read_batch([*ip_to_device, *demoted_ips])
         missed = [ip for ip in ip_to_device if ip not in replies]
@@ -4646,6 +4672,12 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         self._note_mqtt_inbound()
         if self._command_confirmer is not None:
             self._command_confirmer.on_report(device_id, state_data)
+        waiting = self._lan_scene_answers.get(device_id)
+        if waiting is not None and not waiting[1].done():
+            report = mode_report(self._op_frames_from(state_data))
+            if report is not None:
+                # Before this push is applied below, which may change the shown scene.
+                waiting[1].set_result((report, self._scene_still_wanted(device_id, waiting[0])))
         # Handle leak sensor events (from multiSync messages)
         if state_data.get("_leak_event"):
             self._handle_leak_event(state_data)
@@ -6468,6 +6500,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
                 kelvin = max(kelvin_range.min_kelvin, min(kelvin_range.max_kelvin, command.kelvin))
                 if kelvin != command.kelvin:
                     command = dataclasses.replace(command, kelvin=kelvin)
+        if not isinstance(command, BrightnessCommand) and not (isinstance(command, PowerCommand) and command.power_on):
+            # Before dispatch: the cloud must not repeat a scene while the command
+            # replacing it, or turning the light off, is on its way.
+            self._cancel_lan_scene_check(device_id)
         confirmer = self._command_confirmer
         # Before dispatch: a newer command makes a pending confirm stale, and
         # the confirm compares against the value from before this one (#245).
@@ -6655,6 +6691,9 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             if await self._try_lan_command(device_id, device, command):
                 return True
             # LAN unavailable / unconfirmed — fall through to MQTT/REST.
+
+            if isinstance(command, SceneCommand) and await self._try_lan_scene(device_id, device, command):
+                return True
 
             if isinstance(command, MusicModeCommand) and await self._try_mqtt_music_mode(device_id, device, command):
                 return True
@@ -7231,6 +7270,128 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             # Pace the next acquire so bursts don't trip silent rate limiting.
             await asyncio.sleep(SEGMENT_COMMAND_PACING_SECONDS)
             return success
+
+    def _scenes_go_over_lan(self, device: GoveeDevice) -> bool:
+        """Whether the model starts scenes sent over LAN, and the option allows it."""
+        enabled = self._config_entry.options.get(CONF_ENABLE_LAN_SCENES, DEFAULT_ENABLE_LAN_SCENES)
+        return bool(enabled) and device.sku.upper() in LAN_SCENE_SKUS
+
+    async def _try_lan_scene(self, device_id: str, device: GoveeDevice, command: SceneCommand) -> bool:
+        """Start a catalog scene over LAN, the way the Govee app uploads it.
+
+        Only when ``_scenes_go_over_lan``: a scene cannot be read back over LAN, so a
+        successful send is the only confirmation, as in ``async_send_raw_ptreal``.
+        Returns False, and the scene goes to the cloud API, when the LAN link is
+        not healthy, the app's scene library has not loaded, or the scene is not
+        in it or too big for one LAN message (a picture may span several). So does
+        a scene for a light that does not answer that it is on: the cloud command
+        also turns the light on, which was not checked over LAN. The light is asked,
+        as the last poll may predate a wall switch or another app.
+        """
+        if not self._scenes_go_over_lan(device):
+            return False
+        lan_ip = self._lan_ptreal_ip(device_id, device)
+        state = self._states.get(device_id)
+        if lan_ip is None or self._lan_client is None or state is None or not state.power_state:
+            return False
+        library = self._scene_library.get(device.sku)
+        found = find_library_scene(library, command.scene_id, command.param_id) if library is not None else None
+        if found is None:
+            return False
+        code, scene = found
+        packets = build_scene_packets(code, scene.effect_data, scene.scene_type)
+        if not packets or (len(packets) > LAN_SCENE_MAX_FRAMES and packets[0][0] != SCENE_PICTURE_FRAME):
+            return False
+        if device_id not in self._lan_write_only:
+            reply = await self._lan_client.async_read_one(lan_ip, LAN_WRITE_CONFIRM_TIMEOUT)
+            if reply is None or not reply.on or self._lan_client is None:
+                return False
+        encoded = [encode_packet_base64(packet) for packet in packets]
+        lan_client = self._lan_client
+        sent = True
+        self._lan_scene_uploads[device_id] = command
+        for start in range(0, len(encoded), LAN_SCENE_MAX_FRAMES):
+            if start:
+                await asyncio.sleep(LAN_SCENE_MESSAGE_INTERVAL)
+                if self._lan_scene_uploads.get(device_id) is not command:
+                    # Something newer was sent to the light. Without its last message,
+                    # which starts it, this scene never shows.
+                    return True
+            part = {"command": encoded[start : start + LAN_SCENE_MAX_FRAMES]}
+            sent = sent and await lan_client.async_send_command(lan_ip, "ptReal", part)
+        self._lan_scene_uploads.pop(device_id, None)
+        self._record_local_command(
+            device_id, device.sku, "lan", command, delivered=sent, detail=f"ptReal scene code={code}"
+        )
+        if not sent:
+            self._record_transport_failure(device_id, "lan", "send_failed")
+            return False
+        self._record_transport_send(device_id, "lan")
+        self._apply_optimistic_update(device_id, command)
+        self.async_set_updated_data(self._states)
+        self._cancel_lan_scene_check(device_id)
+        if self.mqtt_connected:
+            self._lan_scene_tasks[device_id] = self._config_entry.async_create_background_task(
+                self.hass,
+                self._async_check_lan_scene(device_id, lan_ip, command, code),
+                name=f"govee_lan_scene_check_{device_id}",
+            )
+        return True
+
+    def _cancel_lan_scene_check(self, device_id: str) -> None:
+        """Stop sending or checking the last LAN scene: something newer was sent to the light."""
+        self._lan_scene_uploads.pop(device_id, None)
+        task = self._lan_scene_tasks.pop(device_id, None)
+        if task is not None:
+            task.cancel()
+
+    def _scene_still_wanted(self, device_id: str, command: SceneCommand) -> bool:
+        """Whether nothing has replaced a scene since it was sent (every other mode clears it)."""
+        state = self._states.get(device_id)
+        return (
+            state is not None
+            and bool(state.power_state)
+            and state.active_scene == str(command.scene_id)
+            and state.active_scene_param_id == command.param_id
+        )
+
+    async def _async_check_lan_scene(self, device_id: str, lan_ip: str, command: SceneCommand, code: int) -> None:
+        """Ask the light which scene it runs, and send the scene through the cloud if it is not this one.
+
+        The request goes over LAN and the answer comes back over AWS IoT. No
+        answer counts as a miss: sending the same scene twice does no harm. A
+        light that was turned off or given something else meanwhile is left alone.
+        """
+        await asyncio.sleep(LAN_SCENE_SETTLE_SECONDS)
+        answer: asyncio.Future[tuple[bytes, bool]] = asyncio.get_running_loop().create_future()
+        waiting = (command, answer)
+        self._lan_scene_answers[device_id] = waiting
+        report: bytes | None = None
+        try:
+            request = encode_packet_base64(build_packet(list(MODE_REPORT_REQUEST)))
+            for _ in range(LAN_SCENE_REPORT_REQUESTS):
+                if self._lan_client is not None:
+                    await self._lan_client.async_send_command(lan_ip, "ptReal", {"command": [request]})
+                await asyncio.wait({answer}, timeout=LAN_SCENE_REPORT_SECONDS)
+                if answer.done():
+                    break
+            if answer.done():
+                report, wanted = answer.result()
+            else:
+                wanted = self._scene_still_wanted(device_id, command)
+        finally:
+            if self._lan_scene_answers.get(device_id) is waiting:
+                del self._lan_scene_answers[device_id]
+        if (
+            report is not None
+            and report[2] == MODE_REPORT_SCENE
+            and int.from_bytes(report[3:5], byteorder="little") == code
+        ):
+            return
+        if not wanted:
+            return
+        _LOGGER.debug("Scene '%s' sent over LAN not confirmed by %s; using the cloud", command.scene_name, device_id)
+        await self._async_resend_command(device_id, command)
 
     async def _try_lan_command(
         self,
@@ -8303,6 +8464,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if not device:
             _LOGGER.error("Unknown device for DIY scene: %s", device_id)
             return False
+        self._cancel_lan_scene_check(device_id)
 
         account_diy = self._scene_cache.account_diy(device_id, scene_id)
         if account_diy is not None:
@@ -8593,6 +8755,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         if not frames:
             _LOGGER.debug("No raw ptReal frames for %s", device_id)
             return False
+        self._cancel_lan_scene_check(device_id)
 
         packets: list[bytes] = []
         for raw in frames:
@@ -9030,6 +9193,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             self._mqtt_silence_unsub = None
         if self._command_confirmer is not None:
             self._command_confirmer.cancel_all()
+        for scene_device_id in list(self._lan_scene_tasks):
+            self._cancel_lan_scene_check(scene_device_id)
         if self._one_click_refresh_task is not None and not self._one_click_refresh_task.done():
             self._one_click_refresh_task.cancel()
         self._one_click_refresh_task = None

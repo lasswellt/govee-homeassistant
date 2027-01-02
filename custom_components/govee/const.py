@@ -24,6 +24,7 @@ CONF_ENABLE_H6604_HDMI_SIGNAL: Final = "enable_h6604_hdmi_signal"
 # Confirm light commands against the device's AWS IoT report and resend a
 # dropped one once (command_confirm.py, #245).
 CONF_CONFIRM_COMMANDS: Final = "confirm_commands"
+CONF_ENABLE_LAN_SCENES: Final = "enable_lan_scenes"
 # Display labels for H7175 custom slots, set in the options flow:
 # {device_id: {"custom_1": "Herbal tea", ...}}. The mode state stays custom_N.
 CONF_KETTLE_SLOT_LABELS: Final = "kettle_slot_labels"
@@ -155,6 +156,25 @@ LAN_POWER_OFF_EXCLUDED_SKUS: Final[dict[str, str]] = {"H60A6": "1.00.48"}
 # over LAN but applies over AWS IoT (#346, H60A6 firmware 1.00.49: the UDP send
 # succeeds and the colour never changes; the same frames work with LAN off).
 LAN_PTREAL_EXCLUDED_SKUS: Final = frozenset({"H60A6"})
+
+# SKUs whose catalog scenes go out over LAN as ptReal frames (the app's own scene
+# upload) before the cloud API. A LAN scene write is never acknowledged, so a
+# model that ignores it would silently lose its scenes: add one only once it
+# reported a scene sent this way. All of these did, in answer to the mode report
+# request (``aa 05 01``) each LAN scene is checked with: it is sent over LAN, the
+# answer comes over AWS IoT, and the cloud API takes over when it is not the scene.
+LAN_SCENE_SKUS: Final = frozenset({"H6022", "H6056", "H6095", "H6810", "H7037", "H705A", "H70C2", "H70C4", "H70C5"})
+# Most frames sent in one LAN message, about 1 KB. An H6810 started a scene of 29
+# and ignored ones of 31 and more. A bigger picture (``a4`` frames) is split over
+# several messages; other scenes go to the cloud API. Sent 0.3 s apart or less, the
+# H6810 missed parts and kept its previous scene; 0.5 s worked up to 9 messages.
+LAN_SCENE_MAX_FRAMES: Final = 29
+LAN_SCENE_MESSAGE_INTERVAL: Final = 0.5
+# Seconds left for the light to start the scene before asking, and to answer. It is
+# asked again once: several models left a first request unanswered.
+LAN_SCENE_SETTLE_SECONDS: Final = 1.0
+LAN_SCENE_REPORT_SECONDS: Final = 3.0
+LAN_SCENE_REPORT_REQUESTS: Final = 2
 
 # SKUs whose reported brightness (REST poll and AWS IoT push) is on a raw
 # (low, high) scale instead of the 1-100 the API advertises: the H6054 reports
@@ -468,6 +488,7 @@ DEFAULT_ENABLE_MQTT_CONTROL: Final = False
 DEFAULT_ENABLE_H6104_BLE: Final = False
 DEFAULT_ENABLE_H6604_HDMI_SIGNAL: Final = False
 DEFAULT_CONFIRM_COMMANDS: Final = False
+DEFAULT_ENABLE_LAN_SCENES: Final = True
 DEFAULT_API_TEMPERATURE_UNIT: Final = "auto"
 DEFAULT_LAN_TARGETS: Final = ""
 DEFAULT_BLE_ONLY_DEVICES: Final = ""
@@ -672,8 +693,8 @@ DEVICE_REDISCOVERY_INTERVAL: Final = 300
 
 # LAN transport constants (issue #57)
 # Runtime tuning for the local UDP (:4002/:4003) transport. These are NOT
-# user-facing options — the only LAN option is CONF_LAN_TARGETS (above), which
-# feeds extra cross-VLAN unicast scan targets. LAN auto-enables when a device
+# user-facing options — the only LAN options are CONF_ENABLE_LAN_SCENES and
+# CONF_LAN_TARGETS (above), which feeds extra cross-VLAN unicast scan targets. LAN auto-enables when a device
 # answers the discovery scan and its scan MAC correlates to a coordinator
 # device_id; there is no enable toggle.
 #
