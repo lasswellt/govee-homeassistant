@@ -104,6 +104,7 @@ from .const import (
     CONF_API_TEMPERATURE_UNIT,
     CONF_EMAIL,
     CONF_CONFIRM_COMMANDS,
+    CONF_ENABLE_LAN_SCENES,
     CONF_ENABLE_MQTT_CONTROL,
     CONF_DAILY_REQUEST_BUDGET,
     CONF_LAN_TARGETS,
@@ -113,6 +114,7 @@ from .const import (
     CONF_WATER_DETECTOR_POLL_INTERVAL,
     DEFAULT_API_TEMPERATURE_UNIT,
     DEFAULT_CONFIRM_COMMANDS,
+    DEFAULT_ENABLE_LAN_SCENES,
     DEFAULT_DAILY_REQUEST_BUDGET,
     KETTLE_FOLLOWUP_MIN_REMAINING,
     DEFAULT_ENABLE_MQTT_CONTROL,
@@ -2204,7 +2206,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         # scene after a start goes over LAN too.
         for device_id in ip_to_device.values():
             device = self._devices.get(device_id)
-            if device is not None and device.sku.upper() in LAN_SCENE_SKUS:
+            if device is not None and self._scenes_go_over_lan(device):
                 self._scene_library.get(device.sku)
 
         replies = await self._lan_client.async_read_batch([*ip_to_device, *demoted_ips])
@@ -7269,10 +7271,15 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             await asyncio.sleep(SEGMENT_COMMAND_PACING_SECONDS)
             return success
 
+    def _scenes_go_over_lan(self, device: GoveeDevice) -> bool:
+        """Whether the model starts scenes sent over LAN, and the option allows it."""
+        enabled = self._config_entry.options.get(CONF_ENABLE_LAN_SCENES, DEFAULT_ENABLE_LAN_SCENES)
+        return bool(enabled) and device.sku.upper() in LAN_SCENE_SKUS
+
     async def _try_lan_scene(self, device_id: str, device: GoveeDevice, command: SceneCommand) -> bool:
         """Start a catalog scene over LAN, the way the Govee app uploads it.
 
-        Only for ``LAN_SCENE_SKUS``: a scene cannot be read back over LAN, so a
+        Only when ``_scenes_go_over_lan``: a scene cannot be read back over LAN, so a
         successful send is the only confirmation, as in ``async_send_raw_ptreal``.
         Returns False, and the scene goes to the cloud API, when the LAN link is
         not healthy, the app's scene library has not loaded, or the scene is not
@@ -7281,7 +7288,7 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         also turns the light on, which was not checked over LAN. The light is asked,
         as the last poll may predate a wall switch or another app.
         """
-        if device.sku.upper() not in LAN_SCENE_SKUS:
+        if not self._scenes_go_over_lan(device):
             return False
         lan_ip = self._lan_ptreal_ip(device_id, device)
         state = self._states.get(device_id)

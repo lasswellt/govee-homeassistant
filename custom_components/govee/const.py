@@ -24,6 +24,7 @@ CONF_ENABLE_H6604_HDMI_SIGNAL: Final = "enable_h6604_hdmi_signal"
 # Confirm light commands against the device's AWS IoT report and resend a
 # dropped one once (command_confirm.py, #245).
 CONF_CONFIRM_COMMANDS: Final = "confirm_commands"
+CONF_ENABLE_LAN_SCENES: Final = "enable_lan_scenes"
 # Display labels for H7175 custom slots, set in the options flow:
 # {device_id: {"custom_1": "Herbal tea", ...}}. The mode state stays custom_N.
 CONF_KETTLE_SLOT_LABELS: Final = "kettle_slot_labels"
@@ -487,6 +488,7 @@ DEFAULT_ENABLE_MQTT_CONTROL: Final = False
 DEFAULT_ENABLE_H6104_BLE: Final = False
 DEFAULT_ENABLE_H6604_HDMI_SIGNAL: Final = False
 DEFAULT_CONFIRM_COMMANDS: Final = False
+DEFAULT_ENABLE_LAN_SCENES: Final = True
 DEFAULT_API_TEMPERATURE_UNIT: Final = "auto"
 DEFAULT_LAN_TARGETS: Final = ""
 DEFAULT_BLE_ONLY_DEVICES: Final = ""
@@ -691,8 +693,8 @@ DEVICE_REDISCOVERY_INTERVAL: Final = 300
 
 # LAN transport constants (issue #57)
 # Runtime tuning for the local UDP (:4002/:4003) transport. These are NOT
-# user-facing options — the only LAN option is CONF_LAN_TARGETS (above), which
-# feeds extra cross-VLAN unicast scan targets. LAN auto-enables when a device
+# user-facing options — the only LAN options are CONF_ENABLE_LAN_SCENES and
+# CONF_LAN_TARGETS (above), which feeds extra cross-VLAN unicast scan targets. LAN auto-enables when a device
 # answers the discovery scan and its scan MAC correlates to a coordinator
 # device_id; there is no enable toggle.
 #

@@ -62,6 +62,7 @@ from .const import (
     CONF_ENABLE_ONE_CLICKS,
     CONF_ENABLE_GROUPS,
     CONF_CONFIRM_COMMANDS,
+    CONF_ENABLE_LAN_SCENES,
     CONF_ENABLE_MQTT_CONTROL,
     CONF_ENABLE_H6104_BLE,
     CONF_ENABLE_H6604_HDMI_SIGNAL,
@@ -83,6 +84,7 @@ from .const import (
     DEFAULT_ENABLE_ONE_CLICKS,
     DEFAULT_ENABLE_GROUPS,
     DEFAULT_CONFIRM_COMMANDS,
+    DEFAULT_ENABLE_LAN_SCENES,
     DEFAULT_ENABLE_MQTT_CONTROL,
     DEFAULT_ENABLE_H6104_BLE,
     DEFAULT_ENABLE_H6604_HDMI_SIGNAL,
@@ -1001,6 +1003,10 @@ class GoveeOptionsFlow(OptionsFlow):
                     vol.Optional(
                         CONF_CONFIRM_COMMANDS,
                         default=source.get(CONF_CONFIRM_COMMANDS, DEFAULT_CONFIRM_COMMANDS),
+                    ): bool,
+                    vol.Optional(
+                        CONF_ENABLE_LAN_SCENES,
+                        default=source.get(CONF_ENABLE_LAN_SCENES, DEFAULT_ENABLE_LAN_SCENES),
                     ): bool,
                     vol.Optional(
                         CONF_ENABLE_H6104_BLE,

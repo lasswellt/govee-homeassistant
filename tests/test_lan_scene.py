@@ -18,7 +18,7 @@ import pytest
 
 from custom_components.govee.api.ble_packet import build_scene_packets
 from custom_components.govee.api.lan_client import LanDevStatus
-from custom_components.govee.const import LAN_SCENE_MAX_FRAMES, LAN_SCENE_SKUS
+from custom_components.govee.const import CONF_ENABLE_LAN_SCENES, LAN_SCENE_MAX_FRAMES, LAN_SCENE_SKUS
 from custom_components.govee.coordinator import GoveeCoordinator
 from custom_components.govee.models import BrightnessCommand, GoveeDeviceState, PowerCommand, RGBColor, SceneCommand
 from custom_components.govee.models.scene_library import LibraryScene, find_library_scene, parse_scene_library
@@ -183,6 +183,7 @@ class TestSendOverLan:
         "case",
         [
             "other_sku",
+            "option_off",
             "light_off",
             "no_library",
             "unknown_scene",
@@ -197,7 +198,9 @@ class TestSendOverLan:
         client = _FakeWriteClient(read_reply=ON)
         coord, _state = _ready("H6072" if case == "other_sku" else "H6022", client=client, on=case != "light_off")
         command = FALL
-        if case == "no_library":
+        if case == "option_off":
+            coord._config_entry.options = {CONF_ENABLE_LAN_SCENES: False}
+        elif case == "no_library":
             coord._scene_library.get.return_value = None
         elif case == "unknown_scene":
             command = SceneCommand(scene_id=1, scene_name="Other", param_id=2)
