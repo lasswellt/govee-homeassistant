@@ -5,7 +5,9 @@ library turns that code into the scene. The library is fetched in the
 background, at most once per SKU a day, so the MQTT callback never waits on
 it: a push that arrives before the library has loaded is resolved by a later
 push. A failed fetch keeps whatever was cached before and is not retried
-until the day is up.
+until the day is up. ``SceneCacheManager`` saves the libraries on disk with its
+scene lists, so after a restart a scene can be named, and sent over LAN, while
+Govee's cloud is out of reach.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from dataclasses import asdict
 from typing import Any
 
 from .models.scene_library import LibraryScene
@@ -48,6 +51,31 @@ class SceneLibraryCache:
         self._libraries: dict[str, Mapping[int, LibraryScene]] = {}
         self._attempted: dict[str, float] = {}
         self._inflight: set[str] = set()
+        # Called after each library fetched, to save them.
+        self.on_update: Callable[[], None] | None = None
+
+    def import_saved(self, data: Any) -> None:
+        """Take the libraries saved at the last run; never raises on a bad file.
+
+        A library already fetched wins over its saved copy. A saved one does not
+        count as fetched, so the first use still asks the cloud for a newer one.
+        """
+        try:
+            saved = {
+                sku: {int(code): LibraryScene(**scene) for code, scene in library.items()}
+                for sku, library in (data or {}).items()
+            }
+        except (AttributeError, TypeError, ValueError) as err:
+            _LOGGER.warning("Could not read the saved Govee scene libraries: %s", type(err).__name__)
+            return
+        self._libraries = {**saved, **self._libraries}
+
+    def export(self) -> dict[str, Any]:
+        """The libraries in the shape saved to disk."""
+        return {
+            sku: {str(code): asdict(scene) for code, scene in library.items()}
+            for sku, library in self._libraries.items()
+        }
 
     def get(self, sku: str) -> Mapping[int, LibraryScene] | None:
         """The SKU's library, or None until one has loaded. Starts a fetch when one is due; never raises."""
@@ -86,4 +114,6 @@ class SceneLibraryCache:
             _LOGGER.debug("Scene library for %s was empty; keeping the cached one", sku)
             return
         self._libraries[sku] = library
+        if self.on_update is not None:
+            self.on_update()
         _LOGGER.debug("Scene library for %s: %d scene codes", sku, len(library))

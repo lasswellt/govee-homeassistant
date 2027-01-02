@@ -20,6 +20,7 @@ from .api.exceptions import GoveeApiError
 from .const import DOMAIN
 from .models.account_diy import AccountDiy
 from .models.device import GoveeDevice
+from .scene_library_cache import SceneLibraryCache
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -121,6 +122,7 @@ class SceneCacheManager:
         api_client: GoveeApiClient,
         cache_ttl: int = SCENE_CACHE_TTL,
         diy_probe: DiyProbe | None = None,
+        library: SceneLibraryCache | None = None,
     ) -> None:
         """Initialize the scene cache manager.
 
@@ -131,6 +133,7 @@ class SceneCacheManager:
                 returns the account's DIY scenes, or None when it cannot be
                 asked right now (no account login, unknown goods type). The
                 DIYs the Developer list misses are added to it (#314, #298).
+            library: The app's scene libraries, saved on disk with the lists.
         """
         self._api_client = api_client
         self._cache_ttl = cache_ttl
@@ -154,6 +157,9 @@ class SceneCacheManager:
         # Scene lists saved on disk, so a restart or reload does not have to
         # wait on the Govee cloud for every device again (issue #330).
         self._store: Store[dict[str, Any]] | None = None
+        self._library = library
+        if library is not None:
+            library.on_update = self._schedule_save
         # Set once the startup prefetch is over: from then on a caller never
         # waits on a fetch still in flight, it gets what is cached.
         self._startup_done = False
@@ -184,6 +190,8 @@ class SceneCacheManager:
             return 0
         if not isinstance(data, dict):
             return 0
+        if self._library is not None:
+            self._library.import_saved(data.get("library"))
         expired = time.monotonic() - self._cache_ttl
         loaded = 0
         for key, cache in (("scenes", self._scene_cache), ("diy", self._diy_scene_cache)):
@@ -196,10 +204,13 @@ class SceneCacheManager:
 
     def _data_to_save(self) -> dict[str, Any]:
         """Return the scene lists in the shape saved to disk."""
-        return {
+        data: dict[str, Any] = {
             "scenes": {k: v[1] for k, v in self._scene_cache.items()},
             "diy": {k: v[1] for k, v in self._diy_scene_cache.items()},
         }
+        if self._library is not None:
+            data["library"] = self._library.export()
+        return data
 
     def _schedule_save(self) -> None:
         """Write the scene lists to disk shortly; saving never breaks a fetch."""

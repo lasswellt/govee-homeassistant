@@ -156,6 +156,22 @@ LAN_POWER_OFF_EXCLUDED_SKUS: Final[dict[str, str]] = {"H60A6": "1.00.48"}
 # succeeds and the colour never changes; the same frames work with LAN off).
 LAN_PTREAL_EXCLUDED_SKUS: Final = frozenset({"H60A6"})
 
+# SKUs whose catalog scenes go out over LAN as ptReal frames (the app's own scene
+# upload) before the cloud API. A LAN scene write is never acknowledged, so a
+# model that ignores it would silently lose its scenes: add one only once it
+# reported a scene sent this way. All of these did, in answer to the mode report
+# request (``aa 05 01``) each LAN scene is checked with: it is sent over LAN, the
+# answer comes over AWS IoT, and the cloud API takes over when it is not the scene.
+LAN_SCENE_SKUS: Final = frozenset({"H6022", "H6056", "H6095", "H6810", "H7037", "H705A", "H70C2", "H70C4", "H70C5"})
+# Most frames sent in one LAN message, about 1 KB. An H6810 started a scene of 29
+# and ignored ones of 31 and more: bigger scenes go to the cloud API.
+LAN_SCENE_MAX_FRAMES: Final = 29
+# Seconds left for the light to start the scene before asking, and to answer. It is
+# asked again once: several models left a first request unanswered.
+LAN_SCENE_SETTLE_SECONDS: Final = 1.0
+LAN_SCENE_REPORT_SECONDS: Final = 3.0
+LAN_SCENE_REPORT_REQUESTS: Final = 2
+
 # SKUs whose reported brightness (REST poll and AWS IoT push) is on a raw
 # (low, high) scale instead of the 1-100 the API advertises: the H6054 reports
 # 20-254 (set 50 -> reported 136, set 100 -> 254), so the coordinator maps the
