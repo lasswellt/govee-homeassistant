@@ -690,6 +690,11 @@ def build_diy_effect_packets(code: int, effect_b64: str) -> list[bytes]:
 # the library's ``sceneType``; type 5 drops the data's first byte and picks its
 # header from it. Layout documented by wez/govee2mqtt, AlgoClaw/Govee,
 # casi-3/ha-govee-local-scenes and Coernel82/homeassistant-govee-lan-scenes.
+# The H6810's type 5 pictures (data ``43 5e``), animated ones (``50 5f``) and GIF
+# (``45 5d``) need ``a4`` frames instead: two-byte little-endian frame count and
+# index, so 12 bytes fit in the first frame and 16 in the others. Sent as ``a3`` the
+# light reports the scene but draws something else. Layout documented by
+# ternarybits/govee-ble-local.
 SCENE_MODE_INDICATOR = 0x04
 SCENE_DATA_FIRST_CHUNK = 15
 SCENE_DATA_CHUNK = 17
@@ -697,6 +702,23 @@ SCENE_TYPE_HEADERS = {1: (0x01,), 2: (0x02,)}
 SCENE_TYPE_DIY = 5
 SCENE_DIY_HEADERS = {0x00: (0x04,), 0x41: (0x58, 0x5A)}
 SCENE_DIY_DEFAULT_HEADER = (0x58,)
+SCENE_PICTURE_PREFIXES = (b"\x43\x5e", b"\x45\x5d", b"\x50\x5f")
+SCENE_PICTURE_FRAME = 0xA4
+SCENE_PICTURE_FIRST_CHUNK = 12
+SCENE_PICTURE_CHUNK = 16
+
+
+def _build_picture_frames(payload: list[int]) -> list[bytes]:
+    """Split a picture scene's header and data over ``a4`` frames."""
+    size = SCENE_PICTURE_FIRST_CHUNK + 1  # the header byte comes on top of the data
+    rest = payload[size:]
+    chunks = [rest[i : i + SCENE_PICTURE_CHUNK] for i in range(0, len(rest), SCENE_PICTURE_CHUNK)] or [[]]
+    count = (len(chunks) + 1).to_bytes(2, byteorder="little")
+    frames = [build_packet([SCENE_PICTURE_FRAME, 0x00, 0x00, 0x01, *count, *payload[:size]])]
+    for index, chunk in enumerate(chunks, start=1):
+        position = 0xFFFF if index == len(chunks) else index
+        frames.append(build_packet([SCENE_PICTURE_FRAME, *position.to_bytes(2, byteorder="little"), *chunk]))
+    return frames
 
 
 def build_scene_packets(code: int, effect_b64: str, scene_type: int) -> list[bytes]:
@@ -730,6 +752,8 @@ def build_scene_packets(code: int, effect_b64: str, scene_type: int) -> list[byt
         payload = [*SCENE_TYPE_HEADERS[scene_type], *data]
     else:
         return []
+    if scene_type == SCENE_TYPE_DIY and data.startswith(SCENE_PICTURE_PREFIXES):
+        return [*_build_picture_frames(payload), activation]
     rest = payload[SCENE_DATA_FIRST_CHUNK:]
     # A last frame (``ff``) is always sent, empty when everything fits in the first.
     chunks = [rest[i : i + SCENE_DATA_CHUNK] for i in range(0, len(rest), SCENE_DATA_CHUNK)] or [[]]

@@ -72,6 +72,22 @@ class TestBuildScenePackets:
         assert first[:-1].hex() == ("a3000102" + payload).ljust(38, "0")
         assert last[:-1].hex() == "a3ff".ljust(38, "0")
 
+    @pytest.mark.parametrize("prefix", [(0x43, 0x5E), (0x45, 0x5D), (0x50, 0x5F)])
+    def test_picture_uses_a4_frames(self, prefix: tuple[int, int]) -> None:
+        """An H6810 draws something else from a picture sent in ``a3`` frames."""
+        data = bytes([*prefix, *range(1, 31)])
+        assert [frame[:-1].hex() for frame in build_scene_packets(19172, _b64(*data), 5)] == [
+            f"a4000001030058{prefix[1]:02x}0102030405060708090a0b",
+            "a401000c0d0e0f101112131415161718191a1b",
+            "a4ffff1c1d1e".ljust(38, "0"),
+            "330504e44a".ljust(38, "0"),
+        ]
+
+    def test_short_picture_ends_with_an_empty_frame(self) -> None:
+        first, last, _activation = build_scene_packets(1, _b64(0x43, 0x5E, 0x07), 5)
+        assert first[:-1].hex() == "a40000010200585e07".ljust(38, "0")
+        assert last[:-1].hex() == "a4ffff".ljust(38, "0")
+
     @pytest.mark.parametrize(
         ("code", "data", "scene_type"),
         [(0, "", 0), (0x10000, "", 0), (1, "not base64!", 5), (1, "====", 5), (1, _b64(1), 4)],
@@ -118,6 +134,10 @@ def _ready(sku: str = "H6022", *, client: Any = None, on: bool = True) -> tuple[
 
 
 class TestSendOverLan:
+    @pytest.fixture(autouse=True)
+    def _fast(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("custom_components.govee.coordinator.LAN_SCENE_MESSAGE_INTERVAL", 0)
+
     async def test_scene_goes_over_lan_and_not_the_cloud(self) -> None:
         client = _FakeWriteClient(read_reply=ON)
         coord, state = _ready(client=client)
@@ -126,6 +146,33 @@ class TestSendOverLan:
         assert client.send_calls == [(IP, "ptReal", {"command": encoded})]
         coord._api_client.control_device.assert_not_awaited()
         assert (state.active_scene, state.active_scene_name) == ("11295", "Fall")
+
+    async def test_a_big_picture_is_split_over_messages(self) -> None:
+        client = _FakeWriteClient(read_reply=ON)
+        coord, _state = _ready("H6810", client=client)
+        big = _b64(0x43, 0x5E, *[1] * (LAN_SCENE_MAX_FRAMES * 16))
+        coord._scene_library.get.return_value = {8494: replace(LIBRARY[8494], effect_data=big)}
+        assert await coord.async_control_device(DEV, FALL) is True
+        parts = [call[2]["command"] for call in client.send_calls]
+        assert len(parts) == 2 and max(map(len, parts)) <= LAN_SCENE_MAX_FRAMES
+        frames = [base64.b64decode(frame) for part in parts for frame in part]
+        assert frames == build_scene_packets(8494, big, 5)
+        coord._api_client.control_device.assert_not_awaited()
+
+    async def test_a_newer_command_stops_a_big_picture(self) -> None:
+        client = _FakeWriteClient(read_reply=ON)
+        coord, state = _ready("H6810", client=client)
+        big = _b64(0x43, 0x5E, *[1] * (LAN_SCENE_MAX_FRAMES * 16))
+        coord._scene_library.get.return_value = {8494: replace(LIBRARY[8494], effect_data=big)}
+        upload = asyncio.create_task(coord.async_control_device(DEV, FALL))
+        while not client.send_calls:
+            await asyncio.sleep(0)
+        client.read_reply = replace(ON, on=False)
+        assert await coord.async_control_device(DEV, PowerCommand(power_on=False)) is True
+        assert await upload is True
+        assert [call[1] for call in client.send_calls] == ["ptReal", "turn"]
+        assert (state.power_state, state.active_scene) == (False, None)
+        coord._api_client.control_device.assert_not_awaited()
 
     async def test_failed_send_falls_back_to_the_cloud(self) -> None:
         coord, _state = _ready(client=_FakeWriteClient(send_result=False, read_reply=ON))

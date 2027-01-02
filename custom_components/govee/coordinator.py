@@ -139,6 +139,7 @@ from .const import (
     LAN_READ_RETRY_WINDOW,
     LAN_RESCAN_INTERVAL,
     LAN_SCENE_MAX_FRAMES,
+    LAN_SCENE_MESSAGE_INTERVAL,
     LAN_SCENE_REPORT_REQUESTS,
     LAN_SCENE_REPORT_SECONDS,
     LAN_SCENE_SETTLE_SECONDS,
@@ -242,6 +243,7 @@ from .api.ble_packet import (
     build_bottom_brightness_ptreal,
     build_bottom_color_temp_ptreal,
     build_packet,
+    SCENE_PICTURE_FRAME,
     build_scene_packets,
     build_ripple_brightness_ptreal,
     build_ripple_color_ptreal,
@@ -707,6 +709,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         )
         # Checks of scenes sent over LAN: the running task, and the answer it waits for.
         self._lan_scene_tasks: dict[str, asyncio.Task[None]] = {}
+        # Scene being sent in several LAN messages; gone once a newer command replaces it.
+        self._lan_scene_uploads: dict[str, SceneCommand] = {}
         self._lan_scene_answers = {}
         # Repeated status queries for one device (status_burst.py).
         self.status_burst = StatusBurst(self)
@@ -7272,10 +7276,10 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         successful send is the only confirmation, as in ``async_send_raw_ptreal``.
         Returns False, and the scene goes to the cloud API, when the LAN link is
         not healthy, the app's scene library has not loaded, or the scene is not
-        in it or too big for one LAN message. So does a scene for a light that does
-        not answer that it is on: the cloud command also turns the light on, which
-        was not checked over LAN. The light is asked, as the last poll may predate a
-        wall switch or another app.
+        in it or too big for one LAN message (a picture may span several). So does
+        a scene for a light that does not answer that it is on: the cloud command
+        also turns the light on, which was not checked over LAN. The light is asked,
+        as the last poll may predate a wall switch or another app.
         """
         if device.sku.upper() not in LAN_SCENE_SKUS:
             return False
@@ -7289,14 +7293,26 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
             return False
         code, scene = found
         packets = build_scene_packets(code, scene.effect_data, scene.scene_type)
-        if not packets or len(packets) > LAN_SCENE_MAX_FRAMES:
+        if not packets or (len(packets) > LAN_SCENE_MAX_FRAMES and packets[0][0] != SCENE_PICTURE_FRAME):
             return False
         if device_id not in self._lan_write_only:
             reply = await self._lan_client.async_read_one(lan_ip, LAN_WRITE_CONFIRM_TIMEOUT)
             if reply is None or not reply.on or self._lan_client is None:
                 return False
         encoded = [encode_packet_base64(packet) for packet in packets]
-        sent = await self._lan_client.async_send_command(lan_ip, "ptReal", {"command": encoded})
+        lan_client = self._lan_client
+        sent = True
+        self._lan_scene_uploads[device_id] = command
+        for start in range(0, len(encoded), LAN_SCENE_MAX_FRAMES):
+            if start:
+                await asyncio.sleep(LAN_SCENE_MESSAGE_INTERVAL)
+                if self._lan_scene_uploads.get(device_id) is not command:
+                    # Something newer was sent to the light. Without its last message,
+                    # which starts it, this scene never shows.
+                    return True
+            part = {"command": encoded[start : start + LAN_SCENE_MAX_FRAMES]}
+            sent = sent and await lan_client.async_send_command(lan_ip, "ptReal", part)
+        self._lan_scene_uploads.pop(device_id, None)
         self._record_local_command(
             device_id, device.sku, "lan", command, delivered=sent, detail=f"ptReal scene code={code}"
         )
@@ -7316,7 +7332,8 @@ class GoveeCoordinator(DataUpdateCoordinator[dict[str, GoveeDeviceState]]):
         return True
 
     def _cancel_lan_scene_check(self, device_id: str) -> None:
-        """Stop checking the last LAN scene: something newer was sent to the light."""
+        """Stop sending or checking the last LAN scene: something newer was sent to the light."""
+        self._lan_scene_uploads.pop(device_id, None)
         task = self._lan_scene_tasks.pop(device_id, None)
         if task is not None:
             task.cancel()

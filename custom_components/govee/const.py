@@ -164,8 +164,11 @@ LAN_PTREAL_EXCLUDED_SKUS: Final = frozenset({"H60A6"})
 # answer comes over AWS IoT, and the cloud API takes over when it is not the scene.
 LAN_SCENE_SKUS: Final = frozenset({"H6022", "H6056", "H6095", "H6810", "H7037", "H705A", "H70C2", "H70C4", "H70C5"})
 # Most frames sent in one LAN message, about 1 KB. An H6810 started a scene of 29
-# and ignored ones of 31 and more: bigger scenes go to the cloud API.
+# and ignored ones of 31 and more. A bigger picture (``a4`` frames) is split over
+# several messages; other scenes go to the cloud API. Sent 0.3 s apart or less, the
+# H6810 missed parts and kept its previous scene; 0.5 s worked up to 9 messages.
 LAN_SCENE_MAX_FRAMES: Final = 29
+LAN_SCENE_MESSAGE_INTERVAL: Final = 0.5
 # Seconds left for the light to start the scene before asking, and to answer. It is
 # asked again once: several models left a first request unanswered.
 LAN_SCENE_SETTLE_SECONDS: Final = 1.0
